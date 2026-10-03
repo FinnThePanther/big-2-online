@@ -5,6 +5,7 @@ Big 2 Online is a mobile-first Big 2 card game. This repository currently contai
 The frontend uses React, TypeScript, Vite, pnpm, and `vite-plugin-pwa`. The backend uses Go's standard HTTP library and will hold authoritative game state.
 
 - `backend/` — Go HTTP service and health endpoint
+- `tests/` — tests, including backend tests in `tests/backend/`
 - `frontend/` — installable web app
 - `docs/rules.md` — canonical V0 rules location, to be populated from DEV-73
 
@@ -28,3 +29,11 @@ Run all required checks from the repository root:
 ```sh
 make verify
 ```
+
+Put new tests below `tests/`. Put backend tests below `tests/backend/`. Run every test from the repository root with:
+
+```sh
+make test
+```
+
+The backend Go module command only tests packages under `backend/`; `make test` also runs the tests in `tests/`.
