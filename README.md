@@ -1,0 +1,30 @@
+# Big 2 Online
+
+Big 2 Online is a mobile-first Big 2 card game. This repository currently contains the shared foundation for the V0 app.
+
+The frontend uses React, TypeScript, Vite, pnpm, and `vite-plugin-pwa`. The backend uses Go's standard HTTP library and will hold authoritative game state.
+
+- `backend/` — Go HTTP service and health endpoint
+- `frontend/` — installable web app
+- `docs/rules.md` — canonical V0 rules location, to be populated from DEV-73
+
+Install Go 1.27.1, Node 26, and pnpm 12.8.1. Then install frontend dependencies from the repository root:
+
+```sh
+pnpm install --frozen-lockfile
+```
+
+Run the two development servers in separate terminals:
+
+```sh
+make backend-dev
+make frontend-dev
+```
+
+Open the URL printed by Vite. It proxies `/api/health` to the local Go server. The backend defaults to port 8080; copy `backend/.env.example` to your shell configuration or set `PORT` directly if needed. Keep port 8080 for the default Vite proxy.
+
+Run all required checks from the repository root:
+
+```sh
+make verify
+```

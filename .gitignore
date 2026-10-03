@@ -1,0 +1,22 @@
+# Operating system and editor files
+.DS_Store
+._*
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Build output
+**/dist/
+**/build/
+**/coverage/
+coverage.out
+
+# Dependencies
+node_modules/
+
+# Local environment files
+.env
+.env.*
+!.env.example
