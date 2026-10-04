@@ -19,33 +19,44 @@ func card(rank cards.Rank, suit cards.Suit) cards.Card {
 // every remaining standard card in stable order to complete a real deck.
 func deckWithSeatZero(t *testing.T, selected ...cards.Card) []cards.Card {
 	t.Helper()
-	if len(selected) > 13 {
-		t.Fatal("seat 0 fixture has more than 13 cards")
-	}
-	remaining := cards.NewDeck()
-	seatZero := slices.Clone(selected)
-	seen := make(map[cards.Card]bool, len(selected))
-	for _, wanted := range selected {
-		if seen[wanted] || !slices.Contains(remaining, wanted) {
-			t.Fatalf("invalid seat 0 fixture card %v", wanted)
+	return deckWithHands(t, [4][]cards.Card{selected})
+}
+
+// deckWithHands reserves disjoint cards for each seat, then completes and
+// interleaves their hands so New still deals a complete standard deck.
+func deckWithHands(t *testing.T, reserved [4][]cards.Card) []cards.Card {
+	t.Helper()
+	standard := cards.NewDeck()
+	seen := make(map[cards.Card]bool, 52)
+	var hands [4][]cards.Card
+	for seat, selected := range reserved {
+		if len(selected) > 13 {
+			t.Fatalf("seat %d fixture has more than 13 cards", seat)
 		}
-		seen[wanted] = true
-	}
-	for _, next := range remaining {
-		if !seen[next] && len(seatZero) < 13 {
-			seatZero = append(seatZero, next)
-			seen[next] = true
+		for _, wanted := range selected {
+			if seen[wanted] || !slices.Contains(standard, wanted) {
+				t.Fatalf("invalid or repeated seat %d fixture card %v", seat, wanted)
+			}
+			seen[wanted] = true
 		}
+		hands[seat] = slices.Clone(selected)
 	}
-	other := make([]cards.Card, 0, 39)
-	for _, next := range remaining {
+	remaining := make([]cards.Card, 0, 52-len(seen))
+	for _, next := range standard {
 		if !seen[next] {
-			other = append(other, next)
+			remaining = append(remaining, next)
 		}
+	}
+	for seat := range hands {
+		count := 13 - len(hands[seat])
+		hands[seat] = append(hands[seat], remaining[:count]...)
+		remaining = remaining[count:]
 	}
 	deck := make([]cards.Card, 0, 52)
 	for i := 0; i < 13; i++ {
-		deck = append(deck, seatZero[i], other[3*i], other[3*i+1], other[3*i+2])
+		for seat := range hands {
+			deck = append(deck, hands[seat][i])
+		}
 	}
 	return deck
 }
@@ -55,6 +66,9 @@ func newGame(t *testing.T, deck []cards.Card, rules combinations.Rules) game.Sta
 	state, err := game.New(deck, rules)
 	if err != nil {
 		t.Fatalf("New(valid deck): %v", err)
+	}
+	if got := snapshot(t, state).Rules; got != rules {
+		t.Fatalf("New(valid deck) snapshot rules = %+v, want %+v", got, rules)
 	}
 	return state
 }
@@ -73,6 +87,41 @@ func apply(t *testing.T, state game.State, action game.Action) game.State {
 	next, err := state.Apply(action)
 	if err != nil {
 		t.Fatalf("Apply(%+v): %v", action, err)
+	}
+	return next
+}
+
+// played checks the observable contract of an accepted play. Expected types
+// and turns come from each hand-checked scenario, never Classify or Compare.
+func played(t *testing.T, state game.State, seat int, selected []cards.Card, wantType combinations.Type, wantTurn int) game.State {
+	t.Helper()
+	before := snapshot(t, state)
+	input := slices.Clone(selected)
+	wantHands := before.Hands
+	wantHands[seat] = slices.Clone(before.Hands[seat])
+	for _, chosen := range selected {
+		index := slices.Index(wantHands[seat], chosen)
+		if index < 0 {
+			t.Fatalf("seat %d does not own fixture card %v", seat, chosen)
+		}
+		wantHands[seat] = slices.Delete(wantHands[seat], index, index+1)
+	}
+	next := apply(t, state, game.Action{Kind: game.Play, Seat: seat, Cards: selected})
+	got := snapshot(t, next)
+	if got.CurrentPlay.Type != wantType || !slices.Equal(got.CurrentPlay.Cards, input) ||
+		!reflect.DeepEqual(got.Hands, wantHands) || got.Turn != wantTurn || got.LastPlayer != seat ||
+		got.Opening || got.PassCount != 0 || got.Passed != before.Passed || got.Rules != before.Rules {
+		t.Fatalf("seat %d play %v: state = %+v, want type %v, turn %d, hands %v", seat, input, got, wantType, wantTurn, wantHands)
+	}
+	if wantTurn == -1 {
+		if !got.Complete || got.Winner != seat || len(got.Hands[seat]) != 0 {
+			t.Fatalf("winning response did not complete immediately: %+v", got)
+		}
+	} else if got.Complete || got.Winner != -1 {
+		t.Fatalf("non-winning play completed the game: %+v", got)
+	}
+	if !slices.Equal(selected, input) || !reflect.DeepEqual(snapshot(t, state), before) {
+		t.Fatal("accepted play changed caller selection or source state")
 	}
 	return next
 }
@@ -164,6 +213,11 @@ func TestPlayValidationAndStatePreservation(t *testing.T) {
 		{"missing kind", game.Action{Seat: 0, Cards: []cards.Card{threeDiamonds}}},
 		{"unknown kind", game.Action{Kind: game.ActionKind(255), Seat: 0, Cards: []cards.Card{threeDiamonds}}},
 		{"empty play", game.Action{Kind: game.Play, Seat: 0}},
+		{"invalid rank", game.Action{Kind: game.Play, Seat: 0, Cards: []cards.Card{card(0, cards.Diamonds)}}},
+		{"invalid suit", game.Action{Kind: game.Play, Seat: 0, Cards: []cards.Card{card(cards.Three, cards.Spades+1)}}},
+		{"unsupported four-card selection", game.Action{Kind: game.Play, Seat: 0, Cards: []cards.Card{
+			threeDiamonds, card(cards.Four, cards.Diamonds), card(cards.Five, cards.Diamonds), card(cards.Six, cards.Diamonds),
+		}}},
 		{"missing opening card", game.Action{Kind: game.Play, Seat: 0, Cards: []cards.Card{card(cards.Four, cards.Diamonds)}}},
 		{"duplicate selection", game.Action{Kind: game.Play, Seat: 0, Cards: []cards.Card{threeDiamonds, threeDiamonds}}},
 		{"unowned opening pair", game.Action{Kind: game.Play, Seat: 0, Cards: []cards.Card{threeDiamonds, card(cards.Three, cards.Clubs)}}},
@@ -172,17 +226,14 @@ func TestPlayValidationAndStatePreservation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { rejected(t, initial, tc.action) })
 	}
+	illegalFive := []cards.Card{threeDiamonds, card(cards.Four, cards.Diamonds), card(cards.Six, cards.Diamonds),
+		card(cards.Eight, cards.Clubs), card(cards.Ten, cards.Hearts)}
+	t.Run("owned illegal five-card selection", func(t *testing.T) {
+		state := newGame(t, deckWithSeatZero(t, illegalFive...), combinations.Rules{})
+		rejected(t, state, game.Action{Kind: game.Play, Seat: 0, Cards: illegalFive})
+	})
 
-	first := apply(t, initial, game.Action{Kind: game.Play, Seat: 0, Cards: []cards.Card{threeDiamonds}})
-	firstView := snapshot(t, first)
-	if firstView.Turn != 1 || firstView.Opening || firstView.LastPlayer != 0 ||
-		firstView.CurrentPlay.Type != combinations.Single || !slices.Equal(firstView.CurrentPlay.Cards, []cards.Card{threeDiamonds}) ||
-		len(firstView.Hands[0]) != 12 || firstView.Hands[0][0] != card(cards.Four, cards.Diamonds) {
-		t.Fatalf("opening play state = %+v", firstView)
-	}
-	if snapshot(t, initial).Opening != true || snapshot(t, initial).Hands[0][0] != threeDiamonds {
-		t.Error("opening play consumed the source state's opening requirement or cards")
-	}
+	first := played(t, initial, 0, []cards.Card{threeDiamonds}, combinations.Single, 1)
 
 	for _, tc := range []struct {
 		name   string
@@ -197,15 +248,9 @@ func TestPlayValidationAndStatePreservation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { rejected(t, first, tc.action) })
 	}
-	second := apply(t, first, game.Action{Kind: game.Play, Seat: 1, Cards: []cards.Card{card(cards.Four, cards.Clubs)}})
+	second := played(t, first, 1, []cards.Card{card(cards.Four, cards.Clubs)}, combinations.Single, 2)
 	rejected(t, second, game.Action{Kind: game.Play, Seat: 2, Cards: []cards.Card{card(cards.Three, cards.Hearts)}})
-	third := apply(t, second, game.Action{Kind: game.Play, Seat: 2, Cards: []cards.Card{card(cards.Five, cards.Hearts)}})
-	thirdView := snapshot(t, third)
-	if thirdView.Turn != 3 || thirdView.LastPlayer != 2 || thirdView.CurrentPlay.Type != combinations.Single ||
-		!slices.Equal(thirdView.CurrentPlay.Cards, []cards.Card{card(cards.Five, cards.Hearts)}) ||
-		len(thirdView.Hands[2]) != 12 || thirdView.Hands[2][0] != card(cards.Three, cards.Hearts) {
-		t.Fatalf("higher response state = %+v", thirdView)
-	}
+	played(t, second, 2, []cards.Card{card(cards.Five, cards.Hearts)}, combinations.Single, 3)
 }
 
 func TestPassLockoutAndTrickReset(t *testing.T) {
@@ -251,23 +296,30 @@ func TestTripletRuleAndFullHouse(t *testing.T) {
 		card(cards.Three, cards.Diamonds), card(cards.Three, cards.Clubs), card(cards.Three, cards.Hearts),
 	}
 	fullHouse := append(slices.Clone(three), card(cards.Four, cards.Diamonds), card(cards.Four, cards.Clubs))
-	deck := deckWithSeatZero(t, fullHouse...)
-	defaultGame := newGame(t, deck, combinations.Rules{})
-	rejected(t, defaultGame, game.Action{Kind: game.Play, Seat: 0, Cards: three})
-	defaultGame = apply(t, defaultGame, game.Action{Kind: game.Play, Seat: 0, Cards: fullHouse})
-	defaultView := snapshot(t, defaultGame)
-	if defaultView.Rules.AllowTriplets || defaultView.CurrentPlay.Type != combinations.FullHouse ||
-		!slices.Equal(defaultView.CurrentPlay.Cards, fullHouse) || len(defaultView.Hands[0]) != 8 {
-		t.Fatalf("default-rules full house = %+v", defaultView)
+	higherFullHouse := []cards.Card{card(cards.Five, cards.Diamonds), card(cards.Five, cards.Clubs),
+		card(cards.Five, cards.Hearts), card(cards.Six, cards.Diamonds), card(cards.Six, cards.Clubs)}
+	for _, tc := range []struct {
+		name  string
+		rules combinations.Rules
+	}{
+		{"default", combinations.Rules{}},
+		{"enabled", combinations.Rules{AllowTriplets: true}},
+	} {
+		t.Run("full house/"+tc.name, func(t *testing.T) {
+			state := newGame(t, deckWithHands(t, [4][]cards.Card{fullHouse, higherFullHouse}), tc.rules)
+			if !tc.rules.AllowTriplets {
+				rejected(t, state, game.Action{Kind: game.Play, Seat: 0, Cards: three})
+			}
+			state = played(t, state, 0, fullHouse, combinations.FullHouse, 1)
+			played(t, state, 1, higherFullHouse, combinations.FullHouse, 2)
+		})
 	}
-
-	tripletGame := newGame(t, deck, combinations.Rules{AllowTriplets: true})
-	tripletGame = apply(t, tripletGame, game.Action{Kind: game.Play, Seat: 0, Cards: three})
-	tripletView := snapshot(t, tripletGame)
-	if !tripletView.Rules.AllowTriplets || tripletView.CurrentPlay.Type != combinations.Triplet ||
-		!slices.Equal(tripletView.CurrentPlay.Cards, three) || len(tripletView.Hands[0]) != 10 {
-		t.Fatalf("enabled-rules triplet = %+v", tripletView)
-	}
+	t.Run("enabled triplet", func(t *testing.T) {
+		higher := []cards.Card{card(cards.Four, cards.Diamonds), card(cards.Four, cards.Clubs), card(cards.Four, cards.Hearts)}
+		state := newGame(t, deckWithHands(t, [4][]cards.Card{three, higher}), combinations.Rules{AllowTriplets: true})
+		state = played(t, state, 0, three, combinations.Triplet, 1)
+		played(t, state, 1, higher, combinations.Triplet, 2)
+	})
 }
 
 func TestStateAndSnapshotIsolation(t *testing.T) {
@@ -350,15 +402,20 @@ func TestCompleteGameReplayAndTerminalRejection(t *testing.T) {
 
 func TestUninitializedState(t *testing.T) {
 	var zero game.State
+	before := zero
 	if _, err := zero.Snapshot(); err == nil || strings.TrimSpace(err.Error()) == "" {
 		t.Fatalf("zero State.Snapshot error = %v, want descriptive error", err)
 	}
 	action := game.Action{Kind: game.Play, Seat: 0, Cards: []cards.Card{card(cards.Three, cards.Diamonds)}}
+	selected := slices.Clone(action.Cards)
 	result, err := zero.Apply(action)
 	if err == nil || strings.TrimSpace(err.Error()) == "" {
 		t.Errorf("zero State.Apply(%+v) error = %v, want descriptive error", action, err)
 	}
 	if _, err := result.Snapshot(); err == nil {
 		t.Errorf("zero State.Apply(%+v) returned usable state", action)
+	}
+	if !reflect.DeepEqual(zero, before) || !slices.Equal(action.Cards, selected) {
+		t.Error("uninitialized rejection changed source state or caller selection")
 	}
 }
