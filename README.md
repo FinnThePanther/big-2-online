@@ -22,7 +22,13 @@ make backend-dev
 make frontend-dev
 ```
 
-Open the URL printed by Vite. It proxies `/api/health` to the local Go server. The backend defaults to port 8080; copy `backend/.env.example` to your shell configuration or set `PORT` directly if needed. Keep port 8080 for the default Vite proxy.
+Open the URL printed by Vite. It proxies `/api/health` to the local Go server. Keep port 8080 for the default Vite proxy.
+
+The backend starts from `backend/cmd/server/` and needs no external services. Its only environment control is `PORT`: unset or empty defaults to `8080`; otherwise use decimal digits representing a port from `1` through `65535`. Invalid configuration fails before listening and exits with code 1. Set it in the process environment, for example `PORT=8081 make backend-dev`. `backend/.env.example` documents the default; `.env` files are not loaded automatically.
+
+`GET /health` returns HTTP 200 with JSON `{"status":"ok"}` whenever the HTTP service can respond. It performs no dependency checks. The service emits JSON logs to stderr at INFO and above, including the bound address, shutdown events, and error context on failures.
+
+HTTP headers have a fixed five-second read timeout. SIGINT or SIGTERM closes the listener and allows active HTTP requests up to five seconds to finish. A successful shutdown exits with code 0. Configuration, binding, serving, or shutdown failures exit with code 1; shutdown failures force remaining HTTP connections closed. WebSocket shutdown is outside this foundation's scope.
 
 Run all required checks from the repository root:
 

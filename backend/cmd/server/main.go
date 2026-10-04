@@ -2,55 +2,38 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
-	"net/http"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"big2online/backend/internal/httpapi"
+	"big2online/backend/internal/service"
 )
 
 func main() {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
+	os.Exit(run())
+}
 
-	server := &http.Server{
-		Addr:              ":" + port,
-		Handler:           httpapi.Handler(),
-		ReadHeaderTimeout: 5 * time.Second,
+func run() int {
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	config, err := service.LoadConfig(os.Getenv)
+	if err != nil {
+		logger.Error("server configuration failed", "error", err)
+		return 1
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	serverErrors := make(chan error, 1)
-	go func() {
-		slog.Info("server starting", "port", port)
-		serverErrors <- server.ListenAndServe()
-	}()
-
-	select {
-	case err := <-serverErrors:
-		if !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("server stopped", "error", err)
-			os.Exit(1)
-		}
-	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			slog.Error("server shutdown failed", "error", err)
-			os.Exit(1)
-		}
-		if err := <-serverErrors; !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("server stopped", "error", err)
-			os.Exit(1)
-		}
-		slog.Info("server stopped")
+	listener, err := net.Listen("tcp", ":"+config.Port)
+	if err != nil {
+		logger.Error("server binding failed", "error", err)
+		return 1
 	}
+	if err := service.Run(ctx, listener, httpapi.Handler(), logger); err != nil {
+		return 1
+	}
+	return 0
 }
