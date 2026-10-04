@@ -1,0 +1,209 @@
+package live_test
+
+import (
+	"encoding/json"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"big2online/backend/internal/live"
+	"big2online/backend/internal/protocol"
+	"github.com/gorilla/websocket"
+)
+
+type invalidFixture struct {
+	Name      string             `json:"name"`
+	Transport string             `json:"transport"`
+	Raw       string             `json:"raw"`
+	ErrorCode protocol.ErrorCode `json:"error_code"`
+	CloseCode *int               `json:"close_code"`
+}
+
+func fixtures(t *testing.T) (map[string]json.RawMessage, []invalidFixture) {
+	t.Helper()
+	raw, err := os.ReadFile("../../protocol/fixtures.json")
+	must(t, err)
+	var data struct {
+		Commands map[string]json.RawMessage `json:"commands"`
+		Invalid  []invalidFixture           `json:"invalid"`
+	}
+	must(t, json.Unmarshal(raw, &data))
+	return data.Commands, data.Invalid
+}
+
+func TestStructuralRejectionsDoNotMutateAndLeaveSocketUsable(t *testing.T) {
+	_, invalid := fixtures(t)
+	type example struct {
+		name, raw    string
+		code         protocol.ErrorCode
+		uncorrelated bool
+	}
+	var cases []example
+	for _, f := range invalid {
+		if f.Transport == "websocket" && f.CloseCode == nil {
+			cases = append(cases, example{f.Name, f.Raw, f.ErrorCode, f.Name == "malformed_json" || f.Name == "missing_command_id"})
+		}
+	}
+	invalidMessage := protocol.ErrInvalidMessage
+	cases = append(cases,
+		example{"client identity cannot override token", command("authenticate", `,"session_token":"@valid-token@","player_id":"other-player","room_code":"OTHER","seat":3`), invalidMessage, false},
+		example{"non-object", `[]`, invalidMessage, true},
+		example{"trailing JSON", command("sync_state", "") + ` {}`, invalidMessage, true},
+		example{"null command id", `{"version":1,"type":"sync_state","command_id":null}`, invalidMessage, true},
+		example{"malformed UUID", `{"version":1,"type":"sync_state","command_id":"not-a-uuid"}`, invalidMessage, true},
+		example{"fractional version", `{"version":1.5,"type":"sync_state","command_id":"` + commandID + `"}`, invalidMessage, false},
+		example{"null version", `{"version":null,"type":"sync_state","command_id":"` + commandID + `"}`, invalidMessage, false},
+		example{"string version", `{"version":"1","type":"sync_state","command_id":"` + commandID + `"}`, invalidMessage, false},
+		example{"null type", `{"version":1,"type":null,"command_id":"` + commandID + `"}`, invalidMessage, false},
+		example{"null ready", command("set_ready", `,"expected_room_revision":1,"ready":null`), invalidMessage, false},
+		example{"string ready", command("set_ready", `,"expected_room_revision":1,"ready":"true"`), invalidMessage, false},
+		example{"missing ready", command("set_ready", `,"expected_room_revision":1`), invalidMessage, false},
+		example{"revision zero", command("leave_room", `,"expected_room_revision":0`), invalidMessage, false},
+		example{"revision above safe integer", command("start_game", `,"expected_room_revision":9007199254740992`), invalidMessage, false},
+		example{"fractional revision", command("set_ready", `,"expected_room_revision":1.5,"ready":false`), invalidMessage, false},
+		example{"string revision", command("set_ready", `,"expected_room_revision":"1","ready":false`), invalidMessage, false},
+		example{"null rules", command("set_rules", `,"expected_room_revision":1,"rules":null`), invalidMessage, false},
+		example{"missing nested rule", command("set_rules", `,"expected_room_revision":1,"rules":{}`), invalidMessage, false},
+		example{"duplicate nested rule", command("set_rules", `,"expected_room_revision":1,"rules":{"allow_triplets":false,"allow_triplets":true}`), invalidMessage, false},
+		example{"unknown nested rule", command("set_rules", `,"expected_room_revision":1,"rules":{"allow_triplets":false,"house_rule":true}`), invalidMessage, false},
+		example{"null nested rule", command("set_rules", `,"expected_room_revision":1,"rules":{"allow_triplets":null}`), invalidMessage, false},
+		example{"missing game revision", command("pass", `,"game_id":"opaque"`), invalidMessage, false},
+		example{"empty game id", command("pass", `,"game_id":"","expected_game_revision":1`), invalidMessage, false},
+		example{"null game id", command("pass", `,"game_id":null,"expected_game_revision":1`), invalidMessage, false},
+		example{"negative game revision", command("pass", `,"game_id":"opaque","expected_game_revision":-1`), invalidMessage, false},
+		example{"null cards", command("play", `,"game_id":"opaque","expected_game_revision":1,"cards":null`), invalidMessage, false},
+		example{"null card", command("play", `,"game_id":"opaque","expected_game_revision":1,"cards":[null]`), invalidMessage, false},
+		example{"missing card suit", command("play", `,"game_id":"opaque","expected_game_revision":1,"cards":[{"rank":1}]`), invalidMessage, false},
+		example{"duplicate card key", command("play", `,"game_id":"opaque","expected_game_revision":1,"cards":[{"rank":1,"rank":2,"suit":1}]`), invalidMessage, false},
+		example{"unknown card key", command("play", `,"game_id":"opaque","expected_game_revision":1,"cards":[{"rank":1,"suit":1,"owner":"other"}]`), invalidMessage, false},
+		example{"rank outside enum", command("play", `,"game_id":"opaque","expected_game_revision":1,"cards":[{"rank":14,"suit":1}]`), invalidMessage, false},
+		example{"suit outside enum", command("play", `,"game_id":"opaque","expected_game_revision":1,"cards":[{"rank":1,"suit":0}]`), invalidMessage, false},
+		example{"fractional card rank", command("play", `,"game_id":"opaque","expected_game_revision":1,"cards":[{"rank":1.5,"suit":1}]`), invalidMessage, false},
+		example{"invalid UTF8", command("pass", `,"game_id":"`+string([]byte{0xff})+`","expected_game_revision":1`), invalidMessage, false},
+	)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, sessions := room(t, 1)
+			c := dial(t, serve(t, m, live.Options{}), nil)
+			before, _ := authenticate(t, c, sessions[0].Token)
+			send(t, c, strings.ReplaceAll(tc.raw, "@valid-token@", sessions[0].Token))
+			correlation := id()
+			if tc.uncorrelated {
+				correlation = nil
+			}
+			// Invalid JSON/duplicates/UTF8 can make correlation unavailable.
+			// If the server can extract an ID, it must still be the supplied ID.
+			r := result(t, c, "rejected", tc.code, correlation, true)
+			if strings.Contains(r.Error.Message, tc.raw) || strings.Contains(r.Error.Message, sessions[0].Token) {
+				t.Fatal("error echoes private/raw input")
+			}
+			if !reflect.DeepEqual(syncState(t, c), before) {
+				t.Fatal("malformed command mutated state or stranded socket")
+			}
+		})
+	}
+}
+
+func TestRecognizedMutationsAreTemporarilyUnavailableWithoutStateChanges(t *testing.T) {
+	commands, _ := fixtures(t)
+	m, sessions := room(t, 1)
+	c := dial(t, serve(t, m, live.Options{}), nil)
+	before, _ := authenticate(t, c, sessions[0].Token)
+	for _, kind := range []string{"set_ready", "set_rules", "leave_room", "start_game", "play", "pass"} {
+		t.Run(kind, func(t *testing.T) {
+			send(t, c, string(commands[kind]))
+			r := result(t, c, "rejected", protocol.ErrInternal, id())
+			if !strings.Contains(strings.ToLower(r.Error.Message), "unavailable") {
+				t.Fatalf("temporary boundary not explained: %s", r.Error.Message)
+			}
+			if !reflect.DeepEqual(syncState(t, c), before) {
+				t.Fatal("unavailable mutation changed state or closed connection")
+			}
+		})
+	}
+	// Boundary values and Unicode opaque IDs must reach the recognized-command
+	// boundary rather than being rejected by an overrestrictive validator.
+	for _, raw := range []string{
+		command("set_ready", `,"expected_room_revision":9007199254740991,"ready":false`),
+		command("pass", `,"game_id":"游戏","expected_game_revision":9007199254740991`),
+		command("play", `,"game_id":"opaque","expected_game_revision":1,"cards":[{"rank":13,"suit":4}]`),
+	} {
+		send(t, c, raw)
+		result(t, c, "rejected", protocol.ErrInternal, id())
+	}
+	if !reflect.DeepEqual(syncState(t, c), before) {
+		t.Fatal("valid boundary command changed state")
+	}
+}
+
+func TestTransportClosuresAndByteLimitIncludingFragments(t *testing.T) {
+	_, invalid := fixtures(t)
+	unsupportedClose := 4002
+	for _, tc := range []struct{ name, version string }{
+		{"unsupported_version_zero", "0"},
+		{"unsupported_version_negative", "-1"},
+		{"unsupported_version_above_revision_limit", "9007199254740992"},
+	} {
+		invalid = append(invalid, invalidFixture{
+			Name: tc.name, Transport: "websocket",
+			Raw:       `{"version":` + tc.version + `,"type":"sync_state","command_id":"` + commandID + `"}`,
+			ErrorCode: protocol.ErrUnsupportedVersion, CloseCode: &unsupportedClose,
+		})
+	}
+	for _, f := range invalid {
+		if f.ErrorCode != protocol.ErrUnsupportedVersion && f.Name != "binary_input" {
+			continue
+		}
+		t.Run(f.Name, func(t *testing.T) {
+			m, sessions := room(t, 1)
+			c := dial(t, serve(t, m, live.Options{}), nil)
+			authenticate(t, c, sessions[0].Token)
+			if f.Name == "binary_input" {
+				must(t, c.WriteMessage(websocket.BinaryMessage, []byte(f.Raw)))
+				binaryClosed(t, c)
+				return
+			} else {
+				send(t, c, f.Raw)
+				result(t, c, "rejected", f.ErrorCode, id())
+			}
+			closed(t, c, *f.CloseCode)
+		})
+	}
+	for _, fragmented := range []bool{false, true} {
+		name := "single frame"
+		if fragmented {
+			name = "fragmented"
+		}
+		t.Run(name, func(t *testing.T) {
+			m, sessions := room(t, 1)
+			url := serve(t, m, live.Options{})
+			d := websocket.Dialer{WriteBufferSize: 128}
+			c, response, err := d.Dial(url, nil)
+			if response != nil {
+				response.Body.Close()
+			}
+			must(t, err)
+			t.Cleanup(func() { c.Close() })
+			authenticate(t, c, sessions[0].Token)
+			valid := command("sync_state", "")
+			send(t, c, valid+strings.Repeat(" ", 16384-len(valid)))
+			recovery(t, c) // At-limit valid JSON must not be rejected.
+			// 8,200 multibyte code points exceed 16KiB despite fewer runes.
+			oversized := command("pass", `,"game_id":"`+strings.Repeat("é", 8200)+`","expected_game_revision":1`)
+			if fragmented {
+				writer, err := c.NextWriter(websocket.TextMessage)
+				must(t, err)
+				for start := 0; start < len(oversized); start += 100 {
+					end := min(start+100, len(oversized))
+					_, err = writer.Write([]byte(oversized[start:end]))
+					must(t, err)
+				}
+				must(t, writer.Close())
+			} else {
+				send(t, c, oversized)
+			}
+			closed(t, c, 1009)
+		})
+	}
+}

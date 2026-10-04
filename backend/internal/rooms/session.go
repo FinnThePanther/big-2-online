@@ -35,42 +35,52 @@ type sessionRecord struct {
 }
 
 // CreateSession atomically creates a lobby and issues its host's credential.
-func (m *Manager) CreateSession() (Session, error) {
+func (m *Manager) CreateSession(displayName string) (Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	displayName, err := normalizeName(displayName)
+	if err != nil {
+		return Session{}, err
+	}
 	token, digest, err := m.availableToken()
 	if err != nil {
 		return Session{}, err
 	}
-	playerID, err := m.playerID()
+	playerID, nextPlayerID, err := m.playerID()
 	if err != nil {
 		return Session{}, err
 	}
-	view, err := m.create(playerID)
+	view, err := m.create(playerID, displayName)
 	if err != nil {
 		// Trusted Create preserves callback errors; the session boundary must
 		// not expose a code generator's potentially secret-bearing details.
 		return Session{}, errors.New("session room creation failed")
 	}
+	m.nextPlayerID = nextPlayerID
 	return m.bindSession(token, digest, m.rooms[view.Code], playerID), nil
 }
 
 // JoinSession atomically admits a new member and issues an independent token.
-func (m *Manager) JoinSession(code string) (Session, error) {
+func (m *Manager) JoinSession(code, displayName string) (Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	displayName, err := normalizeName(displayName)
+	if err != nil {
+		return Session{}, err
+	}
 	token, digest, err := m.availableToken()
 	if err != nil {
 		return Session{}, err
 	}
-	playerID, err := m.playerID()
+	playerID, nextPlayerID, err := m.playerID()
 	if err != nil {
 		return Session{}, err
 	}
-	if err := m.join(code, playerID); err != nil {
+	if err := m.join(code, playerID, displayName); err != nil {
 		return Session{}, err
 	}
 	r, _ := m.find(code) // Successful join establishes membership under this lock.
+	m.nextPlayerID = nextPlayerID
 	return m.bindSession(token, digest, r, playerID), nil
 }
 
@@ -116,10 +126,10 @@ func (m *Manager) availableToken() (string, [32]byte, error) {
 	return "", [32]byte{}, errors.New("session token collisions exhausted ten retries")
 }
 
-func (m *Manager) playerID() (string, error) {
-	for m.nextPlayerID < math.MaxUint64 {
-		m.nextPlayerID++
-		id := fmt.Sprintf("player-%d", m.nextPlayerID)
+func (m *Manager) playerID() (string, uint64, error) {
+	for next := m.nextPlayerID; next < math.MaxUint64; {
+		next++
+		id := fmt.Sprintf("player-%d", next)
 		used := false
 		for _, r := range m.rooms {
 			if r.memberIndex(id) >= 0 {
@@ -128,10 +138,10 @@ func (m *Manager) playerID() (string, error) {
 			}
 		}
 		if !used {
-			return id, nil
+			return id, next, nil
 		}
 	}
-	return "", errors.New("session player identifiers exhausted")
+	return "", 0, errors.New("session player identifiers exhausted")
 }
 
 func (m *Manager) bindSession(token string, digest [32]byte, r *room, playerID string) Session {

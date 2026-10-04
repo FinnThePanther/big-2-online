@@ -4,10 +4,13 @@ package rooms
 import (
 	"crypto/rand"
 	"fmt"
+	"math"
 	mathrand "math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- Each live shuffle uses a new ChaCha8 source seeded with 256 bits from crypto/rand; no predictable seeds or shared generator.
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"big2online/backend/internal/cards"
 	"big2online/backend/internal/combinations"
@@ -17,6 +20,9 @@ import (
 const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const codeLength = 6
 const collisionRetries = 10
+
+// Maximum exact integer supported by the wire protocol and JavaScript clients.
+const maxRoomRevision int64 = 9007199254740991
 
 // Options supplies nondeterministic boundaries. Nil fields use secure code
 // generation, secure session tokens, and a fresh shuffle. Callbacks are serialized
@@ -30,38 +36,49 @@ type Options struct {
 
 // Member identifies a trusted caller and their explicit lobby readiness.
 type Member struct {
-	ID    string
-	Ready bool
+	ID          string
+	DisplayName string
+	Ready       bool
+	Connected   bool
 }
 
 // Snapshot is detached from authoritative room state. Members' array positions
 // become fixed seats when started. Game includes private hands and is an
 // internal view, not a client payload.
 type Snapshot struct {
-	Code    string
-	HostID  string
-	Members []Member
-	Rules   combinations.Rules
-	Started bool
-	Game    *game.Snapshot
+	RoomRevision int64
+	GameID       string
+	GameRevision int64
+	Code         string
+	HostID       string
+	Members      []Member
+	Rules        combinations.Rules
+	Started      bool
+	Game         *game.Snapshot
 }
 
 type room struct {
-	code    string
-	hostID  string
-	members []Member
-	rules   combinations.Rules
-	state   *game.State
+	revision     int64
+	gameID       string
+	gameRevision int64
+	connections  map[string]uint64
+	code         string
+	hostID       string
+	members      []Member
+	rules        combinations.Rules
+	state        *game.State
 }
 
 // Manager serializes complete room operations, including generated inputs.
 // Construct a manager with New; rooms are not persisted across restarts.
 type Manager struct {
-	mu           sync.Mutex
-	rooms        map[string]*room
-	options      Options
-	sessions     map[[32]byte]sessionRecord
-	nextPlayerID uint64
+	mu             sync.Mutex
+	rooms          map[string]*room
+	options        Options
+	sessions       map[[32]byte]sessionRecord
+	nextPlayerID   uint64
+	nextGameID     uint64
+	nextConnection uint64
 }
 
 // New constructs an empty manager with the supplied generation boundaries.
@@ -79,14 +96,18 @@ func New(options Options) *Manager {
 }
 
 // Create admits the creator as the initially unready host and first member.
-func (m *Manager) Create(playerID string) (Snapshot, error) {
+func (m *Manager) Create(playerID, displayName string) (Snapshot, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.create(playerID)
+	return m.create(playerID, displayName)
 }
 
 // create, join, and leave require m.mu to be held.
-func (m *Manager) create(playerID string) (Snapshot, error) {
+func (m *Manager) create(playerID, displayName string) (Snapshot, error) {
+	displayName, err := normalizeName(displayName)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	if playerID == "" {
 		return Snapshot{}, fmt.Errorf("player ID must be nonempty")
 	}
@@ -101,7 +122,7 @@ func (m *Manager) create(playerID string) (Snapshot, error) {
 		if _, exists := m.rooms[code]; exists {
 			continue
 		}
-		r := &room{code: code, hostID: playerID, members: []Member{{ID: playerID}}}
+		r := &room{code: code, hostID: playerID, revision: 1, connections: make(map[string]uint64), members: []Member{{ID: playerID, DisplayName: displayName}}}
 		m.rooms[code] = r
 		return r.snapshot()
 	}
@@ -109,13 +130,17 @@ func (m *Manager) create(playerID string) (Snapshot, error) {
 }
 
 // Join appends an unready member without changing existing readiness.
-func (m *Manager) Join(code, playerID string) error {
+func (m *Manager) Join(code, playerID, displayName string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.join(code, playerID)
+	return m.join(code, playerID, displayName)
 }
 
-func (m *Manager) join(code, playerID string) error {
+func (m *Manager) join(code, playerID, displayName string) error {
+	displayName, err := normalizeName(displayName)
+	if err != nil {
+		return err
+	}
 	r, err := m.lobby(code)
 	if err != nil {
 		return err
@@ -129,7 +154,11 @@ func (m *Manager) join(code, playerID string) error {
 	if len(r.members) == 4 {
 		return fmt.Errorf("room already has four members")
 	}
-	r.members = append(r.members, Member{ID: playerID})
+	if err := r.canChange(); err != nil {
+		return err
+	}
+	r.members = append(r.members, Member{ID: playerID, DisplayName: displayName})
+	r.revision++
 	if len(r.members) == 1 {
 		r.hostID = playerID
 	}
@@ -159,7 +188,14 @@ func (m *Manager) SetReady(code, playerID string, ready bool) error {
 	if index < 0 {
 		return fmt.Errorf("player is not a room member")
 	}
+	if r.members[index].Ready == ready {
+		return nil
+	}
+	if err := r.canChange(); err != nil {
+		return err
+	}
 	r.members[index].Ready = ready
+	r.revision++
 	return nil
 }
 
@@ -176,6 +212,10 @@ func (m *Manager) SetRules(code, playerID string, rules combinations.Rules) erro
 		return fmt.Errorf("only the host can change room rules")
 	}
 	if r.rules != rules {
+		if err := r.canChange(); err != nil {
+			return err
+		}
+		r.revision++
 		r.rules = rules
 		r.clearReady()
 	}
@@ -199,7 +239,12 @@ func (m *Manager) leave(code, playerID string) error {
 	if index < 0 {
 		return fmt.Errorf("player is not a room member")
 	}
+	if err := r.canChange(); err != nil {
+		return err
+	}
 	m.revokeSessions(r, playerID)
+	delete(r.connections, playerID)
+	r.revision++
 	r.members = slices.Delete(r.members, index, index+1)
 	r.hostID = ""
 	if len(r.members) > 0 {
@@ -229,6 +274,12 @@ func (m *Manager) Start(code, playerID string) error {
 			return fmt.Errorf("start requires every member to be ready")
 		}
 	}
+	if err := r.canChange(); err != nil {
+		return err
+	}
+	if m.nextGameID == math.MaxUint64 {
+		return fmt.Errorf("game identifiers exhausted")
+	}
 	deck, err := m.options.NewDeck()
 	if err != nil {
 		return fmt.Errorf("generate game deck: %w", err)
@@ -237,6 +288,10 @@ func (m *Manager) Start(code, playerID string) error {
 	if err != nil {
 		return fmt.Errorf("initialize room game: %w", err)
 	}
+	m.nextGameID++
+	r.gameID = fmt.Sprintf("game-%d", m.nextGameID)
+	r.gameRevision = 1
+	r.revision++
 	r.state = &state
 	return nil
 }
@@ -307,7 +362,7 @@ func (r *room) clearReady() {
 }
 
 func (r *room) snapshot() (Snapshot, error) {
-	view := Snapshot{Code: r.code, HostID: r.hostID, Members: slices.Clone(r.members), Rules: r.rules, Started: r.state != nil}
+	view := Snapshot{RoomRevision: r.revision, GameID: r.gameID, GameRevision: r.gameRevision, Code: r.code, HostID: r.hostID, Members: slices.Clone(r.members), Rules: r.rules, Started: r.state != nil}
 	if r.state != nil {
 		state, err := r.state.Snapshot()
 		if err != nil {
@@ -336,4 +391,24 @@ func shuffledDeck() ([]cards.Card, error) {
 		return nil, err
 	}
 	return cards.Shuffle(cards.NewDeck(), mathrand.New(mathrand.NewChaCha8(seed)))
+}
+
+func (r *room) canChange() error {
+	if r.revision >= maxRoomRevision {
+		return fmt.Errorf("room revision exhausted")
+	}
+	return nil
+}
+
+func normalizeName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if !utf8.ValidString(name) || utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 32 {
+		return "", fmt.Errorf("display name must contain 1–32 Unicode code points")
+	}
+	for _, point := range name {
+		if unicode.IsControl(point) {
+			return "", fmt.Errorf("display name must not contain control characters")
+		}
+	}
+	return name, nil
 }

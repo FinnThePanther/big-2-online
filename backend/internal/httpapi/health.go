@@ -6,7 +6,7 @@ import (
 )
 
 // Handler returns the HTTP routes served by the backend.
-func Handler() http.Handler {
+func Handler(sockets http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -14,5 +14,8 @@ func Handler() http.Handler {
 			Status string `json:"status"`
 		}{Status: "ok"})
 	})
+	if sockets != nil {
+		mux.Handle("GET /ws", sockets)
+	}
 	return mux
 }

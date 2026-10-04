@@ -1,0 +1,209 @@
+package live
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"big2online/backend/internal/protocol"
+)
+
+type command struct {
+	kind      string
+	id        *string
+	token     string
+	code      protocol.ErrorCode
+	closeCode int
+}
+
+// decodeCommand checks JSON ambiguity before interpreting any credentials or
+// dispatch fields. A duplicate key anywhere invalidates the whole command.
+func decodeCommand(raw []byte, authenticated bool) command {
+	c := command{code: protocol.ErrInvalidMessage}
+	if !utf8.Valid(raw) {
+		return c
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := uniqueValue(d); err != nil {
+		return c
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return c
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return c
+	}
+	var identifier string
+	if json.Unmarshal(fields["command_id"], &identifier) == nil && uuid(identifier) {
+		c.id = &identifier
+	}
+	if json.Unmarshal(fields["type"], &c.kind) != nil || c.kind == "" {
+		return c
+	}
+	// Credential absence/type errors have canonical invalid-session precedence.
+	if c.kind == protocol.TypeAuthenticate {
+		if json.Unmarshal(fields["session_token"], &c.token) != nil || c.token == "" {
+			c.code, c.closeCode = protocol.ErrInvalidSession, protocol.CloseInvalidSession
+			return c
+		}
+	}
+	if !authenticated && c.kind != protocol.TypeAuthenticate {
+		c.code, c.closeCode = protocol.ErrInvalidSession, protocol.CloseInvalidSession
+		return c
+	}
+	version := bytes.TrimSpace(fields["version"])
+	if !integerSyntax(version) {
+		return c
+	}
+	if !bytes.Equal(version, []byte("1")) {
+		c.code, c.closeCode = protocol.ErrUnsupportedVersion, protocol.CloseUnsupportedVersion
+		return c
+	}
+	if c.id == nil {
+		return c
+	}
+	keys := []string{"version", "type", "command_id"}
+	valid := true
+	switch c.kind {
+	case protocol.TypeAuthenticate:
+		keys = append(keys, "session_token")
+	case protocol.TypeSyncState:
+	case protocol.TypeSetReady, protocol.TypeSetRules, protocol.TypeLeaveRoom, protocol.TypeStartGame:
+		keys = append(keys, "expected_room_revision")
+		_, valid = integer(fields["expected_room_revision"], 1, protocol.MaxRevision)
+		if c.kind == protocol.TypeSetReady {
+			keys = append(keys, "ready")
+			valid = valid && boolean(fields["ready"])
+		}
+		if c.kind == protocol.TypeSetRules {
+			keys = append(keys, "rules")
+			var rules map[string]json.RawMessage
+			valid = valid && json.Unmarshal(fields["rules"], &rules) == nil && shape(rules, []string{"allow_triplets"}) && boolean(rules["allow_triplets"])
+		}
+	case protocol.TypePlay, protocol.TypePass:
+		keys = append(keys, "game_id", "expected_game_revision")
+		var gameID string
+		_, valid = integer(fields["expected_game_revision"], 1, protocol.MaxRevision)
+		valid = valid && json.Unmarshal(fields["game_id"], &gameID) == nil && gameID != ""
+		if c.kind == protocol.TypePlay {
+			keys = append(keys, "cards")
+			var cards []json.RawMessage
+			valid = valid && json.Unmarshal(fields["cards"], &cards) == nil && cards != nil
+			for _, card := range cards {
+				var fields map[string]json.RawMessage
+				if json.Unmarshal(card, &fields) != nil || !shape(fields, []string{"rank", "suit"}) {
+					valid = false
+					break
+				}
+				_, rank := integer(fields["rank"], 1, 13)
+				_, suit := integer(fields["suit"], 1, 4)
+				valid = valid && rank && suit
+			}
+		}
+	default:
+		c.code = protocol.ErrUnknownCommand
+		return c
+	}
+	if valid && shape(fields, keys) {
+		c.code = ""
+	}
+	return c
+}
+
+func shape(fields map[string]json.RawMessage, keys []string) bool {
+	if len(fields) != len(keys) {
+		return false
+	}
+	for _, key := range keys {
+		if _, ok := fields[key]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func integer(raw []byte, low, high int64) (int64, bool) {
+	if len(raw) == 0 || bytes.ContainsAny(raw, ".eE\"") {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(string(raw), 10, 64)
+	return n, err == nil && n >= low && n <= high
+}
+
+// Versions are integer discriminators, not revision counters. Classify even
+// integers outside int64 without coercing fractions, strings or nulls.
+func integerSyntax(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	if raw[0] == '-' {
+		raw = raw[1:]
+	}
+	if len(raw) == 0 {
+		return false
+	}
+	for _, digit := range raw {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func boolean(raw []byte) bool {
+	return bytes.Equal(raw, []byte("true")) || bytes.Equal(raw, []byte("false"))
+}
+
+func uuid(value string) bool {
+	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
+		return false
+	}
+	decoded, err := hex.DecodeString(strings.ReplaceAll(value, "-", ""))
+	return err == nil && len(decoded) == 16
+}
+
+func uniqueValue(d *json.Decoder) error {
+	token, err := d.Token()
+	if err != nil {
+		return err
+	}
+	delim, nested := token.(json.Delim)
+	if !nested {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := map[string]bool{}
+		for d.More() {
+			key, err := d.Token()
+			if err != nil {
+				return err
+			}
+			name, ok := key.(string)
+			if !ok || seen[name] {
+				return errors.New("ambiguous JSON object")
+			}
+			seen[name] = true
+			if err := uniqueValue(d); err != nil {
+				return err
+			}
+		}
+	case '[':
+		for d.More() {
+			if err := uniqueValue(d); err != nil {
+				return err
+			}
+		}
+	default:
+		return errors.New("invalid JSON delimiter")
+	}
+	_, err = d.Token()
+	return err
+}

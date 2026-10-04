@@ -2,12 +2,12 @@
 
 Big 2 Online is a mobile-first Big 2 card game. This repository currently contains the shared foundation for the V0 app.
 
-The frontend uses React, TypeScript, Vite, pnpm, and `vite-plugin-pwa`. The backend uses Go's standard HTTP library and will hold authoritative game state.
+The frontend uses React, TypeScript, Vite, pnpm, and `vite-plugin-pwa`. The backend uses Go's standard HTTP library and holds process-local authoritative room and game state.
 
-- `backend/` — Go HTTP service and health endpoint
+- `backend/` — Go HTTP service, health endpoint, and WebSocket transport
 - `tests/` — tests, including backend tests in `tests/backend/`
 - `frontend/` — installable web app
-- `docs/rules.md` — canonical V0 rules location, to be populated from DEV-73
+- `docs/rules.md` — canonical V0 game rules
 - [V0 protocol](docs/protocol.md) — client/server wire contract and recovery semantics
 
 Install Go 1.27.1, Node 26, and pnpm 12.8.1. Then install frontend dependencies from the repository root:
@@ -23,13 +23,19 @@ make backend-dev
 make frontend-dev
 ```
 
-Open the URL printed by Vite. It proxies `/api/health` to the local Go server. Keep port 8080 for the default Vite proxy.
+Open the URL printed by Vite. It proxies `/api/health` and WebSocket `/api/ws` to the local Go server. The WebSocket proxy preserves the browser Origin and public Host. Keep port 8080 for the default Vite proxy.
 
-The backend starts from `backend/cmd/server/` and needs no external services. Its only environment control is `PORT`: unset or empty defaults to `8080`; otherwise use decimal digits representing a port from `1` through `65535`. Invalid configuration fails before listening and exits with code 1. Set it in the process environment, for example `PORT=8081 make backend-dev`. `backend/.env.example` documents the default; `.env` files are not loaded automatically.
+The backend starts from `backend/cmd/server/` and needs no external services. `PORT` controls its listening port: unset or empty defaults to `8080`; otherwise use decimal digits representing a port from `1` through `65535`. Invalid configuration fails before listening and exits with code 1. Set it in the process environment, for example `PORT=8081 make backend-dev`. `backend/.env.example` documents these controls; `.env` files are not loaded automatically.
+
+`WS_ALLOWED_ORIGINS` optionally supplies a comma-separated list of exact HTTP(S) browser origins, for example `https://game.example,http://localhost:5173`. Entries must contain only scheme, host, and optional port, without a trailing slash, path, userinfo, query, fragment, wildcard, or empty list entry. Invalid entries fail startup. By default, an Origin must have the same host and port as the upgrade request; requests without Origin still require session authentication. Reverse proxies should preserve public Host and Origin or configure the exact public origin explicitly. Forwarded headers do not grant origin trust.
+
+`GET /ws` accepts existing manager-issued sessions. The first application command must authenticate within five seconds; accepted authentication and `sync_state` send a private result followed by a full player-safe snapshot. Reconnect replaces the old socket (4001), preserves membership/game state, and recovers a fresh snapshot. Presence changes notify other active members. HTTP registration endpoints and browser networking UI are pending; the executable currently has no registration flow. Structurally valid mutation commands return a temporary `internal_error` stating processing is unavailable; mutation execution and deduplication remain future work. See the [protocol support boundary](docs/protocol.md#current-runtime-support).
 
 `GET /health` returns HTTP 200 with JSON `{"status":"ok"}` whenever the HTTP service can respond. It performs no dependency checks. The service emits JSON logs to stderr at INFO and above, including the bound address, shutdown events, and error context on failures.
 
-HTTP headers have a fixed five-second read timeout. SIGINT or SIGTERM closes the listener and allows active HTTP requests up to five seconds to finish. A successful shutdown exits with code 0. Configuration, binding, serving, or shutdown failures exit with code 1; shutdown failures force remaining HTTP connections closed. WebSocket shutdown is outside this foundation's scope.
+HTTP headers have a fixed five-second read timeout. Authenticated sockets receive a Ping every 20 seconds and must return its matching Pong within 10 seconds. Application writes have a five-second deadline and a 32-message FIFO queue; overflow disconnects only the stalled client, attempting close 1013.
+
+SIGINT or SIGTERM stops admission and application work, then drains HTTP and WebSockets concurrently within five seconds. All upgraded sockets, including anonymous ones, receive close 1001; after at most one second, unresponsive peers are force-closed. Completion waits for connection workers. A successful shutdown exits with code 0; an unresponsive peer alone is expected cleanup. Configuration, binding, serving, or cleanup failures exit with code 1 and force remaining resources closed.
 
 Run all required checks from the repository root:
 

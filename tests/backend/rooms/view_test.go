@@ -97,19 +97,21 @@ func TestSessionViewLobbyAndSeatBinding(t *testing.T) {
 	must(t, m.SetReady(code, host.Identity.PlayerID, true))
 	sessions := []rooms.Session{host, remaining}
 	allCredentials := []rooms.Session{host, departed, remaining}
-	lobby := rooms.PlayerView{Code: code, HostID: host.Identity.PlayerID,
-		Members: []rooms.Member{{ID: host.Identity.PlayerID, Ready: true}, {ID: remaining.Identity.PlayerID}},
+	lobby := rooms.PlayerView{Code: code, HostID: host.Identity.PlayerID, SelfPlayerID: host.Identity.PlayerID, RoomRevision: 6,
+		Members: []rooms.Member{{ID: host.Identity.PlayerID, DisplayName: "Player", Ready: true}, {ID: remaining.Identity.PlayerID, DisplayName: "Player"}},
 		Rules:   combinations.Rules{AllowTriplets: true}}
 	before := view(t, m)
 	for _, session := range sessions {
 		got := sessionView(t, m, session.Token)
-		if !reflect.DeepEqual(got, lobby) {
-			t.Fatalf("lobby view = %+v, want %+v", got, lobby)
+		want := lobby
+		want.SelfPlayerID = session.Identity.PlayerID
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("lobby view = %+v, want %+v", got, want)
 		}
 		assertSerializedSessionView(t, got, nil, allCredentials)
 	}
 	prior, mutated := sessionView(t, m, host.Token), sessionView(t, m, host.Token)
-	mutated.Members[0] = rooms.Member{ID: "caller mutation"}
+	mutated.Members[0] = rooms.Member{ID: "caller mutation", DisplayName: "caller mutation"}
 	if !reflect.DeepEqual(sessionView(t, m, host.Token), prior) || !reflect.DeepEqual(view(t, m), before) {
 		t.Fatal("lobby view members alias another result or authoritative state")
 	}
@@ -121,17 +123,17 @@ func TestSessionViewLobbyAndSeatBinding(t *testing.T) {
 	other := createdSession(t, m)
 	allCredentials = append(allCredentials, other)
 	otherView := sessionView(t, m, other.Token)
-	if otherView.Code != "GHJKLM" || otherView.HostID != other.Identity.PlayerID || otherView.Game != nil ||
-		!slices.Equal(otherView.Members, []rooms.Member{{ID: other.Identity.PlayerID}}) || otherView.Started || otherView.Rules != (combinations.Rules{}) {
+	if otherView.Code != "GHJKLM" || otherView.HostID != other.Identity.PlayerID || otherView.SelfPlayerID != other.Identity.PlayerID || otherView.RoomRevision != 1 || otherView.GameID != "" || otherView.GameRevision != 0 || otherView.Game != nil ||
+		!slices.Equal(otherView.Members, []rooms.Member{{ID: other.Identity.PlayerID, DisplayName: "Player"}}) || otherView.Started || otherView.Rules != (combinations.Rules{}) {
 		t.Fatal("a different room's credential selected incorrect public state")
 	}
 	assertSerializedSessionView(t, otherView, nil, allCredentials)
 	before = view(t, m)
 	for seat, session := range sessions {
 		t.Run(fmt.Sprintf("live seat %d", seat), func(t *testing.T) {
-			want := rooms.PlayerView{Code: code, HostID: host.Identity.PlayerID, Rules: combinations.Rules{AllowTriplets: true}, Started: true}
+			want := rooms.PlayerView{Code: code, HostID: host.Identity.PlayerID, SelfPlayerID: session.Identity.PlayerID, RoomRevision: 12, GameID: before.GameID, GameRevision: 1, Rules: combinations.Rules{AllowTriplets: true}, Started: true}
 			for _, member := range sessions {
-				want.Members = append(want.Members, rooms.Member{ID: member.Identity.PlayerID, Ready: true})
+				want.Members = append(want.Members, rooms.Member{ID: member.Identity.PlayerID, DisplayName: "Player", Ready: true})
 			}
 			hand := make([]cards.Card, 0, 13)
 			for _, rank := range ranks {
@@ -144,7 +146,7 @@ func TestSessionViewLobbyAndSeatBinding(t *testing.T) {
 			}
 			assertSerializedSessionView(t, got, hand, allCredentials)
 			independent := sessionView(t, m, session.Token)
-			got.Members[0] = rooms.Member{ID: "caller mutation"}
+			got.Members[0] = rooms.Member{ID: "caller mutation", DisplayName: "caller mutation"}
 			got.Game.Hand[0] = cards.Card{}
 			got.Game.HandCounts[0] = 99
 			got.Game.Passed[0] = true
@@ -196,8 +198,8 @@ func TestSessionViewRejectsInvalidAndRevokedTokens(t *testing.T) {
 		invalidSessionView(t, m, session.Token)
 	}
 	got := sessionView(t, m, replacement.Token)
-	if got.Code != code || got.HostID != replacement.Identity.PlayerID || got.Started || got.Game != nil ||
-		!slices.Equal(got.Members, []rooms.Member{{ID: replacement.Identity.PlayerID}}) {
+	if got.Code != code || got.HostID != replacement.Identity.PlayerID || got.SelfPlayerID != replacement.Identity.PlayerID || got.RoomRevision != 1 || got.GameID != "" || got.GameRevision != 0 || got.Started || got.Game != nil ||
+		!slices.Equal(got.Members, []rooms.Member{{ID: replacement.Identity.PlayerID, DisplayName: "Player"}}) {
 		t.Fatal("replacement room retained stale membership or gameplay")
 	}
 }
@@ -235,7 +237,7 @@ func TestSessionViewConcurrentRemovalAndCodeReuse(t *testing.T) {
 			removalError <- err
 			return
 		}
-		replacement, err := m.CreateSession()
+		replacement, err := m.CreateSession("Player")
 		removalError <- err
 		replacementResult <- replacement
 	}()
@@ -260,8 +262,8 @@ func TestSessionViewConcurrentRemovalAndCodeReuse(t *testing.T) {
 		invalidSessionView(t, m, session.Token)
 	}
 	got := sessionView(t, m, replacement.Token)
-	if got.Code != code || got.HostID != replacement.Identity.PlayerID || got.Started || got.Game != nil ||
-		!slices.Equal(got.Members, []rooms.Member{{ID: replacement.Identity.PlayerID}}) {
+	if got.Code != code || got.HostID != replacement.Identity.PlayerID || got.SelfPlayerID != replacement.Identity.PlayerID || got.RoomRevision != 1 || got.GameID != "" || got.GameRevision != 0 || got.Started || got.Game != nil ||
+		!slices.Equal(got.Members, []rooms.Member{{ID: replacement.Identity.PlayerID, DisplayName: "Player"}}) {
 		t.Fatal("fresh session did not retrieve a complete replacement lobby")
 	}
 }
