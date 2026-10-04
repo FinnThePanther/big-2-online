@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const directory = dirname(fileURLToPath(import.meta.url));
+const root = resolve(directory, "../..");
+const fixtures = JSON.parse(
+  await readFile(join(directory, "fixtures.json"), "utf8"),
+);
+const types = resolve(root, "frontend/src/protocol/types");
+const compiler = resolve(root, "frontend/node_modules/typescript/bin/tsc");
+
+const requestTypes = {
+  create_room: "CreateRoomRequest",
+  join_room: "JoinRoomRequest",
+};
+const commandTypes = {
+  authenticate: "AuthenticateCommand",
+  set_ready: "SetReadyCommand",
+  set_rules: "SetRulesCommand",
+  leave_room: "LeaveRoomCommand",
+  start_game: "StartGameCommand",
+  play: "PlayCommand",
+  pass: "PassCommand",
+  sync_state: "SyncStateCommand",
+};
+assert.deepEqual(
+  Object.keys(fixtures.registration_requests).sort(),
+  Object.keys(requestTypes).sort(),
+);
+assert.deepEqual(
+  Object.keys(fixtures.commands).sort(),
+  Object.keys(commandTypes).sort(),
+);
+assert.deepEqual(
+  Object.keys(fixtures.registration_responses).sort(),
+  Object.keys(requestTypes).sort(),
+);
+
+const importedTypes = [
+  ...Object.values(requestTypes),
+  ...Object.values(commandTypes),
+  "RegistrationRequest",
+  "RegistrationResponse",
+  "ClientCommand",
+  "CommandResult",
+  "StateEvent",
+  "ServerEvent",
+  "Card",
+  "GameState",
+  "Rank",
+  "Suit",
+  "CombinationType",
+];
+const source = [
+  `import type { ${importedTypes.join(", ")} } from ${JSON.stringify(types)}`,
+];
+let messageCount = 0;
+function checkLiteral(name, message, type, union) {
+  // Embedding the literal preserves every required field and discriminator.
+  // An imported JSON value with a type assertion would bypass this proof.
+  source.push(`const ${name} = ${JSON.stringify(message)} satisfies ${type}`);
+  if (union) source.push(`${name} satisfies ${union}`);
+  messageCount++;
+}
+for (const [name, message] of Object.entries(fixtures.registration_requests)) {
+  checkLiteral(
+    `request_${name}`,
+    message,
+    requestTypes[name],
+    "RegistrationRequest",
+  );
+}
+for (const [name, message] of Object.entries(fixtures.commands)) {
+  checkLiteral(`command_${name}`, message, commandTypes[name], "ClientCommand");
+}
+for (const [name, message] of Object.entries(fixtures.registration_responses)) {
+  checkLiteral(`response_${name}`, message, "RegistrationResponse");
+}
+const stateDiscriminators = new Set();
+for (const [name, message] of Object.entries(fixtures.events)) {
+  const type =
+    message.type === "command_result" ? "CommandResult" : "StateEvent";
+  if (type === "StateEvent") stateDiscriminators.add(message.type);
+  checkLiteral(`event_${name}`, message, type, "ServerEvent");
+}
+assert.deepEqual(
+  [...stateDiscriminators].sort(),
+  [
+    "state_snapshot",
+    "room_updated",
+    "game_started",
+    "state_updated",
+    "game_completed",
+  ].sort(),
+);
+// These are representation values; no UUID, revision-range or runtime validator
+// is implied by assignability. Invalid raw fixtures remain documentation only.
+source.push(
+  "const wireRanks = [1,2,3,4,5,6,7,8,9,10,11,12,13] satisfies readonly Rank[]",
+);
+source.push("const wireSuits = [1,2,3,4] satisfies readonly Suit[]");
+source.push(
+  "const wireCombinationTypes = [0,1,2,3,4,5,6,7,8] satisfies readonly CombinationType[]",
+);
+
+const negativeCases = [
+  [
+    "another command cannot supply acting identity",
+    { ...fixtures.commands.pass, player_id: "player-b" },
+    "ClientCommand",
+  ],
+  [
+    "card rank outside the domain enum is rejected",
+    { rank: 14, suit: 1 },
+    "Card",
+  ],
+  [
+    "seat counts require exactly four entries",
+    [13, 13, 13],
+    "GameState['hand_counts']",
+  ],
+  [
+    "an accepted result cannot carry an error",
+    {
+      ...fixtures.events.accepted,
+      error: { code: "invalid_play", message: "Rejected." },
+    },
+    "CommandResult",
+  ],
+];
+for (const [index, [reason, message, type]] of negativeCases.entries()) {
+  source.push(`// @ts-expect-error ${reason}`);
+  source.push(
+    `const negative_${index} = ${JSON.stringify(message)} satisfies ${type}`,
+  );
+}
+
+let temporaryDirectory;
+try {
+  temporaryDirectory = await mkdtemp(join(tmpdir(), "big2-protocol-contract-"));
+  const temporarySource = join(temporaryDirectory, "contract.ts");
+  await writeFile(temporarySource, `${source.join("\n")}\n`);
+  const result = spawnSync(
+    process.execPath,
+    [
+      compiler,
+      "--noEmit",
+      "--strict",
+      "--skipLibCheck",
+      "--target",
+      "ES2022",
+      "--module",
+      "ESNext",
+      "--moduleResolution",
+      "bundler",
+      temporarySource,
+    ],
+    { cwd: root, stdio: "inherit" },
+  );
+  if (result.error) throw result.error;
+  if (result.signal)
+    throw new Error(`TypeScript compiler terminated by ${result.signal}`);
+  process.exitCode = result.status ?? 1;
+  if (result.status === 0) {
+    console.log(
+      `Protocol contract: ${messageCount} shared literals and ${negativeCases.length} negative type cases passed.`,
+    );
+  }
+} finally {
+  if (temporaryDirectory)
+    await rm(temporaryDirectory, { recursive: true, force: true });
+}

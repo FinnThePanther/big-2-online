@@ -1,0 +1,800 @@
+{
+  "registration_requests": {
+    "create_room": {
+      "version": 1,
+      "type": "create_room",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "display_name": "Åda 🐾"
+    },
+    "join_room": {
+      "version": 1,
+      "type": "join_room",
+      "command_id": "22222222-2222-4222-8222-222222222222",
+      "room_code": "ABCDEF",
+      "display_name": "Åda 🐾"
+    }
+  },
+  "commands": {
+    "authenticate": {
+      "version": 1,
+      "type": "authenticate",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "session_token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "set_ready": {
+      "version": 1,
+      "type": "set_ready",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "expected_room_revision": 5,
+      "ready": false
+    },
+    "set_rules": {
+      "version": 1,
+      "type": "set_rules",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "expected_room_revision": 5,
+      "rules": {
+        "allow_triplets": true
+      }
+    },
+    "leave_room": {
+      "version": 1,
+      "type": "leave_room",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "expected_room_revision": 5
+    },
+    "start_game": {
+      "version": 1,
+      "type": "start_game",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "expected_room_revision": 5
+    },
+    "play": {
+      "version": 1,
+      "type": "play",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "game_id": "game-opaque-a",
+      "expected_game_revision": 1,
+      "cards": [
+        {
+          "rank": 1,
+          "suit": 1
+        }
+      ]
+    },
+    "pass": {
+      "version": 1,
+      "type": "pass",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "game_id": "game-opaque-a",
+      "expected_game_revision": 1
+    },
+    "sync_state": {
+      "version": 1,
+      "type": "sync_state",
+      "command_id": "11111111-1111-4111-8111-111111111111"
+    }
+  },
+  "registration_responses": {
+    "create_room": {
+      "version": 1,
+      "type": "session_created",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "session_token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "room_code": "ABCDEF",
+      "player_id": "player-a"
+    },
+    "join_room": {
+      "version": 1,
+      "type": "session_created",
+      "command_id": "22222222-2222-4222-8222-222222222222",
+      "session_token": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
+      "room_code": "ABCDEF",
+      "player_id": "player-b"
+    }
+  },
+  "events": {
+    "lobby": {
+      "version": 1,
+      "type": "state_snapshot",
+      "state": {
+        "room_code": "ABCDEF",
+        "host_id": "player-a",
+        "self_player_id": "player-a",
+        "members": [
+          {
+            "player_id": "player-a",
+            "display_name": "Åda 🐾",
+            "ready": false,
+            "connected": true
+          },
+          {
+            "player_id": "player-b",
+            "display_name": "Åda 🐾",
+            "ready": false,
+            "connected": false
+          }
+        ],
+        "rules": {
+          "allow_triplets": false
+        },
+        "started": false,
+        "room_revision": 2,
+        "game": null
+      }
+    },
+    "room_updated": {
+      "version": 1,
+      "type": "room_updated",
+      "state": {
+        "room_code": "ABCDEF",
+        "host_id": "player-a",
+        "self_player_id": "player-a",
+        "members": [
+          {
+            "player_id": "player-a",
+            "display_name": "Åda 🐾",
+            "ready": false,
+            "connected": true
+          },
+          {
+            "player_id": "player-b",
+            "display_name": "Åda 🐾",
+            "ready": false,
+            "connected": false
+          }
+        ],
+        "rules": {
+          "allow_triplets": false
+        },
+        "started": false,
+        "room_revision": 2,
+        "game": null
+      }
+    },
+    "game_started": {
+      "version": 1,
+      "type": "game_started",
+      "state": {
+        "room_code": "ABCDEF",
+        "host_id": "player-a",
+        "self_player_id": "player-a",
+        "members": [
+          {
+            "player_id": "player-a",
+            "display_name": "Åda 🐾",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-b",
+            "display_name": "Åda 🐾",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-c",
+            "display_name": "Cy",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-d",
+            "display_name": "Dee",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "rules": {
+          "allow_triplets": false
+        },
+        "started": true,
+        "room_revision": 9,
+        "game": {
+          "game_id": "game-opaque-a",
+          "game_revision": 1,
+          "seat": 0,
+          "hand": [
+            {
+              "rank": 13,
+              "suit": 1
+            },
+            {
+              "rank": 1,
+              "suit": 1
+            },
+            {
+              "rank": 2,
+              "suit": 1
+            },
+            {
+              "rank": 3,
+              "suit": 1
+            },
+            {
+              "rank": 4,
+              "suit": 1
+            },
+            {
+              "rank": 5,
+              "suit": 1
+            },
+            {
+              "rank": 6,
+              "suit": 1
+            },
+            {
+              "rank": 7,
+              "suit": 1
+            },
+            {
+              "rank": 8,
+              "suit": 1
+            },
+            {
+              "rank": 9,
+              "suit": 1
+            },
+            {
+              "rank": 10,
+              "suit": 1
+            },
+            {
+              "rank": 11,
+              "suit": 1
+            },
+            {
+              "rank": 12,
+              "suit": 1
+            }
+          ],
+          "hand_counts": [13, 13, 13, 13],
+          "rules": {
+            "allow_triplets": false
+          },
+          "turn": 0,
+          "current_play": {
+            "type": 0,
+            "cards": []
+          },
+          "last_player": -1,
+          "opening": true,
+          "passed": [false, false, false, false],
+          "pass_count": 0,
+          "complete": false,
+          "winner": -1
+        }
+      }
+    },
+    "move": {
+      "version": 1,
+      "type": "state_updated",
+      "state": {
+        "room_code": "ABCDEF",
+        "host_id": "player-a",
+        "self_player_id": "player-a",
+        "members": [
+          {
+            "player_id": "player-a",
+            "display_name": "Åda 🐾",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-b",
+            "display_name": "Åda 🐾",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-c",
+            "display_name": "Cy",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-d",
+            "display_name": "Dee",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "rules": {
+          "allow_triplets": false
+        },
+        "started": true,
+        "room_revision": 10,
+        "game": {
+          "game_id": "game-opaque-a",
+          "game_revision": 2,
+          "seat": 0,
+          "hand": [
+            {
+              "rank": 13,
+              "suit": 1
+            },
+            {
+              "rank": 2,
+              "suit": 1
+            },
+            {
+              "rank": 3,
+              "suit": 1
+            },
+            {
+              "rank": 4,
+              "suit": 1
+            },
+            {
+              "rank": 5,
+              "suit": 1
+            },
+            {
+              "rank": 6,
+              "suit": 1
+            },
+            {
+              "rank": 7,
+              "suit": 1
+            },
+            {
+              "rank": 8,
+              "suit": 1
+            },
+            {
+              "rank": 9,
+              "suit": 1
+            },
+            {
+              "rank": 10,
+              "suit": 1
+            },
+            {
+              "rank": 11,
+              "suit": 1
+            },
+            {
+              "rank": 12,
+              "suit": 1
+            }
+          ],
+          "hand_counts": [12, 13, 13, 13],
+          "rules": {
+            "allow_triplets": false
+          },
+          "turn": 1,
+          "current_play": {
+            "type": 1,
+            "cards": [
+              {
+                "rank": 1,
+                "suit": 1
+              }
+            ]
+          },
+          "last_player": 0,
+          "opening": false,
+          "passed": [false, false, false, false],
+          "pass_count": 0,
+          "complete": false,
+          "winner": -1
+        }
+      }
+    },
+    "trick_reset": {
+      "version": 1,
+      "type": "state_updated",
+      "state": {
+        "room_code": "ABCDEF",
+        "host_id": "player-a",
+        "self_player_id": "player-a",
+        "members": [
+          {
+            "player_id": "player-a",
+            "display_name": "Åda 🐾",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-b",
+            "display_name": "Åda 🐾",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-c",
+            "display_name": "Cy",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-d",
+            "display_name": "Dee",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "rules": {
+          "allow_triplets": false
+        },
+        "started": true,
+        "room_revision": 13,
+        "game": {
+          "game_id": "game-opaque-a",
+          "game_revision": 5,
+          "seat": 0,
+          "hand": [
+            {
+              "rank": 13,
+              "suit": 1
+            },
+            {
+              "rank": 2,
+              "suit": 1
+            },
+            {
+              "rank": 3,
+              "suit": 1
+            },
+            {
+              "rank": 4,
+              "suit": 1
+            },
+            {
+              "rank": 5,
+              "suit": 1
+            },
+            {
+              "rank": 6,
+              "suit": 1
+            },
+            {
+              "rank": 7,
+              "suit": 1
+            },
+            {
+              "rank": 8,
+              "suit": 1
+            },
+            {
+              "rank": 9,
+              "suit": 1
+            },
+            {
+              "rank": 10,
+              "suit": 1
+            },
+            {
+              "rank": 11,
+              "suit": 1
+            },
+            {
+              "rank": 12,
+              "suit": 1
+            }
+          ],
+          "hand_counts": [12, 13, 13, 13],
+          "rules": {
+            "allow_triplets": false
+          },
+          "turn": 0,
+          "current_play": {
+            "type": 0,
+            "cards": []
+          },
+          "last_player": 0,
+          "opening": false,
+          "passed": [false, false, false, false],
+          "pass_count": 0,
+          "complete": false,
+          "winner": -1
+        }
+      }
+    },
+    "game_completed": {
+      "version": 1,
+      "type": "game_completed",
+      "state": {
+        "room_code": "ABCDEF",
+        "host_id": "player-a",
+        "self_player_id": "player-a",
+        "members": [
+          {
+            "player_id": "player-a",
+            "display_name": "Åda 🐾",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-b",
+            "display_name": "Åda 🐾",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-c",
+            "display_name": "Cy",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-d",
+            "display_name": "Dee",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "rules": {
+          "allow_triplets": false
+        },
+        "started": true,
+        "room_revision": 58,
+        "game": {
+          "game_id": "game-opaque-a",
+          "game_revision": 50,
+          "seat": 0,
+          "hand": [],
+          "hand_counts": [0, 13, 13, 13],
+          "rules": {
+            "allow_triplets": false
+          },
+          "turn": -1,
+          "current_play": {
+            "type": 1,
+            "cards": [
+              {
+                "rank": 13,
+                "suit": 1
+              }
+            ]
+          },
+          "last_player": 0,
+          "opening": false,
+          "passed": [false, false, false, false],
+          "pass_count": 0,
+          "complete": true,
+          "winner": 0
+        }
+      }
+    },
+    "recovery": {
+      "version": 1,
+      "type": "state_snapshot",
+      "state": {
+        "room_code": "ABCDEF",
+        "host_id": "player-a",
+        "self_player_id": "player-a",
+        "members": [
+          {
+            "player_id": "player-a",
+            "display_name": "Åda 🐾",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-b",
+            "display_name": "Åda 🐾",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-c",
+            "display_name": "Cy",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "player_id": "player-d",
+            "display_name": "Dee",
+            "ready": true,
+            "connected": false
+          }
+        ],
+        "rules": {
+          "allow_triplets": false
+        },
+        "started": true,
+        "room_revision": 16,
+        "game": {
+          "game_id": "game-opaque-a",
+          "game_revision": 5,
+          "seat": 0,
+          "hand": [
+            {
+              "rank": 13,
+              "suit": 1
+            },
+            {
+              "rank": 2,
+              "suit": 1
+            },
+            {
+              "rank": 3,
+              "suit": 1
+            },
+            {
+              "rank": 4,
+              "suit": 1
+            },
+            {
+              "rank": 5,
+              "suit": 1
+            },
+            {
+              "rank": 6,
+              "suit": 1
+            },
+            {
+              "rank": 7,
+              "suit": 1
+            },
+            {
+              "rank": 8,
+              "suit": 1
+            },
+            {
+              "rank": 9,
+              "suit": 1
+            },
+            {
+              "rank": 10,
+              "suit": 1
+            },
+            {
+              "rank": 11,
+              "suit": 1
+            },
+            {
+              "rank": 12,
+              "suit": 1
+            }
+          ],
+          "hand_counts": [12, 13, 13, 13],
+          "rules": {
+            "allow_triplets": false
+          },
+          "turn": 0,
+          "current_play": {
+            "type": 0,
+            "cards": []
+          },
+          "last_player": 0,
+          "opening": false,
+          "passed": [false, false, false, false],
+          "pass_count": 0,
+          "complete": false,
+          "winner": -1
+        }
+      }
+    },
+    "accepted": {
+      "version": 1,
+      "type": "command_result",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "status": "accepted",
+      "room_code": "ABCDEF",
+      "room_revision": 10,
+      "game_id": "game-opaque-a",
+      "game_revision": 2,
+      "error": null
+    },
+    "accepted_lobby": {
+      "version": 1,
+      "type": "command_result",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "status": "accepted",
+      "room_code": "ABCDEF",
+      "room_revision": 2,
+      "game_id": null,
+      "game_revision": null,
+      "error": null
+    },
+    "rejected": {
+      "version": 1,
+      "type": "command_result",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "status": "rejected",
+      "room_code": "ABCDEF",
+      "room_revision": 13,
+      "game_id": "game-opaque-a",
+      "game_revision": 5,
+      "error": {
+        "code": "stale_game_revision",
+        "message": "Recover current state before retrying."
+      }
+    },
+    "registration_rejected": {
+      "version": 1,
+      "type": "command_result",
+      "command_id": "22222222-2222-4222-8222-222222222222",
+      "status": "rejected",
+      "room_code": null,
+      "room_revision": null,
+      "game_id": null,
+      "game_revision": null,
+      "error": {
+        "code": "room_full",
+        "message": "The room is full."
+      }
+    },
+    "uncorrelated_error": {
+      "version": 1,
+      "type": "command_result",
+      "command_id": null,
+      "status": "rejected",
+      "room_code": null,
+      "room_revision": null,
+      "game_id": null,
+      "game_revision": null,
+      "error": {
+        "code": "invalid_message",
+        "message": "The message is malformed."
+      }
+    }
+  },
+  "invalid": [
+    {
+      "name": "malformed_json",
+      "transport": "websocket",
+      "raw": "{",
+      "error_code": "invalid_message",
+      "close_code": null
+    },
+    {
+      "name": "duplicate_key",
+      "transport": "websocket",
+      "raw": "{\"version\":1,\"type\":\"sync_state\",\"type\":\"pass\",\"command_id\":\"11111111-1111-4111-8111-111111111111\"}",
+      "error_code": "invalid_message",
+      "close_code": null
+    },
+    {
+      "name": "missing_command_id",
+      "transport": "websocket",
+      "raw": "{\"version\":1,\"type\":\"sync_state\"}",
+      "error_code": "invalid_message",
+      "close_code": null
+    },
+    {
+      "name": "unknown_command_field",
+      "transport": "websocket",
+      "raw": "{\"version\":1,\"type\":\"sync_state\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"player_id\":\"player-b\"}",
+      "error_code": "invalid_message",
+      "close_code": null
+    },
+    {
+      "name": "unsupported_version",
+      "transport": "websocket",
+      "raw": "{\"version\":2,\"type\":\"sync_state\",\"command_id\":\"11111111-1111-4111-8111-111111111111\"}",
+      "error_code": "unsupported_version",
+      "close_code": 4002
+    },
+    {
+      "name": "unknown_command",
+      "transport": "websocket",
+      "raw": "{\"version\":1,\"type\":\"rematch\",\"command_id\":\"11111111-1111-4111-8111-111111111111\"}",
+      "error_code": "unknown_command",
+      "close_code": null
+    },
+    {
+      "name": "invalid_session",
+      "transport": "websocket",
+      "raw": "{\"version\":1,\"type\":\"authenticate\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"session_token\":\"\"}",
+      "error_code": "invalid_session",
+      "close_code": 4003
+    },
+    {
+      "name": "binary_input",
+      "transport": "websocket",
+      "raw": "binary frame payload",
+      "error_code": "invalid_message",
+      "close_code": 1003
+    },
+    {
+      "name": "invalid_registration_name",
+      "transport": "http",
+      "raw": "{\"version\":1,\"type\":\"create_room\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"display_name\":\"   \"}",
+      "error_code": "invalid_message",
+      "close_code": null
+    }
+  ]
+}

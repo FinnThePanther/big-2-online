@@ -1,0 +1,214 @@
+// V0 wire representations. These declarations do not validate runtime input.
+export const Version = 1
+export const MaxMessageBytes = 16384
+export const MaxRevision = 9007199254740991
+export const AuthenticationTimeoutSeconds = 5
+export const CloseUnsupportedData = 1003
+export const CloseMessageTooBig = 1009
+export const CloseReplaced = 4001
+export const CloseUnsupportedVersion = 4002
+export const CloseInvalidSession = 4003
+
+export const TypeCreateRoom = 'create_room'
+export const TypeJoinRoom = 'join_room'
+export const TypeAuthenticate = 'authenticate'
+export const TypeSetReady = 'set_ready'
+export const TypeSetRules = 'set_rules'
+export const TypeLeaveRoom = 'leave_room'
+export const TypeStartGame = 'start_game'
+export const TypePlay = 'play'
+export const TypePass = 'pass'
+export const TypeSyncState = 'sync_state'
+export const TypeSessionCreated = 'session_created'
+export const TypeCommandResult = 'command_result'
+export const TypeStateSnapshot = 'state_snapshot'
+export const TypeRoomUpdated = 'room_updated'
+export const TypeGameStarted = 'game_started'
+export const TypeStateUpdated = 'state_updated'
+export const TypeGameCompleted = 'game_completed'
+export const StatusAccepted = 'accepted'
+export const StatusRejected = 'rejected'
+export const ErrInvalidMessage = 'invalid_message'
+export const ErrUnsupportedVersion = 'unsupported_version'
+export const ErrUnknownCommand = 'unknown_command'
+export const ErrInvalidSession = 'invalid_session'
+export const ErrRoomNotFound = 'room_not_found'
+export const ErrRoomFull = 'room_full'
+export const ErrRoomStarted = 'room_started'
+export const ErrForbidden = 'forbidden'
+export const ErrRoomNotReady = 'room_not_ready'
+export const ErrGameNotStarted = 'game_not_started'
+export const ErrGameComplete = 'game_complete'
+export const ErrNotYourTurn = 'not_your_turn'
+export const ErrInvalidPlay = 'invalid_play'
+export const ErrInvalidPass = 'invalid_pass'
+export const ErrStaleRoomRevision = 'stale_room_revision'
+export const ErrStaleGameRevision = 'stale_game_revision'
+export const ErrGameMismatch = 'game_mismatch'
+export const ErrCommandIDConflict = 'command_id_conflict'
+export const ErrInternal = 'internal_error'
+
+export type ErrorCode =
+  | typeof ErrInvalidMessage
+  | typeof ErrUnsupportedVersion
+  | typeof ErrUnknownCommand
+  | typeof ErrInvalidSession
+  | typeof ErrRoomNotFound
+  | typeof ErrRoomFull
+  | typeof ErrRoomStarted
+  | typeof ErrForbidden
+  | typeof ErrRoomNotReady
+  | typeof ErrGameNotStarted
+  | typeof ErrGameComplete
+  | typeof ErrNotYourTurn
+  | typeof ErrInvalidPlay
+  | typeof ErrInvalidPass
+  | typeof ErrStaleRoomRevision
+  | typeof ErrStaleGameRevision
+  | typeof ErrGameMismatch
+  | typeof ErrCommandIDConflict
+  | typeof ErrInternal
+
+export type Rank = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13
+export type Suit = 1 | 2 | 3 | 4
+export type CombinationType = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
+
+export interface Card {
+  rank: Rank
+  suit: Suit
+}
+export interface Rules {
+  allow_triplets: boolean
+}
+export interface Combination {
+  type: CombinationType
+  cards: readonly Card[]
+}
+export interface Member {
+  player_id: string
+  display_name: string
+  ready: boolean
+  connected: boolean
+}
+export interface GameState {
+  game_id: string
+  game_revision: number
+  seat: number
+  hand: readonly Card[]
+  hand_counts: readonly [number, number, number, number]
+  rules: Rules
+  turn: number
+  current_play: Combination
+  last_player: number
+  opening: boolean
+  passed: readonly [boolean, boolean, boolean, boolean]
+  pass_count: number
+  complete: boolean
+  winner: number
+}
+export interface RoomState {
+  room_code: string
+  host_id: string
+  self_player_id: string
+  members: readonly Member[]
+  rules: Rules
+  started: boolean
+  room_revision: number
+  game: GameState | null
+}
+
+export interface Envelope {
+  version: typeof Version
+  type: string
+}
+export interface Command extends Envelope {
+  command_id: string
+}
+export interface RoomMutationCommand extends Command {
+  expected_room_revision: number
+}
+export interface GameCommand extends Command {
+  game_id: string
+  expected_game_revision: number
+}
+export interface CreateRoomRequest extends Command {
+  type: typeof TypeCreateRoom
+  display_name: string
+}
+export interface JoinRoomRequest extends Command {
+  type: typeof TypeJoinRoom
+  room_code: string
+  display_name: string
+}
+export type RegistrationRequest = CreateRoomRequest | JoinRoomRequest
+export interface AuthenticateCommand extends Command {
+  type: typeof TypeAuthenticate
+  session_token: string
+}
+export interface SetReadyCommand extends RoomMutationCommand {
+  type: typeof TypeSetReady
+  ready: boolean
+}
+export interface SetRulesCommand extends RoomMutationCommand {
+  type: typeof TypeSetRules
+  rules: Rules
+}
+export interface LeaveRoomCommand extends RoomMutationCommand {
+  type: typeof TypeLeaveRoom
+}
+export interface StartGameCommand extends RoomMutationCommand {
+  type: typeof TypeStartGame
+}
+export interface PlayCommand extends GameCommand {
+  type: typeof TypePlay
+  cards: readonly Card[]
+}
+export interface PassCommand extends GameCommand {
+  type: typeof TypePass
+}
+export interface SyncStateCommand extends Command {
+  type: typeof TypeSyncState
+}
+export type ClientCommand =
+  | AuthenticateCommand
+  | SetReadyCommand
+  | SetRulesCommand
+  | LeaveRoomCommand
+  | StartGameCommand
+  | PlayCommand
+  | PassCommand
+  | SyncStateCommand
+
+export interface RegistrationResponse extends Envelope {
+  type: typeof TypeSessionCreated
+  command_id: string
+  session_token: string
+  room_code: string
+  player_id: string
+}
+export interface Error {
+  code: ErrorCode
+  message: string
+}
+interface ResultContext extends Envelope {
+  type: typeof TypeCommandResult
+  room_code: string | null
+  room_revision: number | null
+  game_id: string | null
+  game_revision: number | null
+}
+export type CommandResult = ResultContext &
+  (
+    | { command_id: string; status: typeof StatusAccepted; error: null }
+    | { command_id: string | null; status: typeof StatusRejected; error: Error }
+  )
+export interface StateEvent extends Envelope {
+  type:
+    | typeof TypeStateSnapshot
+    | typeof TypeRoomUpdated
+    | typeof TypeGameStarted
+    | typeof TypeStateUpdated
+    | typeof TypeGameCompleted
+  state: RoomState
+}
+export type ServerEvent = CommandResult | StateEvent

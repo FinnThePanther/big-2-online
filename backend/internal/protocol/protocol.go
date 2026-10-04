@@ -1,0 +1,213 @@
+// Package protocol defines V0 wire representations, not runtime validation.
+package protocol
+
+import (
+	"encoding/json"
+
+	"big2online/backend/internal/cards"
+	"big2online/backend/internal/combinations"
+)
+
+const (
+	Version                      = 1
+	MaxMessageBytes              = 16384
+	MaxRevision                  = 9007199254740991
+	AuthenticationTimeoutSeconds = 5
+	CloseUnsupportedData         = 1003
+	CloseMessageTooBig           = 1009
+	CloseReplaced                = 4001
+	CloseUnsupportedVersion      = 4002
+	CloseInvalidSession          = 4003
+
+	TypeCreateRoom     = "create_room"
+	TypeJoinRoom       = "join_room"
+	TypeAuthenticate   = "authenticate"
+	TypeSetReady       = "set_ready"
+	TypeSetRules       = "set_rules"
+	TypeLeaveRoom      = "leave_room"
+	TypeStartGame      = "start_game"
+	TypePlay           = "play"
+	TypePass           = "pass"
+	TypeSyncState      = "sync_state"
+	TypeSessionCreated = "session_created"
+	TypeCommandResult  = "command_result"
+	TypeStateSnapshot  = "state_snapshot"
+	TypeRoomUpdated    = "room_updated"
+	TypeGameStarted    = "game_started"
+	TypeStateUpdated   = "state_updated"
+	TypeGameCompleted  = "game_completed"
+
+	StatusAccepted = "accepted"
+	StatusRejected = "rejected"
+)
+
+type ErrorCode string
+
+const (
+	ErrInvalidMessage     ErrorCode = "invalid_message"
+	ErrUnsupportedVersion ErrorCode = "unsupported_version"
+	ErrUnknownCommand     ErrorCode = "unknown_command"
+	ErrInvalidSession     ErrorCode = "invalid_session"
+	ErrRoomNotFound       ErrorCode = "room_not_found"
+	ErrRoomFull           ErrorCode = "room_full"
+	ErrRoomStarted        ErrorCode = "room_started"
+	ErrForbidden          ErrorCode = "forbidden"
+	ErrRoomNotReady       ErrorCode = "room_not_ready"
+	ErrGameNotStarted     ErrorCode = "game_not_started"
+	ErrGameComplete       ErrorCode = "game_complete"
+	ErrNotYourTurn        ErrorCode = "not_your_turn"
+	ErrInvalidPlay        ErrorCode = "invalid_play"
+	ErrInvalidPass        ErrorCode = "invalid_pass"
+	ErrStaleRoomRevision  ErrorCode = "stale_room_revision"
+	ErrStaleGameRevision  ErrorCode = "stale_game_revision"
+	ErrGameMismatch       ErrorCode = "game_mismatch"
+	ErrCommandIDConflict  ErrorCode = "command_id_conflict"
+	ErrInternal           ErrorCode = "internal_error"
+)
+
+// List preserves the wire convention that empty arrays are never null.
+type List[T any] []T
+
+func (list List[T]) MarshalJSON() ([]byte, error) {
+	if len(list) == 0 {
+		return []byte("[]"), nil
+	}
+	return json.Marshal([]T(list))
+}
+
+type Envelope struct {
+	Version int    `json:"version"`
+	Type    string `json:"type"`
+}
+
+type Command struct {
+	Envelope
+	CommandID string `json:"command_id"`
+}
+
+type RoomMutationCommand struct {
+	Command
+	ExpectedRoomRevision int64 `json:"expected_room_revision"`
+}
+
+type GameCommand struct {
+	Command
+	GameID               string `json:"game_id"`
+	ExpectedGameRevision int64  `json:"expected_game_revision"`
+}
+
+type CreateRoomRequest struct {
+	Command
+	DisplayName string `json:"display_name"`
+}
+
+type JoinRoomRequest struct {
+	Command
+	RoomCode    string `json:"room_code"`
+	DisplayName string `json:"display_name"`
+}
+
+type AuthenticateCommand struct {
+	Command
+	SessionToken string `json:"session_token"`
+}
+
+type SetReadyCommand struct {
+	RoomMutationCommand
+	Ready bool `json:"ready"`
+}
+
+type SetRulesCommand struct {
+	RoomMutationCommand
+	Rules Rules `json:"rules"`
+}
+
+type LeaveRoomCommand = RoomMutationCommand
+type StartGameCommand = RoomMutationCommand
+
+type PlayCommand struct {
+	GameCommand
+	Cards List[Card] `json:"cards"`
+}
+
+type PassCommand = GameCommand
+type SyncStateCommand = Command
+
+type RegistrationResponse struct {
+	Envelope
+	CommandID    string `json:"command_id"`
+	SessionToken string `json:"session_token"`
+	RoomCode     string `json:"room_code"`
+	PlayerID     string `json:"player_id"`
+}
+
+type Error struct {
+	Code    ErrorCode `json:"code"`
+	Message string    `json:"message"`
+}
+
+// CommandResult uses explicit nulls for context that is unavailable.
+type CommandResult struct {
+	Envelope
+	CommandID    *string `json:"command_id"`
+	Status       string  `json:"status"`
+	RoomCode     *string `json:"room_code"`
+	RoomRevision *int64  `json:"room_revision"`
+	GameID       *string `json:"game_id"`
+	GameRevision *int64  `json:"game_revision"`
+	Error        *Error  `json:"error"`
+}
+
+type Rules struct {
+	AllowTriplets bool `json:"allow_triplets"`
+}
+
+type Card struct {
+	Rank cards.Rank `json:"rank"`
+	Suit cards.Suit `json:"suit"`
+}
+
+type Combination struct {
+	Type  combinations.Type `json:"type"`
+	Cards List[Card]        `json:"cards"`
+}
+
+type Member struct {
+	PlayerID    string `json:"player_id"`
+	DisplayName string `json:"display_name"`
+	Ready       bool   `json:"ready"`
+	Connected   bool   `json:"connected"`
+}
+
+type GameState struct {
+	GameID       string      `json:"game_id"`
+	GameRevision int64       `json:"game_revision"`
+	Seat         int         `json:"seat"`
+	Hand         List[Card]  `json:"hand"`
+	HandCounts   [4]int      `json:"hand_counts"`
+	Rules        Rules       `json:"rules"`
+	Turn         int         `json:"turn"`
+	CurrentPlay  Combination `json:"current_play"`
+	LastPlayer   int         `json:"last_player"`
+	Opening      bool        `json:"opening"`
+	Passed       [4]bool     `json:"passed"`
+	PassCount    int         `json:"pass_count"`
+	Complete     bool        `json:"complete"`
+	Winner       int         `json:"winner"`
+}
+
+type RoomState struct {
+	RoomCode     string       `json:"room_code"`
+	HostID       string       `json:"host_id"`
+	SelfPlayerID string       `json:"self_player_id"`
+	Members      List[Member] `json:"members"`
+	Rules        Rules        `json:"rules"`
+	Started      bool         `json:"started"`
+	RoomRevision int64        `json:"room_revision"`
+	Game         *GameState   `json:"game"`
+}
+
+type StateEvent struct {
+	Envelope
+	State RoomState `json:"state"`
+}
