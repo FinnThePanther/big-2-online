@@ -1,0 +1,260 @@
+# V0 client/server protocol
+
+This is the canonical V0 JSON wire contract. [Game rules](rules.md) remain authoritative for gameplay. [Go DTOs](../backend/internal/protocol/protocol.go), [TypeScript types](../frontend/src/protocol/types.ts), and [shared fixtures](../tests/protocol/fixtures.json) represent this contract. DEV-83 defines the protocol; handlers, networking, runtime validation, revisions, deduplication, presence storage, and recovery execution belong to later tickets.
+
+Go decoding and TypeScript types do not perform runtime validation. In particular, ordinary Go JSON decoding does not establish required-field presence, reject duplicate/unknown keys, or enforce these semantic constraints. The fixtures and contract checks prove representation agreement, not execution of network semantics.
+
+## Wire conventions
+
+Use UTF-8 JSON objects with snake_case fields. Every application message has the following required fields. Messages are flat; there is no nested command envelope.
+
+| Field     | Type                 | Meaning                            |
+| --------- | -------------------- | ---------------------------------- |
+| `version` | integer, exactly `1` | Protocol version                   |
+| `type`    | string               | Message discriminator listed below |
+
+Every client request/command additionally requires `command_id`, a client-generated UUID string. IDs correlate private results. Generate a new ID for new intent and preserve the original ID/content when retrying an uncertain authenticated mutation.
+
+All documented fields are required, including nullable fields. Null is permitted only where listed. Empty arrays serialize as `[]`, never `null`; booleans, zeros, and `-1` sentinels are not omitted. Incoming commands reject missing fields, duplicate JSON keys, unknown fields (including nested fields), wrong JSON types, invalid enum values, and invalid semantic values without changing state. Authentication credential absence or malformed value is the exception: an absent, empty, or non-string `session_token` on `authenticate` uses `invalid_session`, closes with 4003, and exposes no room context. The general required-field/type rejection applies to other fields. Clients tolerate additional fields on known server events. Unknown command discriminators produce `unknown_command`; an unsupported version produces `unsupported_version` and closes the socket with 4002.
+
+Application messages are at most 16 KiB (16,384 UTF-8 bytes). WebSockets carry text JSON; binary input closes with 1003 and oversized input closes with 1009. Revision values and expected revisions are integers in `1..9007199254740991` (`2^53−1`). Domain legality is still checked after structural validation. This document does not define overflow storage behavior or runtime validators.
+
+Public player and game identifiers are opaque nonempty strings, separate from credentials. Each game receives a fresh `game_id`; future rematches must use a new ID to reject old-game actions. No rematch command is defined here.
+
+## HTTP registration
+
+The Go service routes are `POST /rooms` and `POST /rooms/join`. The PWA uses `/api/rooms` and `/api/rooms/join`; Vite proxies the `/api` prefix, and production deployment maps that same public prefix to the Go routes. This issue does not wire these routes. Requests and responses use `application/json`. Registration responses, including errors, are private and use `Cache-Control: no-store`.
+
+| Operation          | Request `type` | Fields in addition to `version`, `type`, `command_id` | Success                    |
+| ------------------ | -------------- | ----------------------------------------------------- | -------------------------- |
+| `POST /rooms`      | `create_room`  | `display_name`: string                                | HTTP 201 `session_created` |
+| `POST /rooms/join` | `join_room`    | `room_code`: string; `display_name`: string           | HTTP 201 `session_created` |
+
+Trim surrounding whitespace from `display_name`; require 1–32 Unicode code points afterward, reject control characters, and allow duplicate names. The normalized name appears in public member views. Room lookup trims surrounding whitespace and uppercases codes, as the existing manager does. Generated codes have six characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`; responses return the canonical code. An unknown normalized room is `room_not_found`.
+
+Creating admits the creator as unready host and first member. Joining appends an unready member without changing existing readiness; admission is limited to four members and unstarted rooms. Restoration never performs a new join.
+
+A `session_created` response has these required fields in addition to `version` and `type`:
+
+| Field           | Type          | Meaning                                |
+| --------------- | ------------- | -------------------------------------- |
+| `command_id`    | UUID string   | Registration request correlation       |
+| `session_token` | opaque string | Private reusable membership credential |
+| `room_code`     | string        | Public canonical room code             |
+| `player_id`     | opaque string | Public registering player identity     |
+
+For example, `registration_requests.create_room` and `registration_responses.create_room` in the [shared fixture file](../tests/protocol/fixtures.json) are a complete request/response pair. The corresponding `.join_room` entries demonstrate joining. Fixture tokens are synthetic.
+
+Registration failures use the same rejected `command_result` shape as WebSocket errors: correlate a valid command ID when possible, otherwise use `command_id: null`; unavailable room/game context is explicitly null. Applicable HTTP status mappings are:
+
+| Error code                                                  | HTTP status |
+| ----------------------------------------------------------- | ----------- |
+| `invalid_message`, `unsupported_version`, `unknown_command` | 400         |
+| `room_not_found`                                            | 404         |
+| `room_full`, `room_started`                                 | 409         |
+| `internal_error`                                            | 500         |
+
+Anonymous registration IDs provide correlation, not idempotency. Clients must not automatically retry uncertain create/join requests: a repeated registration can create another membership. `events.registration_rejected` is a full HTTP error-body example in the [fixtures](../tests/protocol/fixtures.json).
+
+## WebSocket commands
+
+`GET /ws` upgrades the connection; the PWA connects through `/api/ws`. Authentication is the first application command and presents the stored token in the message body within five seconds of opening. Credentials must never appear in URLs, shared state, logs, or errors. Before authentication succeeds, expose no room/private state and deny all other application commands with `invalid_session` and close 4003. Authentication timeout also uses invalid-session handling. A successful authentication returns a correlated accepted result followed by a full current `state_snapshot`; the client waits for this recovery before sending mutations.
+
+Every command requires `version: 1`, its listed `type`, and a UUID `command_id`. No client-supplied room/player/seat identity is accepted: the server derives the actor and membership from the authenticated session.
+
+| `type`         | Additional required fields                                                        | Preconditions and accepted outcome                                                                                                                                |
+| -------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `authenticate` | `session_token`: string                                                           | Validate the reusable credential; result then `state_snapshot`                                                                                                    |
+| `set_ready`    | `expected_room_revision`: revision; `ready`: boolean                              | Lobby only; set acting member's readiness; changed state emits `room_updated`                                                                                     |
+| `set_rules`    | `expected_room_revision`: revision; `rules`: Rules                                | Host and lobby only; an actual change clears everyone's readiness and emits `room_updated`; same rules preserve readiness                                         |
+| `leave_room`   | `expected_room_revision`: revision                                                | Lobby only; invalidate membership, remove member, preserve survivor order, clear survivor readiness, and make earliest survivor host; `room_updated` to survivors |
+| `start_game`   | `expected_room_revision`: revision                                                | Host, unstarted room, exactly four members, all ready; initialize game in join-order seats and emit `game_started`                                                |
+| `play`         | `game_id`: opaque string; `expected_game_revision`: revision; `cards`: Card array | Active game, correct game/revision/turn; valid owned selection under canonical rules; emit `state_updated` or winning `game_completed`                            |
+| `pass`         | `game_id`: opaque string; `expected_game_revision`: revision                      | Active game, correct game/revision/turn; legal pass under canonical rules; emit `state_updated`                                                                   |
+| `sync_state`   | none                                                                              | Valid authenticated membership; result then full `state_snapshot`; no revision precondition                                                                       |
+
+Readiness and rules operations, lobby departure, and start preserve the existing room policy. Joining does not reset others' readiness. Actual rule changes and departures reset readiness; setting the existing ready/rules value is a successful no-op. No new join, start, disconnect gameplay, or rematch policy is introduced. The sole rule is `allow_triplets`, default false. Failed initialization preserves lobby state. Start requires four ready members; this contract adds no connected-member condition.
+
+`play.cards` selects distinct, valid cards from the actor's hand, with length 1, 2, 3, or 5 and legality governed by [rules.md](rules.md), including disabled standalone triplets, opening card, combination strength, and passed-player restrictions. A player cannot pass while leading an empty trick. Invalid selection is `invalid_play`; illegal pass is `invalid_pass`.
+
+A successful leave sends its private result before normally closing the departing connection (1000). Only remaining members receive the updated room state. Membership invalidation ends retained command outcomes; the departed token cannot restore membership. Ordinary accepted mutations send the sender's private result before its resulting state event.
+
+Each `commands.<type>` entry in the [fixtures](../tests/protocol/fixtures.json) is a complete valid shape for the corresponding command; fixtures demonstrate representation rather than an executable transaction sequence.
+
+## Command results and errors
+
+`command_result` is private to the requesting connection. It never replaces authoritative client state. All fields below are required in addition to `version: 1` and `type: "command_result"`:
+
+| Field           | Type                         | Meaning                                                                               |
+| --------------- | ---------------------------- | ------------------------------------------------------------------------------------- |
+| `command_id`    | UUID string or null          | Accepted results require a string; rejected input that cannot be correlated uses null |
+| `status`        | `"accepted"` or `"rejected"` | Terminal outcome                                                                      |
+| `room_code`     | string or null               | Result's applicable public room context                                               |
+| `room_revision` | revision or null             | Resulting applicable room revision                                                    |
+| `game_id`       | string or null               | Result's applicable game context; null before game start                              |
+| `game_revision` | revision or null             | Resulting applicable game revision; null before game start                            |
+| `error`         | Error or null                | Accepted requires null; rejected requires Error                                       |
+
+There is one Error shape across both transports: required `code` (one of the stable strings below) and `message` (human-readable string). Copy may vary; clients branch on `code`. Messages never disclose credentials, private cards, or raw internal errors. Invalid-session results expose no room/private view and use null room/game context. WebSocket results have no HTTP status.
+
+| Code                  | Meaning                                                                                                                                       |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_message`     | Malformed JSON, duplicate keys, missing/unknown fields, wrong types, invalid UUID/ranges/enums/name, or other structural constraint violation |
+| `unsupported_version` | Message version other than 1                                                                                                                  |
+| `unknown_command`     | Unsupported command discriminator for the transport                                                                                           |
+| `invalid_session`     | Authentication required or credential missing, malformed, unknown, revoked, expired-room, or invalidated by restart                           |
+| `room_not_found`      | Registration references an unknown room                                                                                                       |
+| `room_full`           | Registration room already has four members                                                                                                    |
+| `room_started`        | Join or lobby-only operation attempted after start                                                                                            |
+| `forbidden`           | Acting member lacks required host permission                                                                                                  |
+| `room_not_ready`      | Start requires exactly four ready members                                                                                                     |
+| `game_not_started`    | Game action requested before initialization                                                                                                   |
+| `game_complete`       | Play/pass attempted after completion                                                                                                          |
+| `not_your_turn`       | Acting seat is not the current turn                                                                                                           |
+| `invalid_play`        | Card selection or play is illegal under canonical rules                                                                                       |
+| `invalid_pass`        | Pass is illegal under canonical rules                                                                                                         |
+| `stale_room_revision` | Lobby mutation's expected room revision does not match                                                                                        |
+| `stale_game_revision` | Game action's expected game revision does not match                                                                                           |
+| `game_mismatch`       | Game ID is unknown or does not match the current game                                                                                         |
+| `command_id_conflict` | Retained mutation ID reused with different command content                                                                                    |
+| `internal_error`      | Internal failure with sanitized copy                                                                                                          |
+
+The complete examples `events.accepted`, `.accepted_lobby`, `.rejected`, and `.uncorrelated_error` in the [fixtures](../tests/protocol/fixtures.json) cover game/lobby results and nullable correlation. For example:
+
+```json
+{
+  "version": 1,
+  "type": "command_result",
+  "command_id": null,
+  "status": "rejected",
+  "room_code": null,
+  "room_revision": null,
+  "game_id": null,
+  "game_revision": null,
+  "error": { "code": "invalid_message", "message": "The message is malformed." }
+}
+```
+
+Other well-formed command rejections keep the authenticated socket usable. Malformed or unknown authenticated application commands report structured errors without mutation. Unsupported version, binary, size, invalid-session, and replacement handling have the close semantics below.
+
+## Complete player-specific state
+
+Every state event has required `version: 1`, `type` from the table, and `state`: RoomState. These are complete replacements, not patches.
+
+| `type`           | Occasion                                                          |
+| ---------------- | ----------------------------------------------------------------- |
+| `state_snapshot` | Authentication, `sync_state`, duplicate replay, mismatch recovery |
+| `room_updated`   | Changed lobby state or presence                                   |
+| `game_started`   | Accepted initial start                                            |
+| `state_updated`  | Accepted play/pass, including trick reset                         |
+| `game_completed` | Winning play, final state                                         |
+
+A mutation that changes visible state emits exactly one appropriate state event per recipient. A winning play emits `game_completed`, with no separate `state_updated` for that mutation. Successful no-ops neither advance revisions nor require a broadcast. Results precede resulting state events for the sender. State events are ordered by room revision within the valid membership and active connection; older snapshots/events never replace newer client state. A delayed old command result must never roll state back.
+
+RoomState fields are all required:
+
+| Field            | Type              | Meaning                                                                |
+| ---------------- | ----------------- | ---------------------------------------------------------------------- |
+| `room_code`      | string            | Canonical public room code                                             |
+| `host_id`        | string            | Public host player identity                                            |
+| `self_player_id` | string            | Authenticated viewer identity                                          |
+| `members`        | Member array      | Join order; array positions become fixed seats at start                |
+| `rules`          | Rules             | Room rule selection                                                    |
+| `started`        | boolean           | Whether game initialization occurred                                   |
+| `room_revision`  | revision          | Current externally visible room/game revision                          |
+| `game`           | GameState or null | Explicit null in lobby; complete viewer-specific game once initialized |
+
+Member fields are required `player_id` (public opaque string), `display_name` (normalized string), `ready` (boolean), and `connected` (boolean presence). Rules has required `allow_triplets` (boolean). No other V0 settings exist. Lobby state invents no hands or hand counts.
+
+GameState fields are all required:
+
+| Field           | Type                       | Meaning                                                               |
+| --------------- | -------------------------- | --------------------------------------------------------------------- |
+| `game_id`       | opaque string              | Identity of this game                                                 |
+| `game_revision` | revision                   | Accepted play/pass revision                                           |
+| `seat`          | integer 0–3                | Viewer seat                                                           |
+| `hand`          | Card array                 | Only viewer's remaining cards, preserving existing hand order         |
+| `hand_counts`   | exactly four integers 0–13 | Remaining card counts indexed by seat                                 |
+| `rules`         | Rules                      | Game rules fixed at initialization                                    |
+| `turn`          | integer 0–3 or -1          | Current turn; -1 after completion                                     |
+| `current_play`  | Combination                | Last/current public combination; empty trick uses type 0 and cards [] |
+| `last_player`   | integer 0–3 or -1          | Last successful player; -1 before any play                            |
+| `opening`       | boolean                    | Whether opening-play requirement still applies                        |
+| `passed`        | exactly four booleans      | Passed flags indexed by seat                                          |
+| `pass_count`    | integer 0–3                | Passes after most recent successful play                              |
+| `complete`      | boolean                    | Game ended after first empty hand                                     |
+| `winner`        | integer 0–3 or -1          | Winner; -1 before completion                                          |
+
+A Combination has required `type` (numeric CombinationType) and `cards` (Card array). A Card has required numeric `rank` and `suit` from the tables below. State must preserve domain sentinels, trick-reset behavior, and game completion behavior; it does not calculate scores or placements.
+
+Use safe player projections, never serialize full internal room/game snapshots. No state payload includes opponent hands, session tokens, or credential digests. Opponents' remaining cards stay hidden even after completion. Public current-play cards are visible to all recipients.
+
+The [fixtures](../tests/protocol/fixtures.json) contain full examples at `events.lobby` (game null), `.room_updated`, `.game_started` (13-card own hand), `.move`, `.trick_reset` (empty current play), `.game_completed` (empty winner hand), and `.recovery` (presence changed). These exact fixture sections are the representative snapshots; their full bodies are intentionally kept in one shared file.
+
+## Numeric enum mappings
+
+These are the existing domain enum values, ascending in card comparison order. The rank numbers are wire enum values, not printed card labels.
+
+| Rank value | Card label |
+| ---------- | ---------- |
+| 1          | 3          |
+| 2          | 4          |
+| 3          | 5          |
+| 4          | 6          |
+| 5          | 7          |
+| 6          | 8          |
+| 7          | 9          |
+| 8          | 10         |
+| 9          | Jack       |
+| 10         | Queen      |
+| 11         | King       |
+| 12         | Ace        |
+| 13         | 2          |
+
+| Suit value | Suit     |
+| ---------- | -------- |
+| 1          | Diamonds |
+| 2          | Clubs    |
+| 3          | Hearts   |
+| 4          | Spades   |
+
+| Combination value | Type                                                              |
+| ----------------- | ----------------------------------------------------------------- |
+| 0                 | Empty/invalid combination; empty current play only in valid state |
+| 1                 | Single                                                            |
+| 2                 | Pair                                                              |
+| 3                 | Standalone triplet                                                |
+| 4                 | Straight                                                          |
+| 5                 | Flush                                                             |
+| 6                 | Full house                                                        |
+| 7                 | Four of a kind                                                    |
+| 8                 | Straight flush                                                    |
+
+## Revisions, deduplication, and recovery
+
+`room_revision` starts at 1 and advances once per transaction changing externally visible room/game state. `game_revision` starts at 1 on game start and advances once per accepted play/pass, including a trick reset or win. Presence changes advance only room revision. Rejections, duplicate retries, reads, and successful no-ops advance neither revision.
+
+Lobby mutations require `expected_room_revision`; play/pass require `game_id` and `expected_game_revision`. Authentication and recovery reads require neither expected revision. Play/pass are not gated on room revision: presence-only changes cannot invalidate a current game action. Unknown/mismatched game ID or stale expected revision rejects without mutation and sends a current player-specific snapshot for a valid authenticated membership.
+
+For well-formed authenticated mutation commands, retain terminal accepted and rejected outcomes for the membership lifetime, including across socket replacement. Resolve duplicate IDs before revision validation. An identical retry returns its original command result, then a fresh full snapshot, without reapplying the mutation or advancing revisions. Reusing the ID with different command content returns `command_id_conflict` and preserves the original retained outcome. Deduplication is scoped to membership and ends on invalidation; it excludes anonymous registration. Authentication and `sync_state` are reads, not retained mutation outcomes.
+
+After a transport failure, reconnect and authenticate with the stored token. Wait for the correlated accepted result and authoritative snapshot, replace stale local state, then resend any uncertain pending authenticated mutation unchanged with its original ID. New intent requires a new ID. A valid new connection replaces and disables the old connection for that membership; only the active connection participates in current ordering and command access. Restoration reuses the same room/player slot and does not join again or change readiness, host, rules, or gameplay. Presence is separately observable.
+
+Missing, malformed, unknown, revoked, expired-room, and restart-invalidated credentials share the single `invalid_session` category with no membership disclosure. This includes an absent, empty, or non-string `session_token` during `authenticate`, taking precedence over the general `invalid_message` field-validation category. The valid authentication shape still requires a string `session_token`. Send the private rejected result (null correlation if unavailable), expose no room/private state, and close 4003. The client requires explicit registration; it must not silently create/join another player. Recovery works only while the owning server process retains the room and membership. Server restart loses that process-local state.
+
+| Close code | Meaning                                                              | Client behavior                                    |
+| ---------- | -------------------------------------------------------------------- | -------------------------------------------------- |
+| 1000       | Normal departure after successful `leave_room`                       | Membership ended; no restoration with old token    |
+| 1003       | Binary/unsupported data                                              | Correct transport input before reconnecting        |
+| 1009       | Message exceeds 16 KiB                                               | Correct message size                               |
+| 4001       | Connection replaced by another valid connection                      | Stop automatic reconnecting on replaced connection |
+| 4002       | Unsupported application version                                      | Require compatible protocol                        |
+| 4003       | Invalid session, preauthentication denial, or authentication timeout | Explicit registration required                     |
+
+Protocol-level server ping/pong may support connection health. The browser WebSocket API does not expose a client ping method; this contract assumes none. Heartbeat cadence, reconnect backoff, cleanup/expiration windows, server shutdown timing, and disconnect gameplay policy remain downstream decisions.
+
+## Invalid examples and proof boundary
+
+The `invalid` array in the [shared fixtures](../tests/protocol/fixtures.json) preserves original message strings, transport, expected error code, and nullable close code. It includes malformed JSON, duplicate keys, missing/unknown fields, an invalid registration name, unsupported version/type, invalid-session handling, and binary input. UUID syntax, numeric ranges, card legality, and message size remain additional documented downstream validation constraints. As a separate prose example, a `pass` without `expected_game_revision` is `invalid_message`; that example is not in the fixture array. The array does include a valid-shaped command with `version: 2`, which is `unsupported_version` with close 4002. These examples specify downstream enforcement; they are not runtime validation tests.
+
+`make protocol-check` compiles real shared JSON literals against TypeScript unions with negative assignability cases. `cd tests && go test ./backend/protocol` checks complete Go serialization against those fixtures, enum bindings, explicit nulls/empty arrays/sentinels, and complete-payload private-card/credential safety. `make verify` includes these checks alongside repository checks. Neither check proves live authentication, revision increments, deduplication, reconnect, or message validation; those behaviors require their owning runtime implementations and tests.

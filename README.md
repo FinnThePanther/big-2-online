@@ -8,6 +8,7 @@ The frontend uses React, TypeScript, Vite, pnpm, and `vite-plugin-pwa`. The back
 - `tests/` — tests, including backend tests in `tests/backend/`
 - `frontend/` — installable web app
 - `docs/rules.md` — canonical V0 rules location, to be populated from DEV-73
+- [V0 protocol](docs/protocol.md) — client/server wire contract and recovery semantics
 
 Install Go 1.27.1, Node 26, and pnpm 12.8.1. Then install frontend dependencies from the repository root:
 

@@ -1,4 +1,4 @@
-.PHONY: backend-dev frontend-dev test lint format verify gofmt-check vet frontend-lint format-check typecheck build
+.PHONY: backend-dev frontend-dev test lint format verify gofmt-check vet frontend-lint format-check typecheck build protocol-check
 
 backend-dev:
 	cd backend && go run ./cmd/server
@@ -21,13 +21,13 @@ frontend-lint:
 	pnpm --dir frontend lint
 
 format-check: gofmt-check
-	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --check . ../README.md ../docs/rules.md ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json
+	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --check . ../README.md ../docs/rules.md ../docs/protocol.md ../tests/protocol/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json
 
 lint: vet frontend-lint format-check
 
 format:
 	gofmt -w backend tests
-	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --write . ../README.md ../docs/rules.md ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json
+	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --write . ../README.md ../docs/rules.md ../docs/protocol.md ../tests/protocol/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json
 
 typecheck:
 	pnpm --dir frontend typecheck
@@ -35,4 +35,7 @@ typecheck:
 build:
 	pnpm --dir frontend build
 
-verify: lint test typecheck build
+protocol-check:
+	node tests/protocol/check-contract.mjs
+
+verify: lint test protocol-check typecheck build
