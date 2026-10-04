@@ -1,0 +1,360 @@
+package rooms_test
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"big2online/backend/internal/cards"
+	"big2online/backend/internal/combinations"
+	"big2online/backend/internal/rooms"
+)
+
+func commandMembers(t *testing.T, m *rooms.Manager, count int) ([]rooms.Session, []rooms.Connection) {
+	t.Helper()
+	sessions := []rooms.Session{createdSession(t, m)}
+	for len(sessions) < count {
+		sessions = append(sessions, joinedSession(t, m))
+	}
+	connections := make([]rooms.Connection, count)
+	for i, session := range sessions {
+		connections[i], _ = connected(t, m, session)
+	}
+	return sessions, connections
+}
+
+// Existing read seams already protect projection contents. Here they prove
+// Execute captures the complete post-transaction recipient set and context.
+func wantCommandResult(t *testing.T, m *rooms.Manager, got rooms.CommandResult, sessions []rooms.Session, changed, left bool) {
+	t.Helper()
+	snapshot := view(t, m)
+	if got.RoomCode != code || got.RoomRevision != snapshot.RoomRevision || got.GameID != snapshot.GameID || got.GameRevision != snapshot.GameRevision || got.Changed != changed || got.Left != left {
+		t.Fatalf("command context = %+v; snapshot = %+v, changed/left = %v/%v", got, snapshot, changed, left)
+	}
+	if len(got.Views) != len(snapshot.Members) {
+		t.Fatalf("command returned %d views for %d members", len(got.Views), len(snapshot.Members))
+	}
+	for i, member := range snapshot.Members {
+		index := slices.IndexFunc(sessions, func(s rooms.Session) bool { return s.Identity.PlayerID == member.ID })
+		if index < 0 {
+			t.Fatalf("unknown result member %q", member.ID)
+		}
+		if want := sessionView(t, m, sessions[index].Token); !reflect.DeepEqual(got.Views[i], want) {
+			t.Fatalf("recipient %d view = %+v, want %+v", i, got.Views[i], want)
+		}
+	}
+}
+
+func executeChanged(t *testing.T, m *rooms.Manager, claim rooms.Connection, command rooms.Command, sessions []rooms.Session, changed bool, gameDelta int64) rooms.CommandResult {
+	t.Helper()
+	before := view(t, m)
+	got, err := m.Execute(claim, command)
+	must(t, err)
+	wantCommandResult(t, m, got, sessions, changed, command.Kind == rooms.LeaveRoom)
+	roomDelta := int64(0)
+	if changed {
+		roomDelta = 1
+	}
+	if got.RoomRevision != before.RoomRevision+roomDelta || got.GameRevision != before.GameRevision+gameDelta {
+		t.Fatalf("command %d revisions = %d/%d, before %d/%d, want deltas %d/%d", command.Kind, got.RoomRevision, got.GameRevision, before.RoomRevision, before.GameRevision, roomDelta, gameDelta)
+	}
+	if !changed && !reflect.DeepEqual(view(t, m), before) {
+		t.Fatal("accepted no-op changed authoritative state")
+	}
+	return got
+}
+
+func executeRejected(t *testing.T, m *rooms.Manager, claim rooms.Connection, command rooms.Command, sessions []rooms.Session, want error) {
+	t.Helper()
+	before := view(t, m)
+	got, err := m.Execute(claim, command)
+	if !errors.Is(err, want) {
+		t.Fatalf("command %d error = %v, want %v", command.Kind, err, want)
+	}
+	if !reflect.DeepEqual(view(t, m), before) {
+		t.Fatal("rejected command changed room/game state or revisions")
+	}
+	wantCommandResult(t, m, got, sessions, false, false)
+}
+
+func TestExecuteLobbyTransitionsAndNoOps(t *testing.T) {
+	m := sessionManager()
+	sessions, claims := commandMembers(t, m, 3)
+	revision := func() int64 { return view(t, m).RoomRevision }
+	executeChanged(t, m, claims[1], rooms.Command{Kind: rooms.SetReady, ExpectedRoomRevision: revision(), Ready: true}, sessions, true, 0)
+	if got := view(t, m).Members; got[0].Ready || !got[1].Ready || got[2].Ready {
+		t.Fatal("ready command did not target only the authenticated actor")
+	}
+	executeChanged(t, m, claims[1], rooms.Command{Kind: rooms.SetReady, ExpectedRoomRevision: revision(), Ready: true}, sessions, false, 0)
+	readyAll(t, m)
+	executeChanged(t, m, claims[0], rooms.Command{Kind: rooms.SetRules, ExpectedRoomRevision: revision(), Rules: combinations.Rules{}}, sessions, false, 0)
+	executeChanged(t, m, claims[0], rooms.Command{Kind: rooms.SetRules, ExpectedRoomRevision: revision(), Rules: combinations.Rules{AllowTriplets: true}}, sessions, true, 0)
+	if !view(t, m).Rules.AllowTriplets {
+		t.Fatal("rule payload was discarded")
+	}
+	for _, member := range view(t, m).Members {
+		if member.Ready {
+			t.Fatal("changed rules did not clear readiness")
+		}
+	}
+	readyAll(t, m)
+	executeChanged(t, m, claims[0], rooms.Command{Kind: rooms.LeaveRoom, ExpectedRoomRevision: revision()}, sessions, true, 0)
+	got := view(t, m)
+	if got.HostID != sessions[1].Identity.PlayerID || len(got.Members) != 2 || got.Members[0].ID != sessions[1].Identity.PlayerID || got.Members[1].ID != sessions[2].Identity.PlayerID || got.Members[0].Ready || got.Members[1].Ready {
+		t.Fatal("departure lost survivor order, host succession, or readiness reset")
+	}
+	invalidSession(t, m, sessions[0].Token)
+}
+
+func TestExecuteLobbyRejectionPrecedence(t *testing.T) {
+	m := sessionManager()
+	sessions, claims := commandMembers(t, m, 4)
+	for _, tc := range []struct {
+		name string
+		seat int
+		cmd  rooms.Command
+		want error
+	}{
+		{"guest rules before stale", 1, rooms.Command{Kind: rooms.SetRules}, rooms.ErrForbidden},
+		{"guest start before stale and unready", 1, rooms.Command{Kind: rooms.StartGame}, rooms.ErrForbidden},
+		{"host stale before unready", 0, rooms.Command{Kind: rooms.StartGame}, rooms.ErrStaleRoomRevision},
+		{"unready start", 0, rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision}, rooms.ErrRoomNotReady},
+		{"stale ready no-op", 0, rooms.Command{Kind: rooms.SetReady}, rooms.ErrStaleRoomRevision},
+		{"stale rules no-op", 0, rooms.Command{Kind: rooms.SetRules}, rooms.ErrStaleRoomRevision},
+		{"stale leave", 0, rooms.Command{Kind: rooms.LeaveRoom}, rooms.ErrStaleRoomRevision},
+		{"unknown kind", 0, rooms.Command{}, rooms.ErrInvalidCommand},
+	} {
+		t.Run(tc.name, func(t *testing.T) { executeRejected(t, m, claims[tc.seat], tc.cmd, sessions, tc.want) })
+	}
+	readyAll(t, m)
+	executeChanged(t, m, claims[0], rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision}, sessions, true, 1)
+	for _, kind := range []rooms.CommandKind{rooms.SetReady, rooms.SetRules, rooms.LeaveRoom, rooms.StartGame} {
+		// Guest + stale deliberately overlap the phase, permission, and revision checks.
+		executeRejected(t, m, claims[1], rooms.Command{Kind: kind}, sessions, rooms.ErrRoomStarted)
+	}
+}
+
+func TestExecuteGameChecksAndRevisionTransactions(t *testing.T) {
+	m := sessionManager()
+	sessions, claims := commandMembers(t, m, 4)
+	for _, kind := range []rooms.CommandKind{rooms.Play, rooms.Pass} {
+		executeRejected(t, m, claims[1], rooms.Command{Kind: kind, GameID: "wrong", ExpectedGameRevision: -1}, sessions, rooms.ErrGameNotStarted)
+	}
+	readyAll(t, m)
+	started := executeChanged(t, m, claims[0], rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision}, sessions, true, 1)
+	if started.GameID == "" || !view(t, m).Started {
+		t.Fatal("start did not initialize a game identity")
+	}
+	for seat, projection := range started.Views {
+		if projection.Game == nil || projection.Game.Seat != seat || len(projection.Game.Hand) != 13 || projection.Game.Hand[0] != (cards.Card{Rank: cards.Three, Suit: []cards.Suit{cards.Diamonds, cards.Clubs, cards.Hearts, cards.Spades}[seat]}) {
+			t.Fatalf("start did not deal fixed join-order seat %d", seat)
+		}
+	}
+	command := func(kind rooms.CommandKind, selected ...cards.Card) rooms.Command {
+		return rooms.Command{Kind: kind, GameID: started.GameID, ExpectedGameRevision: view(t, m).GameRevision, Cards: selected}
+	}
+	for _, kind := range []rooms.CommandKind{rooms.Play, rooms.Pass} {
+		executeRejected(t, m, claims[1], rooms.Command{Kind: kind, GameID: "wrong"}, sessions, rooms.ErrGameMismatch)
+		executeRejected(t, m, claims[1], rooms.Command{Kind: kind, GameID: started.GameID}, sessions, rooms.ErrStaleGameRevision)
+		executeRejected(t, m, claims[1], command(kind), sessions, rooms.ErrNotYourTurn)
+	}
+	for _, tc := range []struct {
+		name string
+		cmd  rooms.Command
+		want error
+	}{
+		{"empty trick pass", command(rooms.Pass), rooms.ErrInvalidPass},
+		{"opening card omitted", command(rooms.Play, cards.Card{Rank: cards.Four, Suit: cards.Diamonds}), rooms.ErrInvalidPlay},
+		{"unowned card", command(rooms.Play, cards.Card{Rank: cards.Three, Suit: cards.Diamonds}, cards.Card{Rank: cards.Three, Suit: cards.Clubs}), rooms.ErrInvalidPlay},
+		{"duplicate cards", command(rooms.Play, cards.Card{Rank: cards.Three, Suit: cards.Diamonds}, cards.Card{Rank: cards.Three, Suit: cards.Diamonds}), rooms.ErrInvalidPlay},
+	} {
+		t.Run(tc.name, func(t *testing.T) { executeRejected(t, m, claims[0], tc.cmd, sessions, tc.want) })
+	}
+	// Only game_revision gates game actions: the room precondition is deliberately stale.
+	opening := command(rooms.Play, cards.Card{Rank: cards.Three, Suit: cards.Diamonds})
+	opening.ExpectedRoomRevision = -1
+	executeChanged(t, m, claims[0], opening, sessions, true, 1)
+	if got := view(t, m).Game; got.Turn != 1 || got.Opening || len(got.Hands[0]) != 12 || !slices.Equal(got.CurrentPlay.Cards, opening.Cards) {
+		t.Fatal("play payload or authenticated seat was not applied by the game engine")
+	}
+	// Host wins by leading one diamond at a time; others pass. This exercises
+	// resets and completion through the new transaction seam, not a rule matrix.
+	for rankIndex := 0; rankIndex < len(ranks); rankIndex++ {
+		if rankIndex > 0 {
+			executeChanged(t, m, claims[0], command(rooms.Play, cards.Card{Rank: ranks[rankIndex], Suit: cards.Diamonds}), sessions, true, 1)
+		}
+		if rankIndex == len(ranks)-1 {
+			break
+		}
+		for seat := 1; seat < 4; seat++ {
+			executeChanged(t, m, claims[seat], command(rooms.Pass), sessions, true, 1)
+		}
+		if got := view(t, m).Game; got.Turn != 0 || got.PassCount != 0 || got.Passed != ([4]bool{}) || got.CurrentPlay.Type != combinations.Invalid {
+			t.Fatal("third pass did not atomically reset the trick")
+		}
+	}
+	if got := view(t, m); !got.Game.Complete || got.Game.Winner != 0 || got.GameRevision != 50 {
+		t.Fatalf("winning transaction = %+v, want completed seat 0 at game revision 50", got)
+	}
+	for _, kind := range []rooms.CommandKind{rooms.Play, rooms.Pass} {
+		executeRejected(t, m, claims[1], rooms.Command{Kind: kind, GameID: "wrong"}, sessions, rooms.ErrGameMismatch)
+		executeRejected(t, m, claims[1], rooms.Command{Kind: kind, GameID: started.GameID}, sessions, rooms.ErrStaleGameRevision)
+		executeRejected(t, m, claims[1], command(kind), sessions, rooms.ErrGameComplete)
+	}
+}
+
+func TestExecuteFailedStartPreservesLobbyAndCanRetry(t *testing.T) {
+	const privateMarker = "DEV-85 private shuffle failure"
+	for _, failure := range []struct {
+		name string
+		err  error
+	}{
+		{"deck error", errors.New(privateMarker)},
+		{"invalid deck", nil},
+		// Reviewer regression: provider failures cannot impersonate semantic errors.
+		{"deck wraps room-not-ready", fmt.Errorf("%s: %w", privateMarker, rooms.ErrRoomNotReady)},
+		{"deck wraps invalid-play", fmt.Errorf("%s: %w", privateMarker, rooms.ErrInvalidPlay)},
+		{"deck wraps invalid-pass", fmt.Errorf("%s: %w", privateMarker, rooms.ErrInvalidPass)},
+	} {
+		t.Run(failure.name, func(t *testing.T) {
+			fail := true
+			m := rooms.New(rooms.Options{GenerateCode: func() (string, error) { return code, nil }, NewDeck: func() ([]cards.Card, error) {
+				if fail {
+					if failure.err != nil {
+						return nil, failure.err
+					}
+					return fixedDeck()[:51], nil
+				}
+				return fixedDeck(), nil
+			}})
+			sessions := []rooms.Session{createdSession(t, m), joinedSession(t, m), joinedSession(t, m), joinedSession(t, m)}
+			claim, _ := connected(t, m, sessions[0]) // Readiness does not require connected guests.
+			readyAll(t, m)
+			cmd := rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision}
+			before := view(t, m)
+			result, err := m.Execute(claim, cmd)
+			if !errors.Is(err, rooms.ErrInternal) {
+				t.Errorf("failed initialization error = %v, want %v", err, rooms.ErrInternal)
+			}
+			if err != nil && strings.Contains(err.Error(), privateMarker) {
+				t.Error("failed initialization disclosed private provider details")
+			}
+			if !reflect.DeepEqual(view(t, m), before) {
+				t.Fatal("failed initialization changed lobby state or revisions")
+			}
+			wantCommandResult(t, m, result, sessions, false, false)
+			fail = false
+			executeChanged(t, m, claim, cmd, sessions, true, 1)
+		})
+	}
+}
+
+func TestExecuteFencesInvalidConnectionClaims(t *testing.T) {
+	m := sessionManager()
+	sessions, claims := commandMembers(t, m, 2)
+	current, _ := connected(t, m, sessions[0])
+	foreign := sessionManager()
+	_, foreignClaims := commandMembers(t, foreign, 1) // Same public room/player identifiers.
+	for _, tc := range []struct {
+		name  string
+		claim rooms.Connection
+		want  error
+	}{
+		{"zero", rooms.Connection{}, rooms.ErrInvalidSession},
+		{"foreign", foreignClaims[0], rooms.ErrInvalidSession},
+		{"replaced", claims[0], rooms.ErrInactiveConnection},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := view(t, m)
+			got, err := m.Execute(tc.claim, rooms.Command{Kind: rooms.SetReady, ExpectedRoomRevision: before.RoomRevision, Ready: true})
+			if !errors.Is(err, tc.want) || !reflect.DeepEqual(got, rooms.CommandResult{}) || !reflect.DeepEqual(view(t, m), before) {
+				t.Fatalf("invalid claim mutated/disclosed state: %+v, %v", got, err)
+			}
+		})
+	}
+	executeChanged(t, m, current, rooms.Command{Kind: rooms.SetReady, ExpectedRoomRevision: view(t, m).RoomRevision, Ready: true}, sessions, true, 0)
+	executeChanged(t, m, current, rooms.Command{Kind: rooms.LeaveRoom, ExpectedRoomRevision: view(t, m).RoomRevision}, sessions, true, 0)
+	before := view(t, m)
+	got, err := m.Execute(current, rooms.Command{Kind: rooms.SetReady, ExpectedRoomRevision: before.RoomRevision, Ready: true})
+	if !errors.Is(err, rooms.ErrInvalidSession) || !reflect.DeepEqual(got, rooms.CommandResult{}) || !reflect.DeepEqual(view(t, m), before) {
+		t.Fatal("departed claim retained mutation access or exposed survivor state")
+	}
+}
+
+func TestExecuteResultsAreDetachedAcrossRecipientsAndTransactions(t *testing.T) {
+	m := sessionManager()
+	sessions, claims := commandMembers(t, m, 4)
+	readyAll(t, m)
+	started := executeChanged(t, m, claims[0], rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision}, sessions, true, 1)
+	prior := sessionView(t, m, sessions[0].Token)
+	selected := []cards.Card{{Rank: cards.Three, Suit: cards.Diamonds}}
+	played := executeChanged(t, m, claims[0], rooms.Command{Kind: rooms.Play, GameID: started.GameID, ExpectedGameRevision: 1, Cards: selected}, sessions, true, 1)
+	if !reflect.DeepEqual(started.Views[0], prior) {
+		t.Fatal("a later transaction changed an earlier result")
+	}
+	before := view(t, m)
+	other := sessionView(t, m, sessions[1].Token)
+	selected[0] = cards.Card{}
+	played.Views[0].Members[1].DisplayName = "caller mutation"
+	played.Views[0].Game.Hand[0] = cards.Card{}
+	played.Views[0].Game.CurrentPlay.Cards[0] = cards.Card{}
+	if !reflect.DeepEqual(played.Views[1], other) || !reflect.DeepEqual(view(t, m), before) {
+		t.Fatal("command input/result aliases authoritative state or another recipient")
+	}
+	// Domain rejection results must own their slices too.
+	rejected, err := m.Execute(claims[0], rooms.Command{Kind: rooms.Pass, GameID: started.GameID, ExpectedGameRevision: 1})
+	if !errors.Is(err, rooms.ErrStaleGameRevision) {
+		t.Fatalf("stale command error = %v", err)
+	}
+	wantCommandResult(t, m, rejected, sessions, false, false)
+	rejected.Views[0].Members[1].ID = "caller mutation"
+	rejected.Views[0].Game.Hand[0] = cards.Card{}
+	rejected.Views[0].Game.CurrentPlay.Cards[0] = cards.Card{}
+	if !reflect.DeepEqual(rejected.Views[1], other) || !reflect.DeepEqual(view(t, m), before) {
+		t.Fatal("rejection result aliases authoritative state or another recipient")
+	}
+}
+
+func TestExecuteSameRevisionCommitsOneCommand(t *testing.T) {
+	m := sessionManager()
+	sessions, claims := commandMembers(t, m, 2)
+	before := view(t, m)
+	type outcome struct {
+		seat   int
+		result rooms.CommandResult
+		err    error
+	}
+	start, outcomes := make(chan struct{}), make(chan outcome, 2)
+	for seat, claim := range claims {
+		go func() {
+			<-start
+			result, err := m.Execute(claim, rooms.Command{Kind: rooms.SetReady, ExpectedRoomRevision: before.RoomRevision, Ready: true})
+			outcomes <- outcome{seat, result, err}
+		}()
+	}
+	close(start)
+	accepted, stale := 0, 0
+	for _, got := range collect(t, outcomes, 2) {
+		if got.err == nil {
+			accepted++
+			wantCommandResult(t, m, got.result, sessions, true, false)
+			if !got.result.Views[0].Members[got.seat].Ready {
+				t.Fatal("committed command changed the wrong actor")
+			}
+		} else if errors.Is(got.err, rooms.ErrStaleRoomRevision) {
+			stale++
+			wantCommandResult(t, m, got.result, sessions, false, false)
+			if got.result.Views[0].Members[got.seat].Ready {
+				t.Fatal("stale competitor mutated readiness")
+			}
+		} else {
+			t.Fatalf("concurrent command error = %v", got.err)
+		}
+	}
+	if accepted != 1 || stale != 1 || view(t, m).RoomRevision != before.RoomRevision+1 {
+		t.Fatalf("same-revision commands accepted/stale = %d/%d, revision = %d", accepted, stale, view(t, m).RoomRevision)
+	}
+}

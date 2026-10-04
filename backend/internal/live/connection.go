@@ -2,6 +2,7 @@ package live
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 type output struct {
 	value     any
 	closeCode int
+	terminal  bool
 }
 
 type pong struct {
@@ -37,6 +39,7 @@ type connection struct {
 	claim        rooms.Connection
 	// Membership and lifecycle fields below are protected by server.mu.
 	authenticated bool
+	departing     bool
 	rejecting     bool
 	ending        bool
 	opened        time.Time
@@ -86,7 +89,7 @@ func (s *Server) enqueueLocked(c *connection, messages ...output) bool {
 	if c.ending {
 		return false
 	}
-	// Reserve the whole recovery pair so no partial accepted result survives an
+	// Reserve the whole result/event pair so no partial accepted result survives an
 	// overflowing queue. Only scheduling under this lock adds application output.
 	if len(c.queue)+len(messages) > cap(c.queue) {
 		s.endLocked(c, websocket.CloseTryAgainLater)
@@ -198,9 +201,11 @@ func (c *connection) processLocked(cmd command) {
 		if old != nil {
 			s.endLocked(old, protocol.CloseReplaced)
 		}
-		if c.recoverLocked(cmd.id, view) && !replacing {
-			s.broadcastLocked(view.Code, c)
+		batch := []delivery{{c, []output{{value: commandResult(cmd.id, &view, "")}, {value: stateEvent(protocol.TypeStateSnapshot, view)}}}}
+		if !replacing {
+			batch = append(batch, s.presenceLocked(view.Code, c)...)
 		}
+		s.scheduleLocked(batch)
 		return
 	}
 	view, err := s.manager.ViewConnection(c.claim)
@@ -212,7 +217,83 @@ func (c *connection) processLocked(cmd command) {
 		c.recoverLocked(cmd.id, view)
 		return
 	}
-	c.rejectLocked(cmd.id, &view, protocol.ErrInternal, 0)
+	c.mutateLocked(cmd)
+}
+
+func (c *connection) mutateLocked(cmd command) {
+	s := c.server
+	result, err := s.manager.Execute(c.claim, cmd.mutation)
+	code := mutationError(err)
+	if code == protocol.ErrInvalidSession {
+		c.rejectLocked(cmd.id, nil, code, protocol.CloseInvalidSession)
+		return
+	}
+	private := output{value: mutationResult(cmd.id, result, code)}
+	batch := []delivery{{c, []output{private}}}
+	if result.Left {
+		// Membership is already revoked. Remove transport authority immediately,
+		// but keep the FIFO writer alive solely for this terminal accepted result.
+		delete(s.active, c.claim.Identity())
+		c.departing, c.rejecting = true, true
+		batch[0].messages[0].terminal = true
+		batch[0].messages[0].closeCode = websocket.CloseNormalClosure
+	}
+	kind := protocol.TypeRoomUpdated
+	if cmd.mutation.Kind == rooms.StartGame {
+		kind = protocol.TypeGameStarted
+	} else if cmd.mutation.Kind == rooms.Play || cmd.mutation.Kind == rooms.Pass {
+		kind = protocol.TypeStateUpdated
+		if len(result.Views) > 0 && result.Views[0].Game != nil && result.Views[0].Game.Complete {
+			kind = protocol.TypeGameCompleted
+		}
+	}
+	recover := code == protocol.ErrStaleRoomRevision || code == protocol.ErrStaleGameRevision || code == protocol.ErrGameMismatch
+	for _, view := range result.Views {
+		peer := s.active[rooms.Identity{RoomCode: view.Code, PlayerID: view.SelfPlayerID}]
+		if peer == nil || peer.ending || peer.rejecting {
+			continue
+		}
+		if peer == c {
+			if recover {
+				batch[0].messages = append(batch[0].messages, output{value: stateEvent(protocol.TypeStateSnapshot, view)})
+			} else if result.Changed {
+				batch[0].messages = append(batch[0].messages, output{value: stateEvent(kind, view)})
+			}
+		} else if result.Changed {
+			batch = append(batch, delivery{peer, []output{{value: stateEvent(kind, view)}}})
+		}
+	}
+	s.scheduleLocked(batch)
+}
+
+func mutationError(err error) protocol.ErrorCode {
+	if err == nil {
+		return ""
+	}
+	for _, mapping := range []struct {
+		err  error
+		code protocol.ErrorCode
+	}{
+		{rooms.ErrInvalidSession, protocol.ErrInvalidSession},
+		{rooms.ErrInactiveConnection, protocol.ErrInvalidSession},
+		{rooms.ErrRoomStarted, protocol.ErrRoomStarted},
+		{rooms.ErrForbidden, protocol.ErrForbidden},
+		{rooms.ErrRoomNotReady, protocol.ErrRoomNotReady},
+		{rooms.ErrGameNotStarted, protocol.ErrGameNotStarted},
+		{rooms.ErrGameComplete, protocol.ErrGameComplete},
+		{rooms.ErrNotYourTurn, protocol.ErrNotYourTurn},
+		{rooms.ErrInvalidPlay, protocol.ErrInvalidPlay},
+		{rooms.ErrInvalidPass, protocol.ErrInvalidPass},
+		{rooms.ErrStaleRoomRevision, protocol.ErrStaleRoomRevision},
+		{rooms.ErrStaleGameRevision, protocol.ErrStaleGameRevision},
+		{rooms.ErrGameMismatch, protocol.ErrGameMismatch},
+		{rooms.ErrInvalidCommand, protocol.ErrInvalidMessage},
+	} {
+		if errors.Is(err, mapping.err) {
+			return mapping.code
+		}
+	}
+	return protocol.ErrInternal
 }
 
 func (c *connection) writeLoop() {
@@ -223,8 +304,9 @@ func (c *connection) writeLoop() {
 			return
 		case message := <-c.queue:
 			s.mu.Lock()
-			valid := !c.ending && !s.stopping && (!c.authenticated || s.active[c.claim.Identity()] == c)
-			if valid && c.authenticated && message.closeCode != protocol.CloseInvalidSession {
+			terminal := c.departing && message.terminal && message.closeCode == websocket.CloseNormalClosure
+			valid := !c.ending && !s.stopping && (terminal || (!c.departing && (!c.authenticated || s.active[c.claim.Identity()] == c)))
+			if valid && !terminal && c.authenticated && message.closeCode != protocol.CloseInvalidSession {
 				if _, err := s.manager.ViewConnection(c.claim); err != nil {
 					c.rejectLocked(nil, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession)
 					valid = false

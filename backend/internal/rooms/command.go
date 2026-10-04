@@ -1,0 +1,212 @@
+package rooms
+
+import (
+	"errors"
+	"slices"
+
+	"big2online/backend/internal/cards"
+	"big2online/backend/internal/combinations"
+	"big2online/backend/internal/game"
+)
+
+// CommandKind identifies an authenticated room mutation.
+type CommandKind uint8
+
+const (
+	SetReady CommandKind = iota + 1
+	SetRules
+	LeaveRoom
+	StartGame
+	Play
+	Pass
+)
+
+// Command carries typed inputs. Actor identity comes exclusively from Connection.
+// Lobby commands use ExpectedRoomRevision; play/pass use GameID and
+// ExpectedGameRevision, independently of presence-only room changes.
+type Command struct {
+	Kind                 CommandKind
+	ExpectedRoomRevision int64
+	ExpectedGameRevision int64
+	GameID               string
+	Ready                bool
+	Rules                combinations.Rules
+	Cards                []cards.Card
+}
+
+// CommandResult captures current or committed context and detached recipient
+// views in member order. A departed actor has no view and no remaining authority.
+type CommandResult struct {
+	RoomCode     string
+	RoomRevision int64
+	GameID       string
+	GameRevision int64
+	Changed      bool
+	Left         bool
+	Views        []PlayerView
+}
+
+// Semantic command errors contain no credentials or internal failure details.
+var (
+	ErrRoomStarted       = errors.New("room game has already started")
+	ErrForbidden         = errors.New("only the host can perform this command")
+	ErrRoomNotReady      = errors.New("room is not ready")
+	ErrGameNotStarted    = errors.New("game has not started")
+	ErrGameComplete      = errors.New("game is complete")
+	ErrNotYourTurn       = errors.New("not your turn")
+	ErrInvalidPlay       = errors.New("invalid play")
+	ErrInvalidPass       = errors.New("invalid pass")
+	ErrStaleRoomRevision = errors.New("stale room revision")
+	ErrStaleGameRevision = errors.New("stale game revision")
+	ErrGameMismatch      = errors.New("game mismatch")
+	ErrInvalidCommand    = errors.New("invalid command")
+	ErrInternal          = errors.New("internal command failure")
+)
+
+// Execute validates ownership and preconditions, prepares a complete candidate,
+// and commits it under one manager lock. Projection failure cannot reject an
+// already committed mutation. No transport or network work occurs here.
+func (m *Manager) Execute(connection Connection, command Command) (CommandResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.resolveConnection(connection); err != nil {
+		return CommandResult{}, err
+	}
+	r := connection.room
+	current, err := r.commandResult()
+	if err != nil {
+		return CommandResult{}, ErrInternal
+	}
+	if err := r.commandPrecondition(connection.playerID, command, current); err != nil {
+		return current, err
+	}
+
+	// Lobby slices must not alias authority while preparing a candidate. Game
+	// transitions are pure; connection ownership changes only at final commit.
+	candidate := *r
+	candidate.members = slices.Clone(r.members)
+	switch command.Kind {
+	case SetReady:
+		err = candidate.setReady(connection.playerID, command.Ready)
+	case SetRules:
+		err = candidate.setRules(connection.playerID, command.Rules)
+	case LeaveRoom:
+		err = candidate.leave(connection.playerID)
+	case StartGame:
+		err = m.start(&candidate, connection.playerID)
+	case Play, Pass:
+		err = candidate.apply(connection.playerID, command)
+	}
+	if err != nil {
+		// Only the pure game-action helper produces semantic errors here.
+		// Start/provider failures are always internal, even if they wrap a
+		// command sentinel. Readiness was checked before provider invocation.
+		if (command.Kind == Play || command.Kind == Pass) && (err == ErrInvalidPlay || err == ErrInvalidPass) {
+			return current, err
+		}
+		return current, ErrInternal
+	}
+	if candidate.revision == r.revision {
+		return current, nil
+	}
+	result, err := candidate.commandResult()
+	if err != nil {
+		return current, ErrInternal
+	}
+	result.Changed = true
+	result.Left = command.Kind == LeaveRoom
+	if result.Left {
+		m.revokeSessions(r, connection.playerID)
+		delete(r.connections, connection.playerID)
+	}
+	if command.Kind == StartGame {
+		m.nextGameID++
+	}
+	*r = candidate
+	return result, nil
+}
+
+// commandPrecondition requires m.mu and a resolved active claim. Domain
+// legality remains in the existing helpers and pure game engine.
+func (r *room) commandPrecondition(playerID string, command Command, current CommandResult) error {
+	switch command.Kind {
+	case SetReady, SetRules, LeaveRoom, StartGame:
+		if r.state != nil {
+			return ErrRoomStarted
+		}
+		if command.Kind == SetRules || command.Kind == StartGame {
+			if err := r.requireHost(playerID); err != nil {
+				return err
+			}
+		}
+		if command.ExpectedRoomRevision != r.revision {
+			return ErrStaleRoomRevision
+		}
+		if command.Kind == StartGame {
+			if err := r.requireReady(); err != nil {
+				return ErrRoomNotReady
+			}
+		}
+	case Play, Pass:
+		if r.state == nil {
+			return ErrGameNotStarted
+		}
+		if command.GameID != r.gameID {
+			return ErrGameMismatch
+		}
+		if command.ExpectedGameRevision != r.gameRevision {
+			return ErrStaleGameRevision
+		}
+		seat := r.memberIndex(playerID)
+		view := current.Views[seat].Game
+		if view.Complete {
+			return ErrGameComplete
+		}
+		if view.Turn != seat {
+			return ErrNotYourTurn
+		}
+	default:
+		return ErrInvalidCommand
+	}
+	return nil
+}
+
+// apply prepares a pure transition and guards both counters before mutation.
+func (r *room) apply(playerID string, command Command) error {
+	kind, invalid := game.Play, ErrInvalidPlay
+	if command.Kind == Pass {
+		kind, invalid = game.Pass, ErrInvalidPass
+	}
+	state, err := r.state.Apply(game.Action{Kind: kind, Seat: r.memberIndex(playerID), Cards: command.Cards})
+	if err != nil {
+		return invalid
+	}
+	if err := r.canChange(); err != nil {
+		return ErrInternal
+	}
+	if r.gameRevision >= maxRoomRevision {
+		return ErrInternal
+	}
+	r.state = &state
+	r.revision++
+	r.gameRevision++
+	return nil
+}
+
+// commandResult requires m.mu. Each projection owns its nested slices, including
+// public current-play cards shared conceptually across all recipients.
+func (r *room) commandResult() (CommandResult, error) {
+	result := CommandResult{
+		RoomCode: r.code, RoomRevision: r.revision,
+		GameID: r.gameID, GameRevision: r.gameRevision,
+		Views: make([]PlayerView, 0, len(r.members)),
+	}
+	for _, member := range r.members {
+		view, err := r.playerView(member.ID)
+		if err != nil {
+			return CommandResult{}, err
+		}
+		result.Views = append(result.Views, view)
+	}
+	return result, nil
+}

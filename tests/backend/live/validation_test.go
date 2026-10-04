@@ -105,36 +105,14 @@ func TestStructuralRejectionsDoNotMutateAndLeaveSocketUsable(t *testing.T) {
 	}
 }
 
-func TestRecognizedMutationsAreTemporarilyUnavailableWithoutStateChanges(t *testing.T) {
-	commands, _ := fixtures(t)
+func TestValidMutationBoundaryValuesReachSemanticValidation(t *testing.T) {
 	m, sessions := room(t, 1)
-	c := dial(t, serve(t, m, live.Options{}), nil)
-	before, _ := authenticate(t, c, sessions[0].Token)
-	for _, kind := range []string{"set_ready", "set_rules", "leave_room", "start_game", "play", "pass"} {
-		t.Run(kind, func(t *testing.T) {
-			send(t, c, string(commands[kind]))
-			r := result(t, c, "rejected", protocol.ErrInternal, id())
-			if !strings.Contains(strings.ToLower(r.Error.Message), "unavailable") {
-				t.Fatalf("temporary boundary not explained: %s", r.Error.Message)
-			}
-			if !reflect.DeepEqual(syncState(t, c), before) {
-				t.Fatal("unavailable mutation changed state or closed connection")
-			}
-		})
-	}
-	// Boundary values and Unicode opaque IDs must reach the recognized-command
-	// boundary rather than being rejected by an overrestrictive validator.
-	for _, raw := range []string{
-		command("set_ready", `,"expected_room_revision":9007199254740991,"ready":false`),
-		command("pass", `,"game_id":"游戏","expected_game_revision":9007199254740991`),
-		command("play", `,"game_id":"opaque","expected_game_revision":1,"cards":[{"rank":13,"suit":4}]`),
-	} {
-		send(t, c, raw)
-		result(t, c, "rejected", protocol.ErrInternal, id())
-	}
-	if !reflect.DeepEqual(syncState(t, c), before) {
-		t.Fatal("valid boundary command changed state")
-	}
+	p := connectCommands(t, m, sessions, serve(t, m, live.Options{}))
+	// The safe integer maximum and Unicode opaque game IDs are valid wire
+	// values. A lobby rejects them semantically rather than as invalid JSON.
+	p.reject(t, 0, "set_ready", roomFields(9007199254740991, `,"ready":false`), protocol.ErrStaleRoomRevision, true)
+	p.reject(t, 0, "pass", `,"game_id":"游戏","expected_game_revision":9007199254740991`, protocol.ErrGameNotStarted, false)
+	p.reject(t, 0, "play", `,"game_id":"opaque","expected_game_revision":1,"cards":[{"rank":13,"suit":4}]`, protocol.ErrGameNotStarted, false)
 }
 
 func TestTransportClosuresAndByteLimitIncludingFragments(t *testing.T) {
