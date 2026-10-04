@@ -1,0 +1,317 @@
+// Package rooms owns process-local lobbies and their initialized games.
+package rooms
+
+import (
+	"crypto/rand"
+	"fmt"
+	mathrand "math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- Each live shuffle uses a new ChaCha8 source seeded with 256 bits from crypto/rand; no predictable seeds or shared generator.
+	"slices"
+	"strings"
+	"sync"
+
+	"big2online/backend/internal/cards"
+	"big2online/backend/internal/combinations"
+	"big2online/backend/internal/game"
+)
+
+const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+const codeLength = 6
+const collisionRetries = 10
+
+// Options supplies nondeterministic boundaries. Nil fields use secure code
+// generation and a fresh shuffle. Callbacks are serialized under the manager's
+// lock and must finish without calling back into the manager. Returned decks
+// remain caller-owned and must not be mutated concurrently with initialization.
+type Options struct {
+	GenerateCode func() (string, error)
+	NewDeck      func() ([]cards.Card, error)
+}
+
+// Member identifies a trusted caller and their explicit lobby readiness.
+type Member struct {
+	ID    string
+	Ready bool
+}
+
+// Snapshot is detached from authoritative room state. Members' array positions
+// become fixed seats when started. Game includes private hands and is an
+// internal view, not a client payload.
+type Snapshot struct {
+	Code    string
+	HostID  string
+	Members []Member
+	Rules   combinations.Rules
+	Started bool
+	Game    *game.Snapshot
+}
+
+type room struct {
+	code    string
+	hostID  string
+	members []Member
+	rules   combinations.Rules
+	state   *game.State
+}
+
+// Manager serializes complete room operations, including generated inputs.
+// Construct a manager with New; rooms are not persisted across restarts.
+type Manager struct {
+	mu      sync.Mutex
+	rooms   map[string]*room
+	options Options
+}
+
+// New constructs an empty manager with the supplied generation boundaries.
+func New(options Options) *Manager {
+	if options.GenerateCode == nil {
+		options.GenerateCode = generateCode
+	}
+	if options.NewDeck == nil {
+		options.NewDeck = shuffledDeck
+	}
+	return &Manager{rooms: make(map[string]*room), options: options}
+}
+
+// Create admits the creator as the initially unready host and first member.
+func (m *Manager) Create(playerID string) (Snapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if playerID == "" {
+		return Snapshot{}, fmt.Errorf("player ID must be nonempty")
+	}
+	for attempt := 0; attempt <= collisionRetries; attempt++ {
+		code, err := m.options.GenerateCode()
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("generate room code: %w", err)
+		}
+		if len(code) != codeLength || strings.Trim(code, codeAlphabet) != "" {
+			return Snapshot{}, fmt.Errorf("generated room code %q is invalid", code)
+		}
+		if _, exists := m.rooms[code]; exists {
+			continue
+		}
+		r := &room{code: code, hostID: playerID, members: []Member{{ID: playerID}}}
+		m.rooms[code] = r
+		return r.snapshot()
+	}
+	return Snapshot{}, fmt.Errorf("room code collisions exhausted %d retries", collisionRetries)
+}
+
+// Join appends an unready member without changing existing readiness.
+func (m *Manager) Join(code, playerID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.lobby(code)
+	if err != nil {
+		return err
+	}
+	if playerID == "" {
+		return fmt.Errorf("player ID must be nonempty")
+	}
+	if r.memberIndex(playerID) >= 0 {
+		return fmt.Errorf("player is already a room member")
+	}
+	if len(r.members) == 4 {
+		return fmt.Errorf("room already has four members")
+	}
+	r.members = append(r.members, Member{ID: playerID})
+	if len(r.members) == 1 {
+		r.hostID = playerID
+	}
+	return nil
+}
+
+// Lookup trims whitespace and accepts lowercase room codes.
+func (m *Manager) Lookup(code string) (Snapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.find(code)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return r.snapshot()
+}
+
+// SetReady changes only the identified member's lobby readiness.
+func (m *Manager) SetReady(code, playerID string, ready bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.lobby(code)
+	if err != nil {
+		return err
+	}
+	index := r.memberIndex(playerID)
+	if index < 0 {
+		return fmt.Errorf("player is not a room member")
+	}
+	r.members[index].Ready = ready
+	return nil
+}
+
+// SetRules allows only the current host to change lobby rules. Actual changes
+// clear everyone's readiness; setting the existing value preserves it.
+func (m *Manager) SetRules(code, playerID string, rules combinations.Rules) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.lobby(code)
+	if err != nil {
+		return err
+	}
+	if playerID == "" || playerID != r.hostID {
+		return fmt.Errorf("only the host can change room rules")
+	}
+	if r.rules != rules {
+		r.rules = rules
+		r.clearReady()
+	}
+	return nil
+}
+
+// Leave removes a lobby member, preserving survivor order and clearing their
+// readiness. The earliest remaining member becomes host; empty lobbies remain.
+func (m *Manager) Leave(code, playerID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.lobby(code)
+	if err != nil {
+		return err
+	}
+	index := r.memberIndex(playerID)
+	if index < 0 {
+		return fmt.Errorf("player is not a room member")
+	}
+	r.members = slices.Delete(r.members, index, index+1)
+	r.hostID = ""
+	if len(r.members) > 0 {
+		r.hostID = r.members[0].ID
+	}
+	r.clearReady()
+	return nil
+}
+
+// Start lets the host initialize exactly one real game from four ready members.
+// Deck generation or initialization failure preserves all lobby state.
+func (m *Manager) Start(code, playerID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.lobby(code)
+	if err != nil {
+		return err
+	}
+	if playerID == "" || playerID != r.hostID {
+		return fmt.Errorf("only the host can start a room")
+	}
+	if len(r.members) != 4 {
+		return fmt.Errorf("start requires exactly four members")
+	}
+	for _, member := range r.members {
+		if !member.Ready {
+			return fmt.Errorf("start requires every member to be ready")
+		}
+	}
+	deck, err := m.options.NewDeck()
+	if err != nil {
+		return fmt.Errorf("generate game deck: %w", err)
+	}
+	state, err := game.New(deck, r.rules)
+	if err != nil {
+		return fmt.Errorf("initialize room game: %w", err)
+	}
+	r.state = &state
+	return nil
+}
+
+// RemoveEmpty removes only an empty, unstarted lobby.
+func (m *Manager) RemoveEmpty(code string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.lobby(code)
+	if err != nil {
+		return err
+	}
+	if len(r.members) != 0 {
+		return fmt.Errorf("room is not empty")
+	}
+	delete(m.rooms, r.code)
+	return nil
+}
+
+// Expire unconditionally removes a room selected by trusted server code. It
+// defines no timeout policy and does not schedule automatic removal.
+func (m *Manager) Expire(code string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.find(code)
+	if err != nil {
+		return err
+	}
+	delete(m.rooms, r.code)
+	return nil
+}
+
+// find and lobby require m.mu to be held.
+func (m *Manager) find(code string) (*room, error) {
+	r, exists := m.rooms[strings.ToUpper(strings.TrimSpace(code))]
+	if !exists {
+		return nil, fmt.Errorf("room does not exist")
+	}
+	return r, nil
+}
+
+func (m *Manager) lobby(code string) (*room, error) {
+	r, err := m.find(code)
+	if err != nil {
+		return nil, err
+	}
+	if r.state != nil {
+		return nil, fmt.Errorf("room game has already started")
+	}
+	return r, nil
+}
+
+func (r *room) memberIndex(playerID string) int {
+	for index, member := range r.members {
+		if member.ID == playerID {
+			return index
+		}
+	}
+	return -1
+}
+
+func (r *room) clearReady() {
+	for index := range r.members {
+		r.members[index].Ready = false
+	}
+}
+
+func (r *room) snapshot() (Snapshot, error) {
+	view := Snapshot{Code: r.code, HostID: r.hostID, Members: slices.Clone(r.members), Rules: r.rules, Started: r.state != nil}
+	if r.state != nil {
+		state, err := r.state.Snapshot()
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("snapshot room game: %w", err)
+		}
+		view.Game = &state
+	}
+	return view, nil
+}
+
+func generateCode() (string, error) {
+	var entropy [codeLength]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		return "", err
+	}
+	for index, value := range entropy {
+		// The 32-character alphabet divides 256, so masking is unbiased.
+		entropy[index] = codeAlphabet[value&31]
+	}
+	return string(entropy[:]), nil
+}
+
+func shuffledDeck() ([]cards.Card, error) {
+	var seed [32]byte
+	if _, err := rand.Read(seed[:]); err != nil {
+		return nil, err
+	}
+	return cards.Shuffle(cards.NewDeck(), mathrand.New(mathrand.NewChaCha8(seed)))
+}
