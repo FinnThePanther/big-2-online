@@ -3,14 +3,17 @@ package service
 import (
 	"fmt"
 	"strconv"
+
+	"big2online/backend/internal/live"
 )
 
 // Config contains the service's process-environment configuration.
 type Config struct {
-	Port string
+	Port           string
+	AllowedOrigins []string
 }
 
-// LoadConfig reads PORT, defaulting to 8080, and validates its decimal range.
+// LoadConfig validates PORT and optional exact browser WebSocket origins.
 func LoadConfig(getenv func(string) string) (Config, error) {
 	port := getenv("PORT")
 	if port == "" {
@@ -25,5 +28,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if err != nil || number == 0 {
 		return Config{}, fmt.Errorf("PORT must contain decimal digits representing 1 through 65535")
 	}
-	return Config{Port: strconv.FormatUint(number, 10)}, nil
+	origins, err := live.ParseOrigins(getenv("WS_ALLOWED_ORIGINS"))
+	if err != nil {
+		return Config{}, fmt.Errorf("WS_ALLOWED_ORIGINS must contain exact HTTP(S) origins")
+	}
+	return Config{Port: strconv.FormatUint(number, 10), AllowedOrigins: origins}, nil
 }

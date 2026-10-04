@@ -29,7 +29,7 @@ func TestRunDrainsRequestsBeforeLoggingCompletion(t *testing.T) {
 			handler.ServeHTTP(w, r)
 			return
 		}
-		httpapi.Handler().ServeHTTP(w, r)
+		httpapi.Handler(nil).ServeHTTP(w, r)
 	}))
 	assertHealth(t, run.client, "http://"+listener.Addr().String()+"/health")
 	response := request(t, run.client, "http://"+listener.Addr().String()+"/slow")
@@ -86,13 +86,23 @@ func TestRunForcesConnectionCleanupAfterShutdownDeadline(t *testing.T) {
 	assertErrorLog(t, readLogs(t, run.logs.String()))
 }
 
-func TestRunClosesHTTPConnectionsOnUnexpectedAcceptFailure(t *testing.T) {
+func TestRunClosesConnectionsOnUnexpectedAcceptFailure(t *testing.T) {
 	entered, released, cancelled := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	listener := &failingListener{observedListener: listen(t), fail: make(chan struct{})}
-	run := startRun(t, listener, heldHandler(entered, released, cancelled))
+	manager, sockets, session := newSockets(t)
+	handler := heldHandler(entered, released, cancelled)
+	run := startRunWithConnections(t, listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ws" {
+			httpapi.Handler(sockets).ServeHTTP(w, r)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}), sockets)
 	response := request(t, run.client, "http://"+listener.Addr().String())
 	await(t, entered, "request entering handler")
-	close(listener.fail)
+	peer := dialSocket(t, listener.Addr().String())
+	authenticateSocket(t, peer, session.Token)
+	listener.failAccept()
 	if err := await(t, run.done, "accept failure"); err == nil || !strings.Contains(err.Error(), acceptFailure.Error()) {
 		t.Fatalf("Run error = %v; want unexpected Accept failure context", err)
 	}
@@ -102,12 +112,14 @@ func TestRunClosesHTTPConnectionsOnUnexpectedAcceptFailure(t *testing.T) {
 		t.Fatalf("active request survived serve failure: body %q", got.body)
 	}
 	assertCannotConnect(t, listener.Addr().String())
+	assertSocketTransportClosed(t, peer)
+	assertMemberDisconnected(t, manager, session)
 	assertErrorLog(t, readLogs(t, run.logs.String()))
 }
 
 func TestRunBoundsIncompleteHTTPHeaders(t *testing.T) {
 	listener := listen(t)
-	run := startRun(t, listener, httpapi.Handler())
+	run := startRun(t, listener, httpapi.Handler(nil))
 	conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -177,21 +189,25 @@ var acceptFailure = errors.New("injected transport accept failure")
 
 type failingListener struct {
 	*observedListener
-	fail     chan struct{}
-	accepted bool
+	fail chan struct{}
 }
 
 func (l *failingListener) Accept() (net.Conn, error) {
-	if !l.accepted {
-		l.accepted = true
-		return l.Listener.Accept()
-	}
+	conn, err := l.Listener.Accept()
 	select {
 	case <-l.fail:
+		if conn != nil {
+			_ = conn.Close()
+		}
 		return nil, acceptFailure
-	case <-l.closed:
-		return nil, net.ErrClosed
+	default:
+		return conn, err
 	}
+}
+
+func (l *failingListener) failAccept() {
+	close(l.fail)
+	_ = l.Listener.Close()
 }
 
 type runningService struct {
@@ -203,6 +219,11 @@ type runningService struct {
 
 func startRun(t *testing.T, listener net.Listener, handler http.Handler) runningService {
 	t.Helper()
+	return startRunWithConnections(t, listener, handler, nil)
+}
+
+func startRunWithConnections(t *testing.T, listener net.Listener, handler http.Handler, connections service.ConnectionLifecycle) runningService {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	logs := &lockedBuffer{}
 	done := make(chan error, 1)
@@ -210,7 +231,7 @@ func startRun(t *testing.T, listener net.Listener, handler http.Handler) running
 	transport := &http.Transport{}
 	client := &http.Client{Transport: transport, Timeout: waitLimit}
 	go func() {
-		done <- service.Run(ctx, listener, handler, slog.New(slog.NewJSONHandler(logs, nil)))
+		done <- service.Run(ctx, listener, handler, slog.New(slog.NewJSONHandler(logs, nil)), connections)
 		close(finished)
 	}()
 	t.Cleanup(func() {

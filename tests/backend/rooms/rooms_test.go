@@ -57,7 +57,7 @@ func view(t *testing.T, m *rooms.Manager) rooms.Snapshot {
 
 func create(t *testing.T, m *rooms.Manager, host string) rooms.Snapshot {
 	t.Helper()
-	got, err := m.Create(host)
+	got, err := m.Create(host, host)
 	must(t, err)
 	return got
 }
@@ -66,7 +66,7 @@ func readyFour(t *testing.T, m *rooms.Manager) {
 	t.Helper()
 	create(t, m, "host")
 	for _, id := range []string{"third", "second", "fourth"} {
-		must(t, m.Join(normalizedCode, id))
+		must(t, m.Join(normalizedCode, id, id))
 	}
 	readyAll(t, m)
 }
@@ -118,20 +118,20 @@ func TestCodesAndCreation(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				generated, generationErr := tc.code, tc.err
 				m := rooms.New(rooms.Options{GenerateCode: func() (string, error) { return generated, generationErr }})
-				_, err := m.Create("host")
+				_, err := m.Create("host", "host")
 				descriptiveError(t, err)
 				_, err = m.Lookup(generated)
 				descriptiveError(t, err)
 				generated, generationErr = code, nil
 				got := create(t, m, "host")
-				if got.Code != code || got.HostID != "host" || got.Started || got.Game != nil || got.Rules.AllowTriplets ||
-					!slices.Equal(got.Members, []rooms.Member{{ID: "host"}}) {
+				if got.Code != code || got.HostID != "host" || got.RoomRevision != 1 || got.GameID != "" || got.GameRevision != 0 || got.Started || got.Game != nil || got.Rules.AllowTriplets ||
+					!slices.Equal(got.Members, []rooms.Member{{ID: "host", DisplayName: "host"}}) {
 					t.Fatalf("new room = %+v", got)
 				}
 			})
 		}
 		m := manager(nil)
-		_, err := m.Create("")
+		_, err := m.Create("", "Player")
 		descriptiveError(t, err)
 		create(t, m, "host")
 	})
@@ -167,7 +167,7 @@ func TestCodesAndCreation(t *testing.T) {
 		}})
 		original := create(t, m, "first")
 		attempt = 0
-		_, err := m.Create("second")
+		_, err := m.Create("second", "second")
 		descriptiveError(t, err)
 		if attempt != 11 || !reflect.DeepEqual(view(t, m), original) {
 			t.Fatalf("collision exhaustion: attempts %d, room %+v", attempt, view(t, m))
@@ -187,7 +187,7 @@ func TestCodesAndCreation(t *testing.T) {
 			t.Fatal("separate rooms received the same stored code")
 		}
 		for _, id := range []string{"a", "b", "c"} {
-			must(t, m.Join(first.Code, id))
+			must(t, m.Join(first.Code, id, id))
 		}
 		for _, id := range []string{"host", "a", "b", "c"} {
 			must(t, m.SetReady(first.Code, id, true))
@@ -218,21 +218,21 @@ func TestLobbyLifecycleAndRejectedOperations(t *testing.T) {
 	create(t, m, "Host")
 	must(t, m.SetReady(normalizedCode, "Host", true))
 	// Exercise identity rejection before capacity could mask a missing check.
-	rejected(t, m, func() error { return m.Join(normalizedCode, "Host") })
-	rejected(t, m, func() error { return m.Join(normalizedCode, "") })
-	must(t, m.Join(normalizedCode, "host")) // IDs are opaque and case-sensitive.
-	wantMembers(t, m, "Host", []rooms.Member{{ID: "Host", Ready: true}, {ID: "host"}})
+	rejected(t, m, func() error { return m.Join(normalizedCode, "Host", "Host") })
+	rejected(t, m, func() error { return m.Join(normalizedCode, "", "Player") })
+	must(t, m.Join(normalizedCode, "host", "host")) // IDs are opaque and case-sensitive.
+	wantMembers(t, m, "Host", []rooms.Member{{ID: "Host", DisplayName: "Host", Ready: true}, {ID: "host", DisplayName: "host"}})
 	must(t, m.SetReady(normalizedCode, "host", true))
-	must(t, m.Join(normalizedCode, "third"))
+	must(t, m.Join(normalizedCode, "third", "third"))
 	must(t, m.SetReady(normalizedCode, "third", true))
 	must(t, m.SetReady(normalizedCode, "third", false))
-	wantMembers(t, m, "Host", []rooms.Member{{ID: "Host", Ready: true}, {ID: "host", Ready: true}, {ID: "third"}})
-	must(t, m.Join(normalizedCode, "fourth"))
+	wantMembers(t, m, "Host", []rooms.Member{{ID: "Host", DisplayName: "Host", Ready: true}, {ID: "host", DisplayName: "host", Ready: true}, {ID: "third", DisplayName: "third"}})
+	must(t, m.Join(normalizedCode, "fourth", "fourth"))
 	for _, tc := range []struct {
 		name string
 		op   func() error
 	}{
-		{"fifth member", func() error { return m.Join(normalizedCode, "fifth") }},
+		{"fifth member", func() error { return m.Join(normalizedCode, "fifth", "fifth") }},
 		{"nonmember ready", func() error { return m.SetReady(normalizedCode, "HOST", true) }},
 		{"guest rules", func() error { return m.SetRules(normalizedCode, "host", combinations.Rules{AllowTriplets: true}) }},
 		{"nonmember rules", func() error { return m.SetRules(normalizedCode, "HOST", combinations.Rules{AllowTriplets: true}) }},
@@ -248,23 +248,23 @@ func TestLobbyLifecycleAndRejectedOperations(t *testing.T) {
 		}
 	}
 	must(t, m.SetRules(normalizedCode, "Host", combinations.Rules{AllowTriplets: true}))
-	wantMembers(t, m, "Host", []rooms.Member{{ID: "Host"}, {ID: "host"}, {ID: "third"}, {ID: "fourth"}})
+	wantMembers(t, m, "Host", []rooms.Member{{ID: "Host", DisplayName: "Host"}, {ID: "host", DisplayName: "host"}, {ID: "third", DisplayName: "third"}, {ID: "fourth", DisplayName: "fourth"}})
 	if !view(t, m).Rules.AllowTriplets {
 		t.Fatal("host rule change was lost")
 	}
 	readyAll(t, m)
 	must(t, m.Leave(normalizedCode, "third"))
-	wantMembers(t, m, "Host", []rooms.Member{{ID: "Host"}, {ID: "host"}, {ID: "fourth"}})
-	must(t, m.Join(normalizedCode, "third"))
+	wantMembers(t, m, "Host", []rooms.Member{{ID: "Host", DisplayName: "Host"}, {ID: "host", DisplayName: "host"}, {ID: "fourth", DisplayName: "fourth"}})
+	must(t, m.Join(normalizedCode, "third", "third"))
 	readyAll(t, m)
 	must(t, m.Leave(normalizedCode, "Host"))
-	wantMembers(t, m, "host", []rooms.Member{{ID: "host"}, {ID: "fourth"}, {ID: "third"}})
+	wantMembers(t, m, "host", []rooms.Member{{ID: "host", DisplayName: "host"}, {ID: "fourth", DisplayName: "fourth"}, {ID: "third", DisplayName: "third"}})
 	for _, id := range []string{"host", "fourth", "third"} {
 		must(t, m.Leave(normalizedCode, id))
 	}
 	wantMembers(t, m, "", nil)
-	must(t, m.Join(normalizedCode, "new"))
-	wantMembers(t, m, "new", []rooms.Member{{ID: "new"}})
+	must(t, m.Join(normalizedCode, "new", "new"))
+	wantMembers(t, m, "new", []rooms.Member{{ID: "new", DisplayName: "new"}})
 }
 
 func TestStartCommitsOnlyValidGame(t *testing.T) {
@@ -279,7 +279,7 @@ func TestStartCommitsOnlyValidGame(t *testing.T) {
 	must(t, m.SetReady(normalizedCode, "host", true))
 	rejected(t, m, func() error { return m.Start(normalizedCode, "host") })
 	for _, id := range []string{"third", "second", "fourth"} {
-		must(t, m.Join(normalizedCode, id))
+		must(t, m.Join(normalizedCode, id, id))
 	}
 	readyAll(t, m)
 	for _, tc := range []struct {
@@ -322,7 +322,7 @@ func TestStartCommitsOnlyValidGame(t *testing.T) {
 	if !got.Started || got.Game == nil || !got.Game.Rules.AllowTriplets || got.Game.Turn != 0 || !got.Game.Opening {
 		t.Fatalf("started game = %+v", got)
 	}
-	wantMembers(t, m, "host", []rooms.Member{{ID: "host", Ready: true}, {ID: "third", Ready: true}, {ID: "second", Ready: true}, {ID: "fourth", Ready: true}})
+	wantMembers(t, m, "host", []rooms.Member{{ID: "host", DisplayName: "host", Ready: true}, {ID: "third", DisplayName: "third", Ready: true}, {ID: "second", DisplayName: "second", Ready: true}, {ID: "fourth", DisplayName: "fourth", Ready: true}})
 	for seat, suit := range []cards.Suit{cards.Diamonds, cards.Clubs, cards.Hearts, cards.Spades} {
 		want := make([]cards.Card, 0, 13)
 		for _, rank := range ranks {
@@ -337,7 +337,7 @@ func TestStartCommitsOnlyValidGame(t *testing.T) {
 		op   func() error
 	}{
 		{"repeat start", func() error { return m.Start(normalizedCode, "host") }},
-		{"join", func() error { return m.Join(normalizedCode, "new") }},
+		{"join", func() error { return m.Join(normalizedCode, "new", "new") }},
 		{"leave", func() error { return m.Leave(normalizedCode, "third") }},
 		{"ready", func() error { return m.SetReady(normalizedCode, "host", false) }},
 		{"rules", func() error { return m.SetRules(normalizedCode, "host", combinations.Rules{}) }},
@@ -356,17 +356,17 @@ func TestSnapshotsAndDeckAreDetached(t *testing.T) {
 	created.Members[0].ID = "intruder"
 	created.Members[0].Ready = true
 	created.Rules.AllowTriplets = true
-	wantMembers(t, m, "host", []rooms.Member{{ID: "host"}})
+	wantMembers(t, m, "host", []rooms.Member{{ID: "host", DisplayName: "host"}})
 	if view(t, m).Rules.AllowTriplets {
 		t.Fatal("returned rules changed lobby rules")
 	}
 	old := view(t, m)
 	for _, id := range []string{"third", "second", "fourth"} {
-		must(t, m.Join(normalizedCode, id))
+		must(t, m.Join(normalizedCode, id, id))
 	}
 	readyAll(t, m)
 	must(t, m.Start(normalizedCode, "host"))
-	if !slices.Equal(old.Members, []rooms.Member{{ID: "host"}}) || old.Started || old.Game != nil {
+	if !slices.Equal(old.Members, []rooms.Member{{ID: "host", DisplayName: "host"}}) || old.Started || old.Game != nil {
 		t.Fatalf("later transitions changed prior view: %+v", old)
 	}
 	baseline := view(t, m)
@@ -407,7 +407,7 @@ func TestRemovalAndCodeReuse(t *testing.T) {
 				op   func() error
 			}{
 				{"lookup", func() error { _, err := m.Lookup(normalizedCode); return err }},
-				{"join", func() error { return m.Join(normalizedCode, "new") }},
+				{"join", func() error { return m.Join(normalizedCode, "new", "new") }},
 				{"ready", func() error { return m.SetReady(normalizedCode, "host", true) }},
 				{"rules", func() error { return m.SetRules(normalizedCode, "host", combinations.Rules{AllowTriplets: true}) }},
 				{"leave", func() error { return m.Leave(normalizedCode, "host") }},
@@ -418,8 +418,8 @@ func TestRemovalAndCodeReuse(t *testing.T) {
 				t.Run("missing/"+tc.name, func(t *testing.T) { descriptiveError(t, tc.op()) })
 			}
 			fresh := create(t, m, "new")
-			if fresh.Code != code || fresh.HostID != "new" || fresh.Started || fresh.Game != nil || fresh.Rules.AllowTriplets ||
-				!slices.Equal(fresh.Members, []rooms.Member{{ID: "new"}}) {
+			if fresh.Code != code || fresh.HostID != "new" || fresh.RoomRevision != 1 || fresh.GameID != "" || fresh.GameRevision != 0 || fresh.Started || fresh.Game != nil || fresh.Rules.AllowTriplets ||
+				!slices.Equal(fresh.Members, []rooms.Member{{ID: "new", DisplayName: "new"}}) {
 				t.Fatalf("reused code retained deleted state: %+v", fresh)
 			}
 		})
@@ -457,7 +457,7 @@ func TestConcurrentTransitions(t *testing.T) {
 			go func() {
 				<-start
 				id := fmt.Sprintf("guest-%d", i)
-				results <- result{id, m.Join(normalizedCode, id)}
+				results <- result{id, m.Join(normalizedCode, id, id)}
 			}()
 		}
 		close(start)

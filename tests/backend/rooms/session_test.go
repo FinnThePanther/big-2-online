@@ -36,14 +36,14 @@ func sessionManager() *rooms.Manager {
 
 func createdSession(t *testing.T, m *rooms.Manager) rooms.Session {
 	t.Helper()
-	s, err := m.CreateSession()
+	s, err := m.CreateSession("Player")
 	must(t, err)
 	return s
 }
 
 func joinedSession(t *testing.T, m *rooms.Manager) rooms.Session {
 	t.Helper()
-	s, err := m.JoinSession(normalizedCode)
+	s, err := m.JoinSession(normalizedCode, "Player")
 	must(t, err)
 	return s
 }
@@ -100,7 +100,7 @@ func TestSessionIdentityReuseAndOwnership(t *testing.T) {
 	if host.Identity.RoomCode != code || guest.Identity.RoomCode != code || other.Identity.RoomCode != "GHJKLM" {
 		t.Fatal("credential bindings selected incorrect rooms")
 	}
-	wantMembers(t, m, host.Identity.PlayerID, []rooms.Member{{ID: host.Identity.PlayerID}, {ID: guest.Identity.PlayerID}})
+	wantMembers(t, m, host.Identity.PlayerID, []rooms.Member{{ID: host.Identity.PlayerID, DisplayName: "Player"}, {ID: guest.Identity.PlayerID, DisplayName: "Player"}})
 	// Public identity and room knowledge cannot substitute for the bearer token.
 	invalidSession(t, m, host.Identity.PlayerID)
 	invalidSession(t, m, host.Identity.RoomCode)
@@ -215,7 +215,7 @@ func TestSessionFailedIssuanceIsAtomicAndCollisionsBounded(t *testing.T) {
 					GenerateCode:  func() (string, error) { return code, nil },
 					GenerateToken: func() (string, error) { return generated, generationErr },
 				})
-				s, err := m.CreateSession()
+				s, err := m.CreateSession("Player")
 				failedIssuance(t, s, err)
 				if strings.Contains(err.Error(), tc.token) || tc.err != nil && strings.Contains(err.Error(), tc.err.Error()) {
 					t.Fatal("issuance error disclosed generated credentials or callback details")
@@ -227,7 +227,7 @@ func TestSessionFailedIssuanceIsAtomicAndCollisionsBounded(t *testing.T) {
 				host := createdSession(t, m)
 				before := view(t, m)
 				generated, generationErr = tc.token, tc.err
-				s, err = m.JoinSession(code)
+				s, err = m.JoinSession(code, "Player")
 				failedIssuance(t, s, err)
 				if strings.Contains(err.Error(), tc.token) {
 					t.Fatal("join issuance error disclosed generated credential")
@@ -255,7 +255,7 @@ func TestSessionFailedIssuanceIsAtomicAndCollisionsBounded(t *testing.T) {
 				host := createdSession(t, m)
 				if kind == "full" || kind == "started" {
 					for _, id := range []string{"one", "two", "three"} {
-						must(t, m.Join(code, id))
+						must(t, m.Join(code, id, id))
 					}
 				}
 				if kind == "started" {
@@ -268,14 +268,14 @@ func TestSessionFailedIssuanceIsAtomicAndCollisionsBounded(t *testing.T) {
 				var err error
 				switch kind {
 				case "missing":
-					s, err = m.JoinSession("GHJKLM")
+					s, err = m.JoinSession("GHJKLM", "Player")
 				case "code generation":
 					codeErr = errors.New("code source unavailable " + generated)
-					s, err = m.CreateSession()
+					s, err = m.CreateSession("Player")
 				case "code collision":
-					s, err = m.CreateSession()
+					s, err = m.CreateSession("Player")
 				default:
-					s, err = m.JoinSession(code)
+					s, err = m.JoinSession(code, "Player")
 				}
 				failedIssuance(t, s, err)
 				if strings.Contains(err.Error(), generated) {
@@ -313,14 +313,14 @@ func TestSessionFailedIssuanceIsAtomicAndCollisionsBounded(t *testing.T) {
 				host := createdSession(t, m)
 				before := view(t, m)
 				collisionMode = true
-				s, err := m.JoinSession(code)
+				s, err := m.JoinSession(code, "Player")
 				if calls != 11 {
 					t.Fatalf("collision generation attempts = %d, want initial plus ten retries", calls)
 				}
 				if succeed {
 					must(t, err)
 					restored(t, m, s)
-					wantMembers(t, m, host.Identity.PlayerID, []rooms.Member{{ID: host.Identity.PlayerID}, {ID: s.Identity.PlayerID}})
+					wantMembers(t, m, host.Identity.PlayerID, []rooms.Member{{ID: host.Identity.PlayerID, DisplayName: "Player"}, {ID: s.Identity.PlayerID, DisplayName: "Player"}})
 				} else {
 					failedIssuance(t, s, err)
 					if !reflect.DeepEqual(view(t, m), before) {
@@ -384,7 +384,7 @@ func TestSessionConcurrentTransitions(t *testing.T) {
 		for range 12 {
 			go func() {
 				<-start
-				s, err := m.JoinSession(code)
+				s, err := m.JoinSession(code, "Player")
 				results <- result{s, err}
 			}()
 		}
@@ -433,7 +433,7 @@ func TestSessionConcurrentTransitions(t *testing.T) {
 		}
 		joinResult := make(chan result, 1)
 		go func() {
-			s, err := m.JoinSession(code)
+			s, err := m.JoinSession(code, "Player")
 			joinResult <- result{s, err}
 		}()
 		released := false
@@ -492,6 +492,6 @@ func TestSessionConcurrentTransitions(t *testing.T) {
 		}
 		invalidSession(t, m, guest.Token)
 		restored(t, m, host)
-		wantMembers(t, m, host.Identity.PlayerID, []rooms.Member{{ID: host.Identity.PlayerID}})
+		wantMembers(t, m, host.Identity.PlayerID, []rooms.Member{{ID: host.Identity.PlayerID, DisplayName: "Player"}})
 	})
 }

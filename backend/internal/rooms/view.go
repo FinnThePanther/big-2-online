@@ -10,12 +10,16 @@ import (
 
 // PlayerView contains public room metadata and an optional player-safe game.
 type PlayerView struct {
-	Code    string
-	HostID  string
-	Members []Member
-	Rules   combinations.Rules
-	Started bool
-	Game    *game.PlayerView
+	SelfPlayerID string
+	RoomRevision int64
+	GameID       string
+	GameRevision int64
+	Code         string
+	HostID       string
+	Members      []Member
+	Rules        combinations.Rules
+	Started      bool
+	Game         *game.PlayerView
 }
 
 // ViewSession atomically resolves a live session and returns its detached view.
@@ -26,9 +30,14 @@ func (m *Manager) ViewSession(token string) (PlayerView, error) {
 	if err != nil {
 		return PlayerView{}, err
 	}
-	r := record.room
-	seat := r.memberIndex(record.playerID)
+	return record.room.playerView(record.playerID)
+}
+
+// playerView requires the manager lock and a live membership.
+func (r *room) playerView(playerID string) (PlayerView, error) {
+	seat := r.memberIndex(playerID)
 	view := PlayerView{
+		SelfPlayerID: playerID, RoomRevision: r.revision, GameID: r.gameID, GameRevision: r.gameRevision,
 		Code: r.code, HostID: r.hostID, Members: slices.Clone(r.members),
 		Rules: r.rules, Started: r.state != nil,
 	}

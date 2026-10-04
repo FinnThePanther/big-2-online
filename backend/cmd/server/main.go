@@ -9,6 +9,8 @@ import (
 	"syscall"
 
 	"big2online/backend/internal/httpapi"
+	"big2online/backend/internal/live"
+	"big2online/backend/internal/rooms"
 	"big2online/backend/internal/service"
 )
 
@@ -24,6 +26,14 @@ func run() int {
 		return 1
 	}
 
+	manager := rooms.New(rooms.Options{})
+	sockets, err := live.New(manager, live.Options{AllowedOrigins: config.AllowedOrigins})
+	if err != nil {
+		logger.Error("server socket configuration failed")
+		return 1
+	}
+	defer sockets.Close()
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -32,7 +42,7 @@ func run() int {
 		logger.Error("server binding failed", "error", err)
 		return 1
 	}
-	if err := service.Run(ctx, listener, httpapi.Handler(), logger); err != nil {
+	if err := service.Run(ctx, listener, httpapi.Handler(sockets), logger, sockets); err != nil {
 		return 1
 	}
 	return 0
