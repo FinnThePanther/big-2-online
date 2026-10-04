@@ -19,12 +19,13 @@ const codeLength = 6
 const collisionRetries = 10
 
 // Options supplies nondeterministic boundaries. Nil fields use secure code
-// generation and a fresh shuffle. Callbacks are serialized under the manager's
-// lock and must finish without calling back into the manager. Returned decks
+// generation, secure session tokens, and a fresh shuffle. Callbacks are serialized
+// under the manager's lock and must finish without calling back into the manager. Returned decks
 // remain caller-owned and must not be mutated concurrently with initialization.
 type Options struct {
-	GenerateCode func() (string, error)
-	NewDeck      func() ([]cards.Card, error)
+	GenerateCode  func() (string, error)
+	GenerateToken func() (string, error)
+	NewDeck       func() ([]cards.Card, error)
 }
 
 // Member identifies a trusted caller and their explicit lobby readiness.
@@ -56,9 +57,11 @@ type room struct {
 // Manager serializes complete room operations, including generated inputs.
 // Construct a manager with New; rooms are not persisted across restarts.
 type Manager struct {
-	mu      sync.Mutex
-	rooms   map[string]*room
-	options Options
+	mu           sync.Mutex
+	rooms        map[string]*room
+	options      Options
+	sessions     map[[32]byte]sessionRecord
+	nextPlayerID uint64
 }
 
 // New constructs an empty manager with the supplied generation boundaries.
@@ -69,13 +72,21 @@ func New(options Options) *Manager {
 	if options.NewDeck == nil {
 		options.NewDeck = shuffledDeck
 	}
-	return &Manager{rooms: make(map[string]*room), options: options}
+	if options.GenerateToken == nil {
+		options.GenerateToken = generateToken
+	}
+	return &Manager{rooms: make(map[string]*room), sessions: make(map[[32]byte]sessionRecord), options: options}
 }
 
 // Create admits the creator as the initially unready host and first member.
 func (m *Manager) Create(playerID string) (Snapshot, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.create(playerID)
+}
+
+// create, join, and leave require m.mu to be held.
+func (m *Manager) create(playerID string) (Snapshot, error) {
 	if playerID == "" {
 		return Snapshot{}, fmt.Errorf("player ID must be nonempty")
 	}
@@ -101,6 +112,10 @@ func (m *Manager) Create(playerID string) (Snapshot, error) {
 func (m *Manager) Join(code, playerID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.join(code, playerID)
+}
+
+func (m *Manager) join(code, playerID string) error {
 	r, err := m.lobby(code)
 	if err != nil {
 		return err
@@ -172,6 +187,10 @@ func (m *Manager) SetRules(code, playerID string, rules combinations.Rules) erro
 func (m *Manager) Leave(code, playerID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.leave(code, playerID)
+}
+
+func (m *Manager) leave(code, playerID string) error {
 	r, err := m.lobby(code)
 	if err != nil {
 		return err
@@ -180,6 +199,7 @@ func (m *Manager) Leave(code, playerID string) error {
 	if index < 0 {
 		return fmt.Errorf("player is not a room member")
 	}
+	m.revokeSessions(r, playerID)
 	r.members = slices.Delete(r.members, index, index+1)
 	r.hostID = ""
 	if len(r.members) > 0 {
@@ -232,6 +252,7 @@ func (m *Manager) RemoveEmpty(code string) error {
 	if len(r.members) != 0 {
 		return fmt.Errorf("room is not empty")
 	}
+	m.revokeSessions(r, "")
 	delete(m.rooms, r.code)
 	return nil
 }
@@ -245,6 +266,7 @@ func (m *Manager) Expire(code string) error {
 	if err != nil {
 		return err
 	}
+	m.revokeSessions(r, "")
 	delete(m.rooms, r.code)
 	return nil
 }
