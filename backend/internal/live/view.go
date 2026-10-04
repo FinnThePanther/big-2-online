@@ -51,10 +51,45 @@ func commandResult(id *string, view *rooms.PlayerView, code protocol.ErrorCode) 
 			message = "The protocol version is unsupported."
 		case protocol.ErrUnknownCommand:
 			message = "The command is unknown."
+		case protocol.ErrRoomStarted:
+			message = "The room game has already started."
+		case protocol.ErrForbidden:
+			message = "Only the host can perform this command."
+		case protocol.ErrRoomNotReady:
+			message = "The room requires four ready members."
+		case protocol.ErrGameNotStarted:
+			message = "The game has not started."
+		case protocol.ErrGameComplete:
+			message = "The game is complete."
+		case protocol.ErrNotYourTurn:
+			message = "It is not your turn."
+		case protocol.ErrInvalidPlay:
+			message = "The play is invalid."
+		case protocol.ErrInvalidPass:
+			message = "The pass is invalid."
+		case protocol.ErrStaleRoomRevision:
+			message = "The room revision is stale."
+		case protocol.ErrStaleGameRevision:
+			message = "The game revision is stale."
+		case protocol.ErrGameMismatch:
+			message = "The game does not match."
 		case protocol.ErrInternal:
-			message = "Command processing is unavailable."
+			message = "The command could not be processed."
 		}
 		r.Status, r.Error = protocol.StatusRejected, &protocol.Error{Code: code, Message: message}
+	}
+	return r
+}
+
+// Mutation context comes from the serialized manager transaction, including
+// departure, whose actor no longer has a player projection.
+func mutationResult(id *string, result rooms.CommandResult, code protocol.ErrorCode) protocol.CommandResult {
+	r := commandResult(id, nil, code)
+	if result.RoomCode != "" {
+		r.RoomCode, r.RoomRevision = &result.RoomCode, &result.RoomRevision
+		if result.GameID != "" {
+			r.GameID, r.GameRevision = &result.GameID, &result.GameRevision
+		}
 	}
 	return r
 }

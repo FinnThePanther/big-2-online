@@ -184,6 +184,11 @@ func (m *Manager) SetReady(code, playerID string, ready bool) error {
 	if err != nil {
 		return err
 	}
+	return r.setReady(playerID, ready)
+}
+
+// setReady requires m.mu and an unstarted room.
+func (r *room) setReady(playerID string, ready bool) error {
 	index := r.memberIndex(playerID)
 	if index < 0 {
 		return fmt.Errorf("player is not a room member")
@@ -208,8 +213,13 @@ func (m *Manager) SetRules(code, playerID string, rules combinations.Rules) erro
 	if err != nil {
 		return err
 	}
-	if playerID == "" || playerID != r.hostID {
-		return fmt.Errorf("only the host can change room rules")
+	return r.setRules(playerID, rules)
+}
+
+// setRules requires m.mu and an unstarted room.
+func (r *room) setRules(playerID string, rules combinations.Rules) error {
+	if err := r.requireHost(playerID); err != nil {
+		return err
 	}
 	if r.rules != rules {
 		if err := r.canChange(); err != nil {
@@ -235,6 +245,16 @@ func (m *Manager) leave(code, playerID string) error {
 	if err != nil {
 		return err
 	}
+	if err := r.leave(playerID); err != nil {
+		return err
+	}
+	m.revokeSessions(r, playerID)
+	delete(r.connections, playerID)
+	return nil
+}
+
+// leave updates lobby state; the caller revokes ownership after success.
+func (r *room) leave(playerID string) error {
 	index := r.memberIndex(playerID)
 	if index < 0 {
 		return fmt.Errorf("player is not a room member")
@@ -242,8 +262,6 @@ func (m *Manager) leave(code, playerID string) error {
 	if err := r.canChange(); err != nil {
 		return err
 	}
-	m.revokeSessions(r, playerID)
-	delete(r.connections, playerID)
 	r.revision++
 	r.members = slices.Delete(r.members, index, index+1)
 	r.hostID = ""
@@ -263,16 +281,21 @@ func (m *Manager) Start(code, playerID string) error {
 	if err != nil {
 		return err
 	}
-	if playerID == "" || playerID != r.hostID {
-		return fmt.Errorf("only the host can start a room")
+	if err := m.start(r, playerID); err != nil {
+		return err
 	}
-	if len(r.members) != 4 {
-		return fmt.Errorf("start requires exactly four members")
+	m.nextGameID++
+	return nil
+}
+
+// start prepares a game under m.mu. The caller advances nextGameID only on
+// commit, allowing Execute to project its candidate before changing authority.
+func (m *Manager) start(r *room, playerID string) error {
+	if err := r.requireHost(playerID); err != nil {
+		return err
 	}
-	for _, member := range r.members {
-		if !member.Ready {
-			return fmt.Errorf("start requires every member to be ready")
-		}
+	if err := r.requireReady(); err != nil {
+		return err
 	}
 	if err := r.canChange(); err != nil {
 		return err
@@ -288,8 +311,7 @@ func (m *Manager) Start(code, playerID string) error {
 	if err != nil {
 		return fmt.Errorf("initialize room game: %w", err)
 	}
-	m.nextGameID++
-	r.gameID = fmt.Sprintf("game-%d", m.nextGameID)
+	r.gameID = fmt.Sprintf("game-%d", m.nextGameID+1)
 	r.gameRevision = 1
 	r.revision++
 	r.state = &state
@@ -341,9 +363,29 @@ func (m *Manager) lobby(code string) (*room, error) {
 		return nil, err
 	}
 	if r.state != nil {
-		return nil, fmt.Errorf("room game has already started")
+		return nil, ErrRoomStarted
 	}
 	return r, nil
+}
+
+// requireReady checks lobby start policy without invoking the deck provider.
+func (r *room) requireReady() error {
+	if len(r.members) != 4 {
+		return fmt.Errorf("%w: start requires exactly four members", ErrRoomNotReady)
+	}
+	for _, member := range r.members {
+		if !member.Ready {
+			return fmt.Errorf("%w: start requires every member to be ready", ErrRoomNotReady)
+		}
+	}
+	return nil
+}
+
+func (r *room) requireHost(playerID string) error {
+	if playerID == "" || playerID != r.hostID {
+		return ErrForbidden
+	}
+	return nil
 }
 
 func (r *room) memberIndex(playerID string) int {

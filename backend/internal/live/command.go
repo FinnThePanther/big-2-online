@@ -10,10 +10,14 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"big2online/backend/internal/cards"
+	"big2online/backend/internal/combinations"
 	"big2online/backend/internal/protocol"
+	"big2online/backend/internal/rooms"
 )
 
 type command struct {
+	mutation  rooms.Command
 	kind      string
 	id        *string
 	token     string
@@ -113,6 +117,42 @@ func decodeCommand(raw []byte, authenticated bool) command {
 	}
 	if valid && shape(fields, keys) {
 		c.code = ""
+		// Decode only after the complete strict shape/range checks succeeded.
+		var payload struct {
+			RoomRevision int64           `json:"expected_room_revision"`
+			GameRevision int64           `json:"expected_game_revision"`
+			GameID       string          `json:"game_id"`
+			Ready        bool            `json:"ready"`
+			Rules        protocol.Rules  `json:"rules"`
+			Cards        []protocol.Card `json:"cards"`
+		}
+		if json.Unmarshal(raw, &payload) != nil {
+			c.code = protocol.ErrInvalidMessage
+			return c
+		}
+		c.mutation = rooms.Command{
+			ExpectedRoomRevision: payload.RoomRevision,
+			ExpectedGameRevision: payload.GameRevision,
+			GameID:               payload.GameID, Ready: payload.Ready,
+			Rules: combinations.Rules{AllowTriplets: payload.Rules.AllowTriplets},
+		}
+		switch c.kind {
+		case protocol.TypeSetReady:
+			c.mutation.Kind = rooms.SetReady
+		case protocol.TypeSetRules:
+			c.mutation.Kind = rooms.SetRules
+		case protocol.TypeLeaveRoom:
+			c.mutation.Kind = rooms.LeaveRoom
+		case protocol.TypeStartGame:
+			c.mutation.Kind = rooms.StartGame
+		case protocol.TypePlay:
+			c.mutation.Kind = rooms.Play
+		case protocol.TypePass:
+			c.mutation.Kind = rooms.Pass
+		}
+		for _, card := range payload.Cards {
+			c.mutation.Cards = append(c.mutation.Cards, cards.Card{Rank: card.Rank, Suit: card.Suit})
+		}
 	}
 	return c
 }

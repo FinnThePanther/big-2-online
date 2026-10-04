@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"big2online/backend/internal/protocol"
 	"big2online/backend/internal/rooms"
 	"github.com/gorilla/websocket"
 )
@@ -37,13 +38,16 @@ type Server struct {
 	finished     chan struct{}
 	stopOnce     sync.Once
 	cleanupError error
-	broadcasting bool
-	broadcasts   []presenceUpdate
+	scheduling   bool
+	batches      [][]delivery
 }
 
-type presenceUpdate struct {
-	roomCode string
-	except   *connection
+// Each batch captures one transaction's complete output before enqueue can
+// trigger newer presence transactions. Messages for one peer reserve FIFO space
+// together (in particular, private result followed by the corresponding event).
+type delivery struct {
+	peer     *connection
+	messages []output
 }
 
 func New(manager *rooms.Manager, options Options) (*Server, error) {
@@ -246,32 +250,46 @@ func (s *Server) endLocked(c *connection, code int) {
 }
 
 func (s *Server) broadcastLocked(roomCode string, except *connection) {
-	s.broadcasts = append(s.broadcasts, presenceUpdate{roomCode, except})
-	if s.broadcasting {
+	s.scheduleLocked(s.presenceLocked(roomCode, except))
+}
+
+// Capture at emission, not drain time: multiple overflowing peers can produce
+// distinct presence revisions while an older mutation batch is being drained.
+func (s *Server) presenceLocked(roomCode string, except *connection) []delivery {
+	var batch []delivery
+	for identity, peer := range s.active {
+		if identity.RoomCode != roomCode || peer == except || peer.ending || peer.rejecting {
+			continue
+		}
+		view, err := s.manager.ViewConnection(peer.claim)
+		if err != nil {
+			// Defer invalid-peer cleanup until this captured batch is drained;
+			// its presence transition must follow the earlier transaction.
+			batch = append(batch, delivery{peer: peer})
+			continue
+		}
+		batch = append(batch, delivery{peer, []output{{value: stateEvent(protocol.TypeRoomUpdated, view)}}})
+	}
+	return batch
+}
+
+func (s *Server) scheduleLocked(batch []delivery) {
+	s.batches = append(s.batches, batch)
+	if s.scheduling {
 		return
 	}
-	s.broadcasting = true
-	defer func() { s.broadcasting = false }()
-	for len(s.broadcasts) > 0 {
-		update := s.broadcasts[0]
-		s.broadcasts = s.broadcasts[1:]
-		// Capture every projection at this revision before scheduling outputs.
-		// Overflow cleanup may create another transition; it is drained afterward,
-		// preventing recursive broadcasts from reversing a healthy peer's order.
-		views := map[*connection]rooms.PlayerView{}
-		for identity, peer := range s.active {
-			if identity.RoomCode != update.roomCode || peer == update.except || peer.ending || peer.rejecting {
+	s.scheduling = true
+	defer func() { s.scheduling = false }()
+	for len(s.batches) > 0 {
+		batch := s.batches[0]
+		s.batches[0] = nil
+		s.batches = s.batches[1:]
+		for _, item := range batch {
+			if len(item.messages) == 0 {
+				s.endLocked(item.peer, websocket.ClosePolicyViolation)
 				continue
 			}
-			view, err := s.manager.ViewConnection(peer.claim)
-			if err != nil {
-				s.endLocked(peer, websocket.ClosePolicyViolation)
-				continue
-			}
-			views[peer] = view
-		}
-		for peer, view := range views {
-			s.enqueueLocked(peer, output{value: stateEvent("room_updated", view)})
+			s.enqueueLocked(item.peer, item.messages...)
 		}
 	}
 }
