@@ -65,6 +65,9 @@ func TestServerExecutableHealthSignalsAndStartupFailures(t *testing.T) {
 				url := "http://127.0.0.1:" + port + "/health"
 				waitForExecutable(t, child, client, url)
 				assertHealth(t, client, url)
+				// These signal cases have no active requests. Close the probe's
+				// idle and spare connections before waiting for server shutdown.
+				transport.CloseIdleConnections()
 				if err := child.cmd.Process.Signal(tc.signal); err != nil {
 					t.Fatal(err)
 				}
