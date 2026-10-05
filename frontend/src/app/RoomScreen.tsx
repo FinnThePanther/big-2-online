@@ -1,0 +1,145 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { closedView, shareUrl } from './flow'
+import { createGameClient } from '../net/client'
+import type { GameClient } from '../net/client'
+import type { StoredSession } from '../session/session'
+
+interface RoomScreenProps {
+  session: StoredSession
+  onMembershipEnded: () => void
+  onStartOver: () => void
+}
+
+// Owns one game client per connection attempt. Try again and Use here start a
+// new attempt; nothing reconnects automatically.
+export default function RoomScreen({
+  session,
+  onMembershipEnded,
+  onStartOver,
+}: RoomScreenProps) {
+  const [attempt, setAttempt] = useState(0)
+  const [client, setClient] = useState<GameClient | null>(null)
+  const endedRef = useRef(onMembershipEnded)
+  endedRef.current = onMembershipEnded
+
+  useEffect(() => {
+    const created = createGameClient({
+      sessionToken: session.session_token,
+      onMembershipEnded: () => endedRef.current(),
+    })
+    created.connect()
+    setClient(created)
+    return () => created.close()
+  }, [session.session_token, attempt])
+
+  if (client === null) {
+    return <ConnectionNote roomCode={session.room_code} />
+  }
+  return (
+    <RoomView
+      client={client}
+      session={session}
+      onRetry={() => setAttempt((value) => value + 1)}
+      onStartOver={onStartOver}
+    />
+  )
+}
+
+function ConnectionNote({ roomCode }: { roomCode: string }) {
+  return <p role="status">Connecting to room {roomCode}…</p>
+}
+
+interface RoomViewProps {
+  client: GameClient
+  session: StoredSession
+  onRetry: () => void
+  onStartOver: () => void
+}
+
+function RoomView({ client, session, onRetry, onStartOver }: RoomViewProps) {
+  const snapshot = useSyncExternalStore(client.subscribe, client.getSnapshot)
+
+  if (snapshot.status === 'closed' && snapshot.close !== null) {
+    // A close caused by this app unmounting or switching clients is not shown.
+    if (snapshot.close.reason === 'client_closed') {
+      return null
+    }
+    const view = closedView(snapshot.close)
+    if (view === 'replaced') {
+      return (
+        <section className="panel">
+          <h2>Opened in another tab or device</h2>
+          <p>Room {session.room_code} is open somewhere else.</p>
+          <div className="actions">
+            <button type="button" onClick={onRetry}>
+              Use here
+            </button>
+          </div>
+        </section>
+      )
+    }
+    if (view === 'reconnect') {
+      return (
+        <section className="panel">
+          <h2>Couldn&apos;t reconnect to room {session.room_code}</h2>
+          <div className="actions">
+            <button type="button" onClick={onRetry}>
+              Try again
+            </button>
+            <button type="button" className="secondary" onClick={onStartOver}>
+              Start over
+            </button>
+          </div>
+        </section>
+      )
+    }
+    return null
+  }
+
+  if (snapshot.status !== 'ready') {
+    return <ConnectionNote roomCode={session.room_code} />
+  }
+  return <InRoom roomCode={session.room_code} />
+}
+
+function InRoom({ roomCode }: { roomCode: string }) {
+  const link = shareUrl(window.location.origin, roomCode)
+  const linkField = useRef<HTMLInputElement>(null)
+  const [copyNote, setCopyNote] = useState('')
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link)
+      setCopyNote('Link copied.')
+    } catch {
+      linkField.current?.select()
+      setCopyNote('Copy the link above.')
+    }
+  }
+
+  return (
+    <section className="panel">
+      <h2>
+        Room <span className="room-code">{roomCode}</span>
+      </h2>
+      <p role="status">Connection: Connected</p>
+      <label className="field">
+        Share link
+        <input
+          ref={linkField}
+          type="text"
+          readOnly
+          value={link}
+          onFocus={(event) => event.currentTarget.select()}
+        />
+      </label>
+      <div className="actions">
+        <button type="button" onClick={() => void copy()}>
+          Copy link
+        </button>
+      </div>
+      {copyNote !== '' && <p role="status">{copyNote}</p>}
+      <p className="note">Room lobby coming soon.</p>
+    </section>
+  )
+}

@@ -53,6 +53,9 @@ type CommandResult struct {
 
 // Semantic command errors contain no credentials or internal failure details.
 var (
+	ErrRoomNotFound      = errors.New("room does not exist")
+	ErrRoomFull          = errors.New("room already has four members")
+	ErrInvalidName       = errors.New("invalid display name")
 	ErrRoomStarted       = errors.New("room game has already started")
 	ErrForbidden         = errors.New("only the host can perform this command")
 	ErrRoomNotReady      = errors.New("room is not ready")

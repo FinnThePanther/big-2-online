@@ -51,6 +51,10 @@ func commandResult(id *string, view *rooms.PlayerView, code protocol.ErrorCode) 
 			message = "The protocol version is unsupported."
 		case protocol.ErrUnknownCommand:
 			message = "The command is unknown."
+		case protocol.ErrRoomNotFound:
+			message = "The room was not found."
+		case protocol.ErrRoomFull:
+			message = "The room is full."
 		case protocol.ErrRoomStarted:
 			message = "The room game has already started."
 		case protocol.ErrForbidden:

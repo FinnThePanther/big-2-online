@@ -1,0 +1,139 @@
+import { useId, useRef, useState } from 'react'
+import { registrationMessage } from './flow'
+import { normalizeDisplayName, normalizeRoomCode } from '../registration/input'
+import { register } from '../registration/registration'
+import type {
+  RegistrationInput,
+  RegistrationOutcome,
+} from '../registration/registration'
+import type { StoredSession } from '../session/session'
+
+interface EntryScreenProps {
+  initialRoomCode: string
+  onRegistered: (session: StoredSession) => void
+}
+
+interface FieldErrors {
+  name?: string
+  code?: string
+}
+
+export default function EntryScreen({
+  initialRoomCode,
+  onRegistered,
+}: EntryScreenProps) {
+  const [name, setName] = useState('')
+  const [code, setCode] = useState(initialRoomCode)
+  const [pending, setPending] = useState(false)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const [alertText, setAlertText] = useState<string | null>(null)
+  const inFlight = useRef(false)
+  const nameErrorId = useId()
+  const codeErrorId = useId()
+
+  async function submit(action: 'create_room' | 'join_room') {
+    if (inFlight.current) {
+      return
+    }
+    const displayName = normalizeDisplayName(name)
+    const roomCode = normalizeRoomCode(code)
+    const errors: FieldErrors = {}
+    if (displayName === null) {
+      errors.name = registrationMessage('invalid_message', null).text
+    }
+    if (action === 'join_room' && roomCode === '') {
+      errors.code = 'Enter the room code.'
+    }
+    setFieldErrors(errors)
+    setAlertText(null)
+    if (displayName === null || errors.code !== undefined) {
+      return
+    }
+
+    const input: RegistrationInput =
+      action === 'create_room'
+        ? { type: 'create_room', display_name: displayName }
+        : { type: 'join_room', room_code: roomCode, display_name: displayName }
+    inFlight.current = true
+    setPending(true)
+    let outcome: RegistrationOutcome
+    try {
+      outcome = await register(input)
+    } catch {
+      outcome = { ok: false, error: 'internal_error' }
+    } finally {
+      inFlight.current = false
+      setPending(false)
+    }
+    if (outcome.ok) {
+      onRegistered(outcome.session)
+      return
+    }
+    const message = registrationMessage(outcome.error, roomCode)
+    if (message.field === 'display_name') {
+      setFieldErrors({ name: message.text })
+    } else {
+      setAlertText(message.text)
+    }
+  }
+
+  return (
+    <form className="panel" noValidate>
+      <fieldset disabled={pending} className="form-fields">
+        <legend>Create or join a room</legend>
+        <label className="field">
+          Display name
+          <input
+            type="text"
+            value={name}
+            autoComplete="nickname"
+            aria-invalid={fieldErrors.name !== undefined}
+            aria-describedby={
+              fieldErrors.name !== undefined ? nameErrorId : undefined
+            }
+            onChange={(event) => setName(event.target.value)}
+          />
+        </label>
+        {fieldErrors.name !== undefined && (
+          <p id={nameErrorId} className="field-error" role="alert">
+            {fieldErrors.name}
+          </p>
+        )}
+        <label className="field">
+          Room code (to join)
+          <input
+            type="text"
+            value={code}
+            autoCapitalize="characters"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={fieldErrors.code !== undefined}
+            aria-describedby={
+              fieldErrors.code !== undefined ? codeErrorId : undefined
+            }
+            onChange={(event) => setCode(event.target.value)}
+          />
+        </label>
+        {fieldErrors.code !== undefined && (
+          <p id={codeErrorId} className="field-error" role="alert">
+            {fieldErrors.code}
+          </p>
+        )}
+        <div className="actions">
+          <button type="button" onClick={() => void submit('create_room')}>
+            Create room
+          </button>
+          <button type="button" onClick={() => void submit('join_room')}>
+            Join room
+          </button>
+        </div>
+      </fieldset>
+      {pending && <p className="note">Working…</p>}
+      {alertText !== null && (
+        <p className="form-error" role="alert">
+          {alertText}
+        </p>
+      )}
+    </form>
+  )
+}

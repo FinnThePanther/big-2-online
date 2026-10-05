@@ -1,10 +1,69 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import AppShell from './AppShell'
+import EntryScreen from './EntryScreen'
+import RoomScreen from './RoomScreen'
+import { decideStartup, roomFromSearch, urlWithoutRoom } from './flow'
+import { createSessionStore } from '../session/session'
+import type { StoredSession } from '../session/session'
 
 type BackendStatus = 'Checking' | 'Connected' | 'Disconnected'
 
+type Screen =
+  | { kind: 'entry'; roomCode: string }
+  | { kind: 'conflict'; session: StoredSession; roomCode: string }
+  | { kind: 'room'; session: StoredSession }
+
+function removeRoomParameter() {
+  window.history.replaceState(null, '', urlWithoutRoom(window.location.href))
+}
+
 export default function App() {
   const [backendStatus, setBackendStatus] = useState<BackendStatus>('Checking')
+  const [start] = useState(() => {
+    const store = createSessionStore()
+    const linkRoom = roomFromSearch(window.location.search)
+    return { store, linkRoom, decision: decideStartup(store.load(), linkRoom) }
+  })
+  const { store } = start
+  const [screen, setScreen] = useState<Screen>(() => {
+    const { decision } = start
+    switch (decision.kind) {
+      case 'restore':
+        return { kind: 'room', session: decision.session }
+      case 'conflict':
+        return {
+          kind: 'conflict',
+          session: decision.session,
+          roomCode: decision.roomCode,
+        }
+      case 'entry':
+        return { kind: 'entry', roomCode: decision.roomCode ?? '' }
+    }
+  })
+
+  // A conflicting link is consumed only after the user chooses.
+  useEffect(() => {
+    if (start.linkRoom !== null && start.decision.kind !== 'conflict') {
+      removeRoomParameter()
+    }
+  }, [start])
+
+  const showEntry = useCallback((roomCode = '') => {
+    setScreen({ kind: 'entry', roomCode })
+  }, [])
+
+  const handleRegistered = useCallback(
+    (session: StoredSession) => {
+      store.save(session)
+      setScreen({ kind: 'room', session })
+    },
+    [store],
+  )
+
+  const handleMembershipEnded = useCallback(() => {
+    store.clear()
+    showEntry()
+  }, [store, showEntry])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -41,9 +100,59 @@ export default function App() {
     return () => controller.abort()
   }, [])
 
-  return (
-    <AppShell status={`Backend: ${backendStatus}`}>
-      <p>Room lobby coming soon.</p>
-    </AppShell>
-  )
+  let content
+  switch (screen.kind) {
+    case 'entry':
+      content = (
+        <EntryScreen
+          key={screen.roomCode}
+          initialRoomCode={screen.roomCode}
+          onRegistered={handleRegistered}
+        />
+      )
+      break
+    case 'conflict':
+      content = (
+        <section className="panel">
+          <h2>
+            You&apos;re in room {screen.session.room_code}. Join room{' '}
+            {screen.roomCode} instead?
+          </h2>
+          <div className="actions">
+            <button
+              type="button"
+              onClick={() => {
+                removeRoomParameter()
+                setScreen({ kind: 'room', session: screen.session })
+              }}
+            >
+              Back to {screen.session.room_code}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                removeRoomParameter()
+                store.clear()
+                showEntry(screen.roomCode)
+              }}
+            >
+              Join {screen.roomCode}
+            </button>
+          </div>
+        </section>
+      )
+      break
+    case 'room':
+      content = (
+        <RoomScreen
+          session={screen.session}
+          onMembershipEnded={handleMembershipEnded}
+          onStartOver={handleMembershipEnded}
+        />
+      )
+      break
+  }
+
+  return <AppShell status={`Backend: ${backendStatus}`}>{content}</AppShell>
 }

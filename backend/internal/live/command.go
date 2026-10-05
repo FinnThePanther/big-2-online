@@ -29,19 +29,8 @@ type command struct {
 // dispatch fields. A duplicate key anywhere invalidates the whole command.
 func decodeCommand(raw []byte, authenticated bool) command {
 	c := command{code: protocol.ErrInvalidMessage}
-	if !utf8.Valid(raw) {
-		return c
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	if err := uniqueValue(d); err != nil {
-		return c
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return c
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+	fields, ok := strictObject(raw)
+	if !ok {
 		return c
 	}
 	var identifier string
@@ -158,6 +147,86 @@ func decodeCommand(raw []byte, authenticated bool) command {
 		}
 	}
 	return c
+}
+
+// strictObject accepts exactly one UTF-8 JSON object without duplicate keys.
+func strictObject(raw []byte) (map[string]json.RawMessage, bool) {
+	if !utf8.Valid(raw) {
+		return nil, false
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := uniqueValue(d); err != nil {
+		return nil, false
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return nil, false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return nil, false
+	}
+	return fields, true
+}
+
+type registration struct {
+	kind        string
+	id          *string
+	roomCode    string
+	displayName string
+	code        protocol.ErrorCode
+}
+
+// decodeRegistration applies decodeCommand's strictness and precedence to an
+// anonymous HTTP registration. route is the registration type the endpoint
+// accepts; the other registration type is a malformed message, while any other
+// type is an unknown command. Display-name rules belong to the room manager.
+func decodeRegistration(raw []byte, route string) registration {
+	r := registration{code: protocol.ErrInvalidMessage}
+	fields, ok := strictObject(raw)
+	if !ok {
+		return r
+	}
+	var identifier string
+	if json.Unmarshal(fields["command_id"], &identifier) == nil && uuid(identifier) {
+		r.id = &identifier
+	}
+	if json.Unmarshal(fields["type"], &r.kind) != nil || r.kind == "" {
+		return r
+	}
+	version := bytes.TrimSpace(fields["version"])
+	if !integerSyntax(version) {
+		return r
+	}
+	if !bytes.Equal(version, []byte("1")) {
+		r.code = protocol.ErrUnsupportedVersion
+		return r
+	}
+	if r.id == nil {
+		return r
+	}
+	keys := []string{"version", "type", "command_id", "display_name"}
+	switch r.kind {
+	case protocol.TypeCreateRoom:
+	case protocol.TypeJoinRoom:
+		keys = append(keys, "room_code")
+	default:
+		r.code = protocol.ErrUnknownCommand
+		return r
+	}
+	if r.kind != route || !shape(fields, keys) || !text(fields["display_name"], &r.displayName) {
+		return r
+	}
+	if r.kind == protocol.TypeJoinRoom && !text(fields["room_code"], &r.roomCode) {
+		return r
+	}
+	r.code = ""
+	return r
+}
+
+// text decodes a JSON string and rejects null, which Unmarshal would accept.
+func text(raw []byte, into *string) bool {
+	return bytes.HasPrefix(raw, []byte(`"`)) && json.Unmarshal(raw, into) == nil
 }
 
 func shape(fields map[string]json.RawMessage, keys []string) bool {

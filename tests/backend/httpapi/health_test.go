@@ -42,7 +42,7 @@ func TestHealth(t *testing.T) {
 	}
 }
 
-func TestHandlerRoutesLiveSocketsWithoutRegistrationEndpoints(t *testing.T) {
+func TestHandlerRoutesLiveSockets(t *testing.T) {
 	sockets, err := live.New(rooms.New(rooms.Options{}), live.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -50,16 +50,6 @@ func TestHandlerRoutesLiveSocketsWithoutRegistrationEndpoints(t *testing.T) {
 	t.Cleanup(func() { _ = sockets.Close() })
 	server := httptest.NewServer(httpapi.Handler(sockets))
 	t.Cleanup(server.Close)
-	for _, path := range []string{"/rooms", "/rooms/join"} {
-		response, err := server.Client().Post(server.URL+path, "application/json", strings.NewReader(`{}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = response.Body.Close()
-		if response.StatusCode != http.StatusNotFound {
-			t.Fatalf("POST %s = %d; want 404", path, response.StatusCode)
-		}
-	}
 	conn, response, err := (&websocket.Dialer{HandshakeTimeout: time.Second}).Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/ws", nil)
 	if response != nil {
 		_ = response.Body.Close()
@@ -92,5 +82,24 @@ func TestHandlerRoutesLiveSocketsWithoutRegistrationEndpoints(t *testing.T) {
 	var closeError *websocket.CloseError
 	if !errors.As(err, &closeError) || closeError.Code != websocket.CloseUnsupportedData {
 		t.Fatalf("/ws binary frame close = %v; want live handler close 1003", err)
+	}
+}
+
+func TestHandlerWithoutSocketsServesOnlyHealth(t *testing.T) {
+	server := httptest.NewServer(httpapi.Handler(nil))
+	t.Cleanup(server.Close)
+	for _, route := range []struct{ method, path string }{{http.MethodGet, "/ws"}, {http.MethodPost, "/rooms"}, {http.MethodPost, "/rooms/join"}} {
+		request, err := http.NewRequest(route.method, server.URL+route.path, strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := server.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusNotFound {
+			t.Errorf("%s %s without a live server = %d; want 404", route.method, route.path, response.StatusCode)
+		}
 	}
 }
