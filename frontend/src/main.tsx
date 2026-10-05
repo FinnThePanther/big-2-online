@@ -17,6 +17,18 @@ if (
       </StrictMode>,
     ),
   )
+} else if (
+  import.meta.env.DEV &&
+  new URLSearchParams(location.search).has('hand-preview')
+) {
+  // Dev-only visual review page; the production build drops this branch.
+  void import('./hand/HandPreview').then(({ default: HandPreview }) =>
+    root.render(
+      <StrictMode>
+        <HandPreview />
+      </StrictMode>,
+    ),
+  )
 } else {
   root.render(
     <StrictMode>

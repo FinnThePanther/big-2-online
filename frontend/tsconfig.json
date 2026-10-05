@@ -18,7 +18,12 @@
     "types": ["vitest/globals"],
     "paths": {
       "react": ["./node_modules/@types/react"],
-      "react-dom/server": ["./node_modules/@types/react-dom/server"]
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime"],
+      "react-dom/server": ["./node_modules/@types/react-dom/server"],
+      "@testing-library/react": ["./node_modules/@testing-library/react"],
+      "@testing-library/user-event": [
+        "./node_modules/@testing-library/user-event"
+      ]
     }
   },
   "include": ["src", "vite.config.ts", "vitest.config.ts", "../tests/frontend"]

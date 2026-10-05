@@ -230,3 +230,29 @@ button:disabled {
   outline: 2px solid #0b4f49;
   outline-offset: -2px;
 }
+
+/* The started view grows to fill main so the hand dock sits at the bottom. */
+main:has(> .room-started) {
+  display: flex;
+  flex-direction: column;
+}
+
+.room-started {
+  flex: 1;
+}
+
+/* Breaks out of the .app-shell padding to span the viewport minus a gutter.
+   The margin recentres on the viewport even if the shell's left and right
+   safe-area padding differ. */
+.hand-dock {
+  --gutter-left: max(0.5rem, env(safe-area-inset-left));
+  --gutter-right: max(0.5rem, env(safe-area-inset-right));
+  --pad-left: max(1.5rem, env(safe-area-inset-left));
+  --pad-right: max(1.5rem, env(safe-area-inset-right));
+  box-sizing: border-box;
+  width: calc(100vw - var(--gutter-left) - var(--gutter-right));
+  margin-top: auto;
+  margin-left: calc(
+    var(--gutter-left) + 50% - 50vw - (var(--pad-left) - var(--pad-right)) / 2
+  );
+}
