@@ -3,8 +3,24 @@ import { createRoot } from 'react-dom/client'
 import App from './app/App'
 import './index.css'
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+const root = createRoot(document.getElementById('root')!)
+
+if (
+  import.meta.env.DEV &&
+  new URLSearchParams(location.search).has('cards-preview')
+) {
+  // Dev-only visual review page; the production build drops this branch.
+  void import('./cards/CardsPreview').then(({ default: CardsPreview }) =>
+    root.render(
+      <StrictMode>
+        <CardsPreview />
+      </StrictMode>,
+    ),
+  )
+} else {
+  root.render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  )
+}

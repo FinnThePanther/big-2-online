@@ -203,3 +203,30 @@ button:disabled {
   width: 1.25rem;
   height: 1.25rem;
 }
+
+.playing-card {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  aspect-ratio: 5 / 7;
+  border-radius: 5% / 3.57%;
+}
+
+.playing-card img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+
+/* Selected is shown by an inset ring, never by position: DEV-91 owns the lift
+   and the root must stay transform-free. The ring sits inside the card's own
+   box, and .playing-card is positioned (no z-index) so each card paints
+   atomically in tree order; overlapping later cards therefore cover the ring
+   in every engine and it never reads as bracketing them. It is 2px so it
+   stays clear of the corner index. */
+.playing-card-selected {
+  outline: 2px solid #0b4f49;
+  outline-offset: -2px;
+}
