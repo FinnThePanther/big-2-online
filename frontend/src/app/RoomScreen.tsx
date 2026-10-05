@@ -4,7 +4,9 @@ import LobbyPanel from './LobbyPanel'
 import { preloadCardImages } from '../cards/cards'
 import { createGameClient } from '../net/client'
 import type { GameClient } from '../net/client'
-import type { RoomState } from '../protocol/types'
+import Hand from '../hand/Hand'
+import { useHandSelection } from '../hand/useHandSelection'
+import type { GameState, RoomState } from '../protocol/types'
 import type { StoredSession } from '../session/session'
 
 interface RoomScreenProps {
@@ -126,7 +128,7 @@ function InRoom({ client, room }: { client: GameClient; room: RoomState }) {
   }
 
   return (
-    <section className="panel">
+    <section className={room.started ? 'panel room-started' : 'panel'}>
       <h2>
         Room <span className="room-code">{roomCode}</span>
       </h2>
@@ -155,6 +157,17 @@ function InRoom({ client, room }: { client: GameClient; room: RoomState }) {
       ) : (
         <LobbyPanel client={client} room={room} />
       )}
+      {room.started && room.game !== null && <PlayerHand game={room.game} />}
     </section>
+  )
+}
+
+// Selection stays here, local to the view; the game client never sees it.
+function PlayerHand({ game }: { game: GameState }) {
+  const { selectedKeys, toggle } = useHandSelection(game)
+  return (
+    <div className="hand-dock">
+      <Hand cards={game.hand} selectedKeys={selectedKeys} onToggle={toggle} />
+    </div>
   )
 }

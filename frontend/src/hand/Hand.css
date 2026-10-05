@@ -1,0 +1,59 @@
+/* One flat row of absolutely placed slots. The hand is a size container so its
+   width (cqw) sizes the cards; .hand-row reserves the lift headroom above the
+   cards, so selecting never changes its height. */
+.hand {
+  --hand-motion-duration: 120ms; /* Placeholder; DEV-94 owns the final value. */
+  --hand-visible: 0.36;
+  container-type: inline-size;
+}
+
+.hand-row {
+  /* Card width: 13 cards, each but the last showing 36%, fill the row. */
+  --hand-card-w: min(6rem, calc(100cqw / (1 + 12 * var(--hand-visible))));
+  --hand-card-h: calc(var(--hand-card-w) * 1.4);
+  --hand-lift: calc(var(--hand-card-h) * 0.22);
+  /* Spacing loosens to 0.75 card widths, then the row narrows. */
+  --hand-step: min(
+    calc(var(--hand-card-w) * 0.75),
+    calc((100cqw - var(--hand-card-w)) / max(var(--n) - 1, 1))
+  );
+  /* Left edge of slot 0, centering the row. */
+  --hand-start: calc(
+    (100cqw - var(--hand-card-w) - var(--hand-step) * (var(--n) - 1)) / 2
+  );
+  position: relative;
+  height: calc(var(--hand-card-h) + var(--hand-lift));
+}
+
+.hand-card {
+  position: absolute;
+  top: var(--hand-lift);
+  left: 0;
+  width: var(--hand-card-w);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 5% / 3.57%;
+  background: none;
+  touch-action: manipulation;
+  translate: calc(var(--hand-start) + var(--i) * var(--hand-step)) 0;
+  transition: translate var(--hand-motion-duration) ease-out;
+}
+
+.hand-card[aria-pressed='true'] {
+  translate: calc(var(--hand-start) + var(--i) * var(--hand-step))
+    calc(var(--hand-lift) * -1);
+}
+
+/* Raised so the outline is not covered by the cards painted after it. */
+.hand-card:focus-visible {
+  z-index: 1;
+  outline: 3px solid #1d5fd1;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hand-card {
+    transition: none;
+  }
+}
