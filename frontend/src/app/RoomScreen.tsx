@@ -4,10 +4,9 @@ import LobbyPanel from './LobbyPanel'
 import { preloadCardImages } from '../cards/cards'
 import { createGameClient } from '../net/client'
 import type { GameClient } from '../net/client'
-import Hand from '../hand/Hand'
-import { useHandSelection } from '../hand/useHandSelection'
-import type { GameState, RoomState } from '../protocol/types'
+import type { RoomState } from '../protocol/types'
 import type { StoredSession } from '../session/session'
+import GameTable from '../table/GameTable'
 
 interface RoomScreenProps {
   session: StoredSession
@@ -108,6 +107,11 @@ function RoomView({ client, session, onRetry, onStartOver }: RoomViewProps) {
   if (snapshot.status !== 'ready' || snapshot.room === null) {
     return <ConnectionNote roomCode={session.room_code} />
   }
+  if (snapshot.room.started && snapshot.room.game !== null) {
+    return (
+      <GameTable game={snapshot.room.game} members={snapshot.room.members} />
+    )
+  }
   return <InRoom client={client} room={snapshot.room} />
 }
 
@@ -128,7 +132,7 @@ function InRoom({ client, room }: { client: GameClient; room: RoomState }) {
   }
 
   return (
-    <section className={room.started ? 'panel room-started' : 'panel'}>
+    <section className="panel">
       <h2>
         Room <span className="room-code">{roomCode}</span>
       </h2>
@@ -149,25 +153,7 @@ function InRoom({ client, room }: { client: GameClient; room: RoomState }) {
         </button>
       </div>
       {copyNote !== '' && <p role="status">{copyNote}</p>}
-      {room.started ? (
-        <div className="panel">
-          <h3>Game started</h3>
-          <p>The game in room {roomCode} has started.</p>
-        </div>
-      ) : (
-        <LobbyPanel client={client} room={room} />
-      )}
-      {room.started && room.game !== null && <PlayerHand game={room.game} />}
+      <LobbyPanel client={client} room={room} />
     </section>
-  )
-}
-
-// Selection stays here, local to the view; the game client never sees it.
-function PlayerHand({ game }: { game: GameState }) {
-  const { selectedKeys, toggle } = useHandSelection(game)
-  return (
-    <div className="hand-dock">
-      <Hand cards={game.hand} selectedKeys={selectedKeys} onToggle={toggle} />
-    </div>
   )
 }

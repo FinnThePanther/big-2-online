@@ -60,9 +60,7 @@ export default function HandPreview() {
           Reset
         </button>
       </div>
-      <div className="hand-dock">
-        <Hand cards={hand} selectedKeys={selectedKeys} onToggle={toggle} />
-      </div>
+      <Hand cards={hand} selectedKeys={selectedKeys} onToggle={toggle} />
     </main>
   )
 }

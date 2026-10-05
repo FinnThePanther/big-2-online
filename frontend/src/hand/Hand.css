@@ -8,7 +8,8 @@
 }
 
 .hand-row {
-  /* Card width: 13 cards, each but the last showing 36%, fill the row. */
+  /* Card width: 13 cards, each but the last showing 36%, fill the row.
+     GameTable.css repeats this formula so trick cards match; keep them equal. */
   --hand-card-w: min(6rem, calc(100cqw / (1 + 12 * var(--hand-visible))));
   --hand-card-h: calc(var(--hand-card-w) * 1.4);
   --hand-lift: calc(var(--hand-card-h) * 0.22);

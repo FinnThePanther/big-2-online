@@ -1,0 +1,208 @@
+/* One portrait board filling the viewport. Every region has a fixed size or
+   takes the leftover space, so no game state moves another region. */
+.game-table {
+  --seat-w: 5rem;
+  --line-h: 1.5rem;
+  --caption-line-h: 1.25rem;
+  --action-h: calc(2.75rem + var(--line-h));
+  /* The hand's card width (Hand.css) against the board's inner width. The cap
+     keeps five overlapped trick cards inside the middle column when a narrow
+     viewport would otherwise overflow it. */
+  --card-w: min(6rem, calc(100cqw / (1 + 12 * 0.36)));
+  --trick-card-w: min(var(--card-w), calc((100cqw - 2 * var(--seat-w)) / 3));
+  --trick-card-h: calc(var(--trick-card-w) * 1.4);
+  container-type: inline-size;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 32rem);
+  height: 100dvh;
+  margin: 0 auto;
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+  padding-right: max(0.5rem, env(safe-area-inset-right));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-left: max(0.5rem, env(safe-area-inset-left));
+}
+
+/* The table: opponents, the trick and the local seat share one felt surface,
+   with the action area and the hand in front of it. */
+.table-surface {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0.25rem 0;
+  border: 1px solid #c3d4c8;
+  border-radius: 1.5rem;
+  background: #dfe9e1;
+}
+
+.table-middle {
+  display: grid;
+  flex: 1;
+  grid-template-columns: var(--seat-w) minmax(0, 1fr) var(--seat-w);
+  align-items: center;
+  min-height: 0;
+}
+
+/* Opponent seat: a fixed block whose size ignores name, count and state. */
+.seat {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  align-self: center;
+  justify-self: center;
+  gap: 0.125rem;
+  width: var(--seat-w);
+  padding: 0.375rem;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+/* Visually hidden; read by assistive technology only. */
+.seat-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The ring is drawn inside the box, so toggling it moves nothing. */
+.seat-active {
+  outline: 3px solid #0b4f49;
+  outline-offset: -3px;
+}
+
+.seat-cards {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.seat-back {
+  width: 2rem;
+}
+
+.seat-count {
+  min-width: 1.25rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.seat-name {
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Room for all three badges, so showing one never changes the seat height. */
+.seat-badges {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.125rem;
+  height: 4.125rem;
+  font-size: 0.75rem;
+}
+
+.badge-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.375rem;
+  border: 1px solid #4a5f5b;
+  border-radius: 0.75rem;
+  font-weight: 700;
+  line-height: 1.125rem;
+  color: #4a5f5b;
+  white-space: nowrap;
+}
+
+.badge-turn {
+  border-color: #0b4f49;
+  color: #fff;
+  background: #0b4f49;
+}
+
+.badge-offline {
+  border-style: dashed;
+}
+
+.you-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 2rem;
+  font-size: 0.75rem;
+}
+
+.you-label {
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+/* Cards plus a two-line caption; the height is the same for every state. */
+.trick-area {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-width: 0;
+  height: calc(var(--trick-card-h) + 0.25rem + 2 * var(--caption-line-h));
+}
+
+.trick-cards,
+.trick-placeholder {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  height: var(--trick-card-h);
+}
+
+.trick-card {
+  flex: none;
+  width: var(--trick-card-w);
+}
+
+.trick-card + .trick-card {
+  margin-left: calc(var(--trick-card-w) * -0.5);
+}
+
+.trick-placeholder {
+  box-sizing: border-box;
+  width: var(--trick-card-w);
+  border: 2px dashed rgb(23 42 39 / 0.25);
+  border-radius: 5% / 3.57%;
+}
+
+/* Two lines, so a long name still leaves "to reconnect" readable. */
+.trick-caption {
+  display: -webkit-box;
+  box-sizing: border-box;
+  width: 100%;
+  height: calc(2 * var(--caption-line-h));
+  margin: 0;
+  overflow: hidden;
+  font-size: 0.875rem;
+  line-height: var(--caption-line-h);
+  text-align: center;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Reserved for DEV-93's Play and Pass controls and their feedback line. */
+.table-actions {
+  flex: none;
+  height: var(--action-h);
+}
