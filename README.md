@@ -9,6 +9,7 @@ The frontend uses React, TypeScript, Vite, pnpm, and `vite-plugin-pwa`. The back
 - `frontend/` — installable web app
 - `docs/rules.md` — canonical V0 game rules
 - [V0 protocol](docs/protocol.md) — client/server wire contract and recovery semantics
+- [UI design principles](docs/design/principles.md), [game feel](docs/design/game-feel.md), and [UI workflow](docs/design/workflow.md) — shared design rules and the required process for UI work
 
 Install Go 1.27.1, Node 26, and pnpm 12.8.1. Then install frontend dependencies from the repository root:
 

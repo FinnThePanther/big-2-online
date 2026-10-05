@@ -22,13 +22,13 @@ frontend-lint:
 	pnpm --dir frontend lint
 
 format-check: gofmt-check
-	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --check . ../README.md ../docs/rules.md ../docs/protocol.md ../tests/protocol/ ../tests/frontend/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json
+	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --check . ../README.md ../docs/ ../tests/protocol/ ../tests/frontend/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json
 
 lint: vet frontend-lint format-check
 
 format:
 	gofmt -w backend tests
-	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --write . ../README.md ../docs/rules.md ../docs/protocol.md ../tests/protocol/ ../tests/frontend/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json
+	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --write . ../README.md ../docs/ ../tests/protocol/ ../tests/frontend/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json
 
 typecheck:
 	pnpm --dir frontend typecheck
