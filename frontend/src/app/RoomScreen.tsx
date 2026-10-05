@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { closedView, shareUrl } from './flow'
+import LobbyPanel from './LobbyPanel'
 import { createGameClient } from '../net/client'
 import type { GameClient } from '../net/client'
+import type { RoomState } from '../protocol/types'
 import type { StoredSession } from '../session/session'
 
 interface RoomScreenProps {
@@ -96,13 +98,14 @@ function RoomView({ client, session, onRetry, onStartOver }: RoomViewProps) {
     return null
   }
 
-  if (snapshot.status !== 'ready') {
+  if (snapshot.status !== 'ready' || snapshot.room === null) {
     return <ConnectionNote roomCode={session.room_code} />
   }
-  return <InRoom roomCode={session.room_code} />
+  return <InRoom client={client} room={snapshot.room} />
 }
 
-function InRoom({ roomCode }: { roomCode: string }) {
+function InRoom({ client, room }: { client: GameClient; room: RoomState }) {
+  const roomCode = room.room_code
   const link = shareUrl(window.location.origin, roomCode)
   const linkField = useRef<HTMLInputElement>(null)
   const [copyNote, setCopyNote] = useState('')
@@ -139,7 +142,14 @@ function InRoom({ roomCode }: { roomCode: string }) {
         </button>
       </div>
       {copyNote !== '' && <p role="status">{copyNote}</p>}
-      <p className="note">Room lobby coming soon.</p>
+      {room.started ? (
+        <div className="panel">
+          <h3>Game started</h3>
+          <p>The game in room {roomCode} has started.</p>
+        </div>
+      ) : (
+        <LobbyPanel client={client} room={room} />
+      )}
     </section>
   )
 }
