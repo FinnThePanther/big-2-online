@@ -1,6 +1,13 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from 'react'
 import GameTable from './GameTable'
+import { createPreviewClient, type PreviewAnswer } from './previewClient'
 import { preloadCardImages } from '../cards/cards'
+import type { OutgoingCommand } from '../net/client'
 import type { Card, GameState, Member, Rank, Suit } from '../protocol/types'
 
 const c = (rank: Rank, suit: Suit): Card => ({ rank, suit })
@@ -170,11 +177,34 @@ const switcher: CSSProperties = {
   background: 'rgb(255 255 255 / 0.85)',
 }
 
+const answers: readonly { label: string; answer: PreviewAnswer }[] = [
+  {
+    label: 'invalid_play',
+    answer: { kind: 'rejected', code: 'invalid_play' },
+  },
+  {
+    label: 'invalid_pass',
+    answer: { kind: 'rejected', code: 'invalid_pass' },
+  },
+  { label: 'stale + snapshot', answer: { kind: 'stale' } },
+  {
+    label: 'internal_error',
+    answer: { kind: 'rejected', code: 'internal_error' },
+  },
+  { label: 'accepted + state', answer: { kind: 'accepted' } },
+]
+
+const answerBox: CSSProperties = { ...switcher, left: 'auto', right: 0 }
+
 // Review tooling: renders the real board from fixed room states. The switcher
-// floats over the board so it adds no document height.
+// floats over the board so it adds no document height. Play and Pass go to a
+// fake client that stays silent (pending) until an answer is injected; the
+// waiting notice appears on its own after the real 10 s.
 export default function TablePreview() {
   const [index, setIndex] = useState(0)
   const [long, setLong] = useState(false)
+  // Bumping this restarts the fixture with a fresh fake client.
+  const [reset, setReset] = useState(0)
   const { game: state, offline } = fixtures[index]
   const members: Member[] = (long ? longNames : names).map((name, seat) => ({
     player_id: `preview-player-${seat}`,
@@ -190,9 +220,13 @@ export default function TablePreview() {
   return (
     <div className="app-shell">
       <main>
-        <GameTable game={state} members={members} />
+        <PreviewBoard
+          key={`${index}-${long}-${reset}`}
+          initial={state}
+          members={members}
+        />
       </main>
-      <div style={switcher}>
+      <div style={switcher} data-preview-controls>
         <select
           aria-label="State"
           value={index}
@@ -212,7 +246,44 @@ export default function TablePreview() {
           />{' '}
           Long names
         </label>
+        <button type="button" onClick={() => setReset((value) => value + 1)}>
+          Reset
+        </button>
       </div>
     </div>
+  )
+}
+
+function PreviewBoard({
+  initial,
+  members,
+}: {
+  initial: GameState
+  members: readonly Member[]
+}) {
+  const [sent, setSent] = useState<readonly OutgoingCommand[]>([])
+  const [preview] = useState(() =>
+    createPreviewClient(initial, members, setSent),
+  )
+  const { client, answer } = preview
+  const room = useSyncExternalStore(client.subscribe, client.getSnapshot).room!
+
+  return (
+    <>
+      <GameTable game={room.game!} members={room.members} client={client} />
+      <div style={answerBox} data-preview-controls>
+        <span>
+          Sent:{' '}
+          {sent.length === 0 ? 'nothing' : sent.map((c) => c.type).join(', ')}
+        </span>
+        <span>Answer the last command:</span>
+        {answers.map(({ label, answer: reply }) => (
+          <button key={label} type="button" onClick={() => answer(reply)}>
+            {label}
+          </button>
+        ))}
+        <span>No answer: pending, then a notice after 10 s.</span>
+      </div>
+    </>
   )
 }

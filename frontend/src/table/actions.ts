@@ -1,0 +1,194 @@
+import type { CommandResult, GameState, Member } from '../protocol/types'
+
+export type GameAction = 'play' | 'pass'
+export type FeedbackGroup = 'not_allowed' | 'out_of_date' | 'not_sent'
+
+export interface Feedback {
+  group: FeedbackGroup
+  text: string
+  // The game revision the message was about; a state past it clears the message.
+  anchor: number
+}
+
+export interface Pending {
+  action: GameAction
+  commandId: string
+  // Set once the server accepted the command but its state has not arrived.
+  acceptedRevision: number | null
+}
+
+export interface ActionState {
+  gameId: string
+  pending: Pending | null
+  feedback: Feedback | null
+}
+
+export const PendingNoticeMs = 10_000
+
+const notSentText = "Couldn't send that. Try again."
+const staleText =
+  'The table changed before that went through. Check it and try again.'
+const waitingText = 'Still waiting for the server. Check your connection.'
+
+export function initialActionState(gameId: string): ActionState {
+  return { gameId, pending: null, feedback: null }
+}
+
+export type ActionEvent =
+  | { kind: 'sent'; action: GameAction; commandId: string }
+  | { kind: 'send_failed'; game: GameState }
+  | {
+      kind: 'result'
+      result: CommandResult
+      game: GameState
+      members: readonly Member[]
+    }
+  | { kind: 'state'; game: GameState }
+  | { kind: 'timeout'; commandId: string; game: GameState }
+  | { kind: 'hand_tap' }
+
+// The `game` an event carries is the latest authoritative game at that moment.
+export function actionReducer(
+  state: ActionState,
+  event: ActionEvent,
+): ActionState {
+  switch (event.kind) {
+    case 'sent':
+      return {
+        ...state,
+        pending: {
+          action: event.action,
+          commandId: event.commandId,
+          acceptedRevision: null,
+        },
+        feedback: null,
+      }
+    case 'send_failed':
+      return {
+        ...state,
+        feedback: {
+          group: 'not_sent',
+          text: notSentText,
+          anchor: event.game.game_revision,
+        },
+      }
+    case 'result':
+      return applyResult(state, event.result, event.game, event.members)
+    case 'state':
+      return applyState(state, event.game)
+    case 'timeout':
+      if (state.pending?.commandId !== event.commandId) {
+        return state
+      }
+      return {
+        ...state,
+        feedback: {
+          group: 'not_sent',
+          text: waitingText,
+          anchor: event.game.game_revision,
+        },
+      }
+    case 'hand_tap':
+      return state.feedback === null ? state : { ...state, feedback: null }
+  }
+}
+
+function applyResult(
+  state: ActionState,
+  result: CommandResult,
+  game: GameState,
+  members: readonly Member[],
+): ActionState {
+  const { pending } = state
+  if (pending === null || result.command_id !== pending.commandId) {
+    return state
+  }
+  if (result.status === 'accepted') {
+    const revision = result.game_revision
+    if (revision === null || game.game_revision >= revision) {
+      return { ...state, pending: null, feedback: null }
+    }
+    return { ...state, pending: { ...pending, acceptedRevision: revision } }
+  }
+  const { group, text } = rejection(result.error.code, game, members)
+  return {
+    ...state,
+    pending: null,
+    feedback: {
+      group,
+      text,
+      anchor: Math.max(
+        result.game_revision ?? game.game_revision,
+        game.game_revision,
+      ),
+    },
+  }
+}
+
+function applyState(state: ActionState, game: GameState): ActionState {
+  if (game.game_id !== state.gameId) {
+    return initialActionState(game.game_id)
+  }
+  const { pending, feedback } = state
+  const accepted =
+    pending?.acceptedRevision != null &&
+    game.game_revision >= pending.acceptedRevision
+  const stale = feedback !== null && game.game_revision > feedback.anchor
+  if (!accepted && !stale) {
+    return state
+  }
+  return {
+    ...state,
+    pending: accepted ? null : pending,
+    feedback: accepted || stale ? null : feedback,
+  }
+}
+
+function rejection(
+  code: string,
+  game: GameState,
+  members: readonly Member[],
+): Pick<Feedback, 'group' | 'text'> {
+  switch (code) {
+    case 'invalid_play':
+      return { group: 'not_allowed', text: invalidPlayText(game, members) }
+    case 'invalid_pass':
+      return {
+        group: 'not_allowed',
+        text: "Not allowed. You can't pass right now.",
+      }
+    case 'not_your_turn':
+      return { group: 'not_allowed', text: "It's not your turn." }
+    case 'game_complete':
+      return { group: 'not_allowed', text: 'The game is over.' }
+    case 'stale_game_revision':
+    case 'game_mismatch':
+      return { group: 'out_of_date', text: staleText }
+    default:
+      return { group: 'not_sent', text: notSentText }
+  }
+}
+
+// Chosen from public state only; the wire carries no reason for a rejection.
+function invalidPlayText(game: GameState, members: readonly Member[]): string {
+  if (game.opening) {
+    return 'Not allowed. The first play must include the 3♦.'
+  }
+  if (game.current_play.cards.length === 0) {
+    return 'Not allowed. Choose a valid combination.'
+  }
+  const name = members[game.last_player]?.display_name ?? 'the last player'
+  return `Not allowed. Play the same number of cards and beat ${name}'s play.`
+}
+
+export function actionAvailability(
+  game: GameState,
+  selectedCount: number,
+  pending: boolean,
+): { canPlay: boolean; canPass: boolean } {
+  const mine = !pending && !game.complete && game.turn === game.seat
+  return {
+    canPlay: mine && selectedCount > 0,
+    canPass: mine && game.current_play.cards.length > 0,
+  }
+}

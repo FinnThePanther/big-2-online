@@ -2,9 +2,9 @@
    takes the leftover space, so no game state moves another region. */
 .game-table {
   --seat-w: 5rem;
-  --line-h: 1.5rem;
+  --feedback-line-h: 1.25rem;
   --caption-line-h: 1.25rem;
-  --action-h: calc(2.75rem + var(--line-h));
+  --action-h: calc(2.75rem + 2 * var(--feedback-line-h));
   /* The hand's card width (Hand.css) against the board's inner width. The cap
      keeps five overlapped trick cards inside the middle column when a narrow
      viewport would otherwise overflow it. */
@@ -201,8 +201,83 @@
   -webkit-line-clamp: 2;
 }
 
-/* Reserved for DEV-93's Play and Pass controls and their feedback line. */
+/* One feedback line above the Play and Pass row. Both have fixed sizes, so no
+   label, state or message moves anything. */
 .table-actions {
+  display: flex;
   flex: none;
+  flex-direction: column;
   height: var(--action-h);
+}
+
+/* Always present and two lines tall, so a message never shifts the board. The
+   icon sits on the first line; the text wraps and clamps at two lines. */
+.action-feedback {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.375rem;
+  box-sizing: border-box;
+  height: calc(2 * var(--feedback-line-h));
+  margin: 0;
+  padding: 0 0.25rem;
+  overflow: hidden;
+  font-size: 0.875rem;
+  line-height: var(--feedback-line-h);
+  color: #4a5f5b;
+}
+
+.action-feedback[data-group='not_allowed'] {
+  color: #a4262c;
+}
+
+.action-feedback[data-group='out_of_date'],
+.action-feedback[data-group='not_sent'] {
+  color: #7a4a00;
+}
+
+.action-feedback svg {
+  flex: none;
+  /* Centre the 12px icon on the first line. */
+  margin-top: calc((var(--feedback-line-h) - 12px) / 2);
+}
+
+.action-feedback-text {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  text-align: center;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.action-row {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  gap: 0.75rem;
+  height: 2.75rem;
+}
+
+.action-row button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  width: min(9rem, calc(50% - 0.375rem));
+  height: 2.75rem;
+  padding: 0 0.5rem;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+/* Unavailable is a dashed outline with muted text, not only a lighter color. */
+.action-row button:disabled {
+  border-style: dashed;
+  color: #4a5f5b;
+  background: transparent;
+  opacity: 1;
 }

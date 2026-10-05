@@ -109,7 +109,11 @@ function RoomView({ client, session, onRetry, onStartOver }: RoomViewProps) {
   }
   if (snapshot.room.started && snapshot.room.game !== null) {
     return (
-      <GameTable game={snapshot.room.game} members={snapshot.room.members} />
+      <GameTable
+        game={snapshot.room.game}
+        members={snapshot.room.members}
+        client={client}
+      />
     )
   }
   return <InRoom client={client} room={snapshot.room} />

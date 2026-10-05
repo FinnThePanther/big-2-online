@@ -1,0 +1,390 @@
+import {
+  actionAvailability,
+  actionReducer,
+  initialActionState,
+  PendingNoticeMs,
+} from "../../frontend/src/table/actions";
+import type {
+  ActionEvent,
+  ActionState,
+  FeedbackGroup,
+} from "../../frontend/src/table/actions";
+import type {
+  Card,
+  CommandResult,
+  ErrorCode,
+  GameState,
+  Member,
+  Rank,
+  Suit,
+} from "../../frontend/src/protocol/types";
+
+const c = (rank: Rank, suit: Suit): Card => ({ rank, suit });
+
+const members: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, seat) => ({
+  player_id: `player-${seat}`,
+  display_name: name,
+  ready: true,
+  connected: true,
+}));
+
+const gameId = "11111111-1111-4111-8111-111111111111";
+
+// Local seat 1 holds the turn; Dee (seat 3) made the pair on the table.
+function makeGame(overrides: Partial<GameState> = {}): GameState {
+  return {
+    game_id: gameId,
+    game_revision: 9,
+    seat: 1,
+    hand: [c(1, 1), c(10, 3), c(13, 4)],
+    hand_counts: [12, 3, 7, 1],
+    rules: { allow_triplets: false },
+    turn: 1,
+    current_play: { type: 2, cards: [c(6, 1), c(6, 2)] },
+    last_player: 3,
+    opening: false,
+    passed: [false, false, false, false],
+    pass_count: 0,
+    complete: false,
+    winner: -1,
+    ...overrides,
+  };
+}
+
+const emptyTrick = { type: 0, cards: [] } as const;
+
+function accepted(
+  commandId: string,
+  gameRevision: number | null,
+): CommandResult {
+  return {
+    version: 1,
+    type: "command_result",
+    command_id: commandId,
+    status: "accepted",
+    error: null,
+    room_code: "ABCDEF",
+    room_revision: 2,
+    game_id: gameId,
+    game_revision: gameRevision,
+  };
+}
+
+function rejected(
+  commandId: string | null,
+  code: ErrorCode,
+  gameRevision: number | null = null,
+): CommandResult {
+  return {
+    ...accepted("", gameRevision),
+    command_id: commandId,
+    status: "rejected",
+    error: { code, message: "server text, never shown" },
+  };
+}
+
+const run = (state: ActionState, ...events: ActionEvent[]) =>
+  events.reduce((current, event) => actionReducer(current, event), state);
+
+const game = makeGame();
+const start = initialActionState(gameId);
+const sent = (id = "cmd-1"): ActionEvent => ({
+  kind: "sent",
+  action: "play",
+  commandId: id,
+});
+const result = (r: CommandResult, g: GameState = game): ActionEvent => ({
+  kind: "result",
+  result: r,
+  game: g,
+  members,
+});
+const stateAt = (revision: number): ActionEvent => ({
+  kind: "state",
+  game: makeGame({ game_revision: revision }),
+});
+
+describe("actionReducer pending", () => {
+  it("ends on the matching rejection and records its feedback", () => {
+    const next = run(start, sent(), result(rejected("cmd-1", "invalid_pass")));
+
+    expect(next.pending).toBeNull();
+    expect(next.feedback?.group).toBe("not_allowed");
+  });
+
+  it("waits for state at or past the accepted revision, then ends and clears feedback", () => {
+    // The 10 s notice gives the pending command visible feedback to clear.
+    const noticed = run(start, sent(), {
+      kind: "timeout",
+      commandId: "cmd-1",
+      game,
+    });
+    expect(noticed.feedback).not.toBeNull();
+
+    const afterResult = run(noticed, result(accepted("cmd-1", 10)));
+    expect(afterResult.pending).toMatchObject({ commandId: "cmd-1" });
+
+    const behind = run(afterResult, stateAt(9));
+    expect(behind.pending).toMatchObject({ commandId: "cmd-1" });
+
+    const caughtUp = run(afterResult, stateAt(10));
+    expect(caughtUp.pending).toBeNull();
+    expect(caughtUp.feedback).toBeNull();
+  });
+
+  it.each([
+    ["the game is already at the accepted revision", 9],
+    ["the accepted result carries no revision", null],
+  ])("ends at once on an accepted result when %s", (_name, revision) => {
+    const noticed = run(start, sent(), {
+      kind: "timeout",
+      commandId: "cmd-1",
+      game,
+    });
+
+    const next = run(noticed, result(accepted("cmd-1", revision)));
+
+    expect(next.pending).toBeNull();
+    expect(next.feedback).toBeNull();
+  });
+
+  it.each([
+    ["another command id", "cmd-other"],
+    ["a null command id", null],
+  ])("ignores a result carrying %s while pending", (_name, id) => {
+    const pending = run(start, sent());
+
+    expect(
+      actionReducer(pending, result(rejected(id, "invalid_pass"))),
+    ).toEqual(pending);
+  });
+
+  it("ignores any result while nothing is pending", () => {
+    expect(
+      actionReducer(start, result(rejected("cmd-1", "invalid_pass"))),
+    ).toEqual(start);
+  });
+});
+
+describe("actionReducer feedback copy", () => {
+  const cases: [string, ErrorCode, GameState, FeedbackGroup, string][] = [
+    [
+      "invalid_play on the opening lead",
+      "invalid_play",
+      makeGame({ opening: true, current_play: emptyTrick, last_player: -1 }),
+      "not_allowed",
+      "Not allowed. The first play must include the 3♦.",
+    ],
+    [
+      "invalid_play leading an empty trick",
+      "invalid_play",
+      makeGame({ current_play: emptyTrick }),
+      "not_allowed",
+      "Not allowed. Choose a valid combination.",
+    ],
+    [
+      "invalid_play responding to a play",
+      "invalid_play",
+      makeGame(),
+      "not_allowed",
+      "Not allowed. Play the same number of cards and beat Dee's play.",
+    ],
+    [
+      "invalid_pass",
+      "invalid_pass",
+      game,
+      "not_allowed",
+      "Not allowed. You can't pass right now.",
+    ],
+    [
+      "not_your_turn",
+      "not_your_turn",
+      game,
+      "not_allowed",
+      "It's not your turn.",
+    ],
+    [
+      "game_complete",
+      "game_complete",
+      game,
+      "not_allowed",
+      "The game is over.",
+    ],
+    [
+      "stale_game_revision",
+      "stale_game_revision",
+      game,
+      "out_of_date",
+      "The table changed before that went through. Check it and try again.",
+    ],
+    [
+      "game_mismatch",
+      "game_mismatch",
+      game,
+      "out_of_date",
+      "The table changed before that went through. Check it and try again.",
+    ],
+    [
+      "internal_error",
+      "internal_error",
+      game,
+      "not_sent",
+      "Couldn't send that. Try again.",
+    ],
+    [
+      "an unlisted code",
+      "room_not_found",
+      game,
+      "not_sent",
+      "Couldn't send that. Try again.",
+    ],
+  ];
+
+  it.each(cases)("%s", (_name, code, atRejection, group, text) => {
+    const next = run(
+      start,
+      sent(),
+      result(rejected("cmd-1", code), atRejection),
+    );
+
+    expect(next.feedback).toMatchObject({ group, text });
+  });
+
+  it("shows the not-sent copy when the client could not send", () => {
+    const next = run(start, { kind: "send_failed", game });
+
+    expect(next.pending).toBeNull();
+    expect(next.feedback).toEqual({
+      group: "not_sent",
+      text: "Couldn't send that. Try again.",
+      anchor: 9,
+    });
+  });
+});
+
+describe("actionReducer timeout", () => {
+  const timeout = (commandId: string): ActionEvent => ({
+    kind: "timeout",
+    commandId,
+    game,
+  });
+
+  it("shows the waiting notice and keeps the command pending", () => {
+    expect(PendingNoticeMs).toBe(10_000);
+
+    const next = run(start, sent(), timeout("cmd-1"));
+
+    expect(next.pending).toMatchObject({ commandId: "cmd-1" });
+    expect(next.feedback).toEqual({
+      group: "not_sent",
+      text: "Still waiting for the server. Check your connection.",
+      anchor: 9,
+    });
+  });
+
+  it("ignores a timeout for another command or when nothing is pending", () => {
+    const pending = run(start, sent());
+    expect(actionReducer(pending, timeout("cmd-other"))).toEqual(pending);
+    expect(actionReducer(start, timeout("cmd-1"))).toEqual(start);
+  });
+});
+
+describe("actionReducer clearing feedback", () => {
+  // Rejected at the local revision, so the anchor is 9.
+  const withFeedback = run(
+    start,
+    sent(),
+    result(rejected("cmd-1", "invalid_pass", 9)),
+  );
+
+  it("clears on a hand tap and on a new submission", () => {
+    expect(run(withFeedback, { kind: "hand_tap" }).feedback).toBeNull();
+    expect(run(withFeedback, sent("cmd-2")).feedback).toBeNull();
+  });
+
+  it("clears only when state moves past the anchor", () => {
+    expect(run(withFeedback, stateAt(9)).feedback).not.toBeNull();
+    expect(run(withFeedback, stateAt(10)).feedback).toBeNull();
+  });
+
+  it("keeps a pending command through a hand tap", () => {
+    const waiting = run(start, sent(), {
+      kind: "timeout",
+      commandId: "cmd-1",
+      game,
+    });
+
+    const next = run(waiting, { kind: "hand_tap" });
+
+    expect(next.feedback).toBeNull();
+    expect(next.pending).toMatchObject({ commandId: "cmd-1" });
+  });
+
+  it("resets everything when the game id changes", () => {
+    const waiting = run(start, sent(), {
+      kind: "timeout",
+      commandId: "cmd-1",
+      game,
+    });
+    const nextGame = makeGame({
+      game_id: "22222222-2222-4222-8222-222222222222",
+    });
+
+    const next = run(waiting, { kind: "state", game: nextGame });
+
+    expect(next).toEqual(initialActionState(nextGame.game_id));
+  });
+
+  it("does not clear a stale rejection on the snapshot that follows it", () => {
+    const stale = run(
+      start,
+      sent(),
+      result(rejected("cmd-1", "stale_game_revision", 10)),
+    );
+    expect(stale.feedback).toMatchObject({ group: "out_of_date", anchor: 10 });
+
+    expect(run(stale, stateAt(10)).feedback).not.toBeNull();
+    expect(run(stale, stateAt(11)).feedback).toBeNull();
+  });
+});
+
+describe("actionAvailability", () => {
+  const cases: [
+    string,
+    Partial<GameState>,
+    number,
+    boolean,
+    { canPlay: boolean; canPass: boolean },
+  ][] = [
+    [
+      "my turn, cards selected, a trick to answer",
+      {},
+      2,
+      false,
+      { canPlay: true, canPass: true },
+    ],
+    ["not my turn", { turn: 0 }, 2, false, { canPlay: false, canPass: false }],
+    ["no selection", {}, 0, false, { canPlay: false, canPass: true }],
+    [
+      "leading an empty trick",
+      { current_play: emptyTrick },
+      2,
+      false,
+      { canPlay: true, canPass: false },
+    ],
+    ["an action pending", {}, 2, true, { canPlay: false, canPass: false }],
+    [
+      "complete",
+      { complete: true, turn: -1, winner: 3 },
+      2,
+      false,
+      { canPlay: false, canPass: false },
+    ],
+  ];
+
+  it.each(cases)("%s", (_name, overrides, selected, pending, expected) => {
+    expect(actionAvailability(makeGame(overrides), selected, pending)).toEqual(
+      expected,
+    );
+  });
+});
