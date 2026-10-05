@@ -1,0 +1,97 @@
+import { normalizeRoomCode } from '../registration/input'
+import type { RegistrationFailure } from '../registration/registration'
+import type { CloseInfo } from '../net/client'
+import type { StoredSession } from '../session/session'
+
+export function roomFromSearch(search: string): string | null {
+  const room = new URLSearchParams(search).get('room')
+  if (room === null) {
+    return null
+  }
+  const code = normalizeRoomCode(room)
+  return code === '' ? null : code
+}
+
+// Removes only the `room` parameter; path, other parameters, and hash stay.
+export function urlWithoutRoom(href: string): string {
+  const url = new URL(href)
+  url.searchParams.delete('room')
+  return url.href
+}
+
+export function shareUrl(origin: string, roomCode: string): string {
+  return `${origin}/?room=${encodeURIComponent(roomCode)}`
+}
+
+export type StartupDecision =
+  | { kind: 'entry'; roomCode: string | null }
+  | { kind: 'restore'; session: StoredSession }
+  | { kind: 'conflict'; session: StoredSession; roomCode: string }
+
+export function decideStartup(
+  stored: StoredSession | null,
+  linkRoom: string | null,
+): StartupDecision {
+  if (stored === null) {
+    return { kind: 'entry', roomCode: linkRoom }
+  }
+  if (
+    linkRoom === null ||
+    normalizeRoomCode(linkRoom) === normalizeRoomCode(stored.room_code)
+  ) {
+    return { kind: 'restore', session: stored }
+  }
+  return { kind: 'conflict', session: stored, roomCode: linkRoom }
+}
+
+export type ClosedView = 'ended' | 'replaced' | 'reconnect'
+
+export function closedView(close: CloseInfo): ClosedView {
+  switch (close.reason) {
+    case 'left':
+      return 'ended'
+    case 'replaced':
+      return 'replaced'
+    default:
+      return 'reconnect'
+  }
+}
+
+export interface RegistrationMessage {
+  field: 'display_name' | null
+  text: string
+}
+
+export function registrationMessage(
+  error: RegistrationFailure,
+  roomCode: string | null,
+): RegistrationMessage {
+  switch (error) {
+    case 'invalid_message':
+      return {
+        field: 'display_name',
+        text: 'Enter a name of 1 to 32 characters with no control characters.',
+      }
+    case 'room_not_found':
+      return {
+        field: null,
+        text: `Room ${roomCode ?? ''} wasn't found. Check the code, or the room may have ended.`,
+      }
+    case 'room_full':
+      return { field: null, text: 'That room already has four players.' }
+    case 'room_started':
+      return { field: null, text: 'That game has already started.' }
+    case 'unsupported_version':
+      return {
+        field: null,
+        text: 'This app is out of date. Reload to update.',
+      }
+    case 'network':
+      return {
+        field: null,
+        text: "Couldn't reach the server. Check your connection and try again.",
+      }
+    default:
+      return { field: null, text: 'Something went wrong. Try again.' }
+  }
+}

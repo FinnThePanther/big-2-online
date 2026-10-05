@@ -153,7 +153,7 @@ func (m *Manager) join(code, playerID, displayName string) error {
 		return fmt.Errorf("player is already a room member")
 	}
 	if len(r.members) == 4 {
-		return fmt.Errorf("room already has four members")
+		return ErrRoomFull
 	}
 	if err := r.canChange(); err != nil {
 		return err
@@ -353,7 +353,7 @@ func (m *Manager) Expire(code string) error {
 func (m *Manager) find(code string) (*room, error) {
 	r, exists := m.rooms[strings.ToUpper(strings.TrimSpace(code))]
 	if !exists {
-		return nil, fmt.Errorf("room does not exist")
+		return nil, ErrRoomNotFound
 	}
 	return r, nil
 }
@@ -446,11 +446,11 @@ func (r *room) canChange() error {
 func normalizeName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if !utf8.ValidString(name) || utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 32 {
-		return "", fmt.Errorf("display name must contain 1–32 Unicode code points")
+		return "", fmt.Errorf("%w: must contain 1–32 Unicode code points", ErrInvalidName)
 	}
 	for _, point := range name {
 		if unicode.IsControl(point) {
-			return "", fmt.Errorf("display name must not contain control characters")
+			return "", fmt.Errorf("%w: must not contain control characters", ErrInvalidName)
 		}
 	}
 	return name, nil
