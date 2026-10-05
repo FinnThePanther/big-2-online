@@ -6,6 +6,7 @@
 - `frontend/src/` contains the React and TypeScript app. PWA icons live in `frontend/public/icons/`.
 - `tests/backend/` contains black-box, integration, and acceptance tests in a separate Go module linked to the backend through `tests/go.mod`.
 - `docs/rules.md` defines the canonical V0 game rules.
+- `docs/design/` defines the shared UI design rules (`principles.md`, `game-feel.md`) and the required UI workflow (`workflow.md`).
 
 Keep domain logic independent of HTTP, WebSockets, React, and storage. Domain behavior should be deterministic given its inputs. Inject sources of nondeterminism, such as shuffling or time, rather than accessing them implicitly from domain logic. Transport and persistence layers should adapt to the domain rather than define game rules themselves.
 
@@ -72,6 +73,8 @@ Before changing code:
 2. Read any approved `.refinement/<ISSUE-KEY>.md` file when present.
 3. Read relevant canonical documentation, especially `docs/rules.md` for gameplay behavior.
 4. Inspect the existing implementation and tests before deciding on a design.
+
+For UI work, read `docs/design/` and follow `docs/design/workflow.md`.
 
 Implement only the behavior owned by the assigned issue. Do not implement adjacent planned features merely because the current design could support them.
 
