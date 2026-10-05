@@ -1,0 +1,92 @@
+import { useEffect, useReducer, useRef } from 'react'
+import type { GameClient } from '../net/client'
+import type { Card, GameState } from '../protocol/types'
+import {
+  actionReducer,
+  initialActionState,
+  PendingNoticeMs,
+  type GameAction,
+} from './actions'
+
+// Sends Play and Pass and follows the server's answer. The game and members an
+// event carries come from the client snapshot, so they are never older than the
+// event itself.
+export function useGameActions(client: GameClient, game: GameState) {
+  const [state, dispatch] = useReducer(
+    actionReducer,
+    game.game_id,
+    initialActionState,
+  )
+  // Set the moment a command is sent, before any re-render, so a second tap in
+  // the same batch is a no-op.
+  const inFlight = useRef(false)
+  const gameRef = useRef(game)
+  gameRef.current = game
+  const latestGame = () => client.getSnapshot().room?.game ?? gameRef.current
+
+  useEffect(() => {
+    return client.subscribe((event) => {
+      const { room } = client.getSnapshot()
+      if (event === null || room?.game == null) {
+        return
+      }
+      if (event.type === 'command_result') {
+        dispatch({
+          kind: 'result',
+          result: event,
+          game: room.game,
+          members: room.members,
+        })
+      } else {
+        dispatch({ kind: 'state', game: room.game })
+      }
+    })
+  }, [client])
+
+  const commandId = state.pending?.commandId
+  useEffect(() => {
+    if (commandId === undefined) {
+      inFlight.current = false
+      return
+    }
+    const timer = setTimeout(
+      () =>
+        dispatch({
+          kind: 'timeout',
+          commandId,
+          game: client.getSnapshot().room?.game ?? gameRef.current,
+        }),
+      PendingNoticeMs,
+    )
+    return () => clearTimeout(timer)
+  }, [client, commandId])
+
+  function submit(action: GameAction, cards: readonly Card[]) {
+    if (inFlight.current) {
+      return
+    }
+    const live = latestGame()
+    const target = {
+      game_id: live.game_id,
+      expected_game_revision: live.game_revision,
+    }
+    const id = client.send(
+      action === 'play'
+        ? { type: 'play', ...target, cards }
+        : { type: 'pass', ...target },
+    )
+    if (id === null) {
+      dispatch({ kind: 'send_failed', game: live })
+      return
+    }
+    inFlight.current = true
+    dispatch({ kind: 'sent', action, commandId: id })
+  }
+
+  return {
+    pending: state.pending,
+    feedback: state.feedback,
+    submit,
+    handTap: () => dispatch({ kind: 'hand_tap' }),
+  }
+}

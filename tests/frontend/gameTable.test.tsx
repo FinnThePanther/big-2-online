@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { cardLabel, faceDownLabel } from "../../frontend/src/cards/cards";
+import type { GameClient } from "../../frontend/src/net/client";
 import type {
   Card,
   GameState,
   Member,
   Rank,
+  RoomState,
+  ServerEvent,
   Suit,
 } from "../../frontend/src/protocol/types";
 import GameTable from "../../frontend/src/table/GameTable";
@@ -41,9 +45,60 @@ const game: GameState = {
   winner: -1,
 };
 
+// Stands in for the network only. The snapshot room follows state events, as
+// the real client's does, and `emit` delivers an event to subscribers.
+function fakeClient(initial: GameState) {
+  let room: RoomState = {
+    room_code: "ABCDEF",
+    host_id: members[0].player_id,
+    self_player_id: members[1].player_id,
+    members,
+    rules: initial.rules,
+    started: true,
+    room_revision: 3,
+    game: initial,
+  };
+  const listeners = new Set<(event: ServerEvent | null) => void>();
+  const sent: Parameters<GameClient["send"]>[0][] = [];
+  const client: GameClient = {
+    connect() {},
+    close() {},
+    send(command) {
+      sent.push(command);
+      return `cmd-${sent.length}`;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getSnapshot: () => ({ status: "ready", room, close: null }),
+  };
+  const emit = (event: ServerEvent) =>
+    act(() => {
+      if (event.type !== "command_result") room = event.state;
+      for (const listener of [...listeners]) listener(event);
+    });
+  return { client, sent, emit };
+}
+
+function renderTable(overrides: Partial<GameState> = {}) {
+  const current = { ...game, ...overrides };
+  const fake = fakeClient(current);
+  const view = render(
+    <GameTable game={current} members={members} client={fake.client} />,
+  );
+  return { ...fake, unmount: view.unmount };
+}
+
 describe("GameTable", () => {
   it("names each opponent seat, shows the trick caption, and renders only the hand and trick as card faces", () => {
-    render(<GameTable game={game} members={members} />);
+    render(
+      <GameTable
+        game={game}
+        members={members}
+        client={fakeClient(game).client}
+      />,
+    );
 
     for (const name of [
       "Ann, 12 cards, their turn",
@@ -62,5 +117,90 @@ describe("GameTable", () => {
     expect(labels.filter((label) => label === faceDownLabel)).toHaveLength(3);
     const faceUp = labels.filter((label) => label !== faceDownLabel);
     expect(faceUp.sort()).toEqual([...hand, ...trick].map(cardLabel).sort());
+  });
+
+  describe("play and pass controls", () => {
+    // Local seat 1 holds the turn. The hand is dealt out of order so a send in
+    // selection order would differ from hand sort order.
+    const myTurn = { turn: 1, hand: [c(13, 4), c(1, 1), c(10, 3)] };
+    const button = (name: string) =>
+      screen.getByRole("button", { name }) as HTMLButtonElement;
+    const card = (target: Card) => button(cardLabel(target));
+    const pressed = (target: Card) => card(target).getAttribute("aria-pressed");
+
+    it("sends one play for repeated taps, with the selected cards in hand order", async () => {
+      const user = userEvent.setup();
+      const { sent } = renderTable(myTurn);
+      await user.click(card(c(13, 4)));
+      await user.click(card(c(1, 1)));
+
+      // One batch, so no re-render separates the taps from the pass.
+      act(() => {
+        button("Play").click();
+        button("Play").click();
+        button("Pass").click();
+      });
+
+      expect(sent).toEqual([
+        {
+          type: "play",
+          game_id: game.game_id,
+          expected_game_revision: game.game_revision,
+          cards: [c(1, 1), c(13, 4)],
+        },
+      ]);
+    });
+
+    it("disables Play without a selection and Pass when leading an empty trick", async () => {
+      const user = userEvent.setup();
+      renderTable({ ...myTurn, current_play: { type: 0, cards: [] } });
+
+      expect(button("Play").disabled).toBe(true);
+      expect(button("Pass").disabled).toBe(true);
+      await user.click(card(c(1, 1)));
+      expect(button("Play").disabled).toBe(false);
+    });
+
+    it("disables both buttons when it is not the local turn, even with a card selected", async () => {
+      const user = userEvent.setup();
+      renderTable({ hand: myTurn.hand });
+
+      await user.click(card(c(1, 1)));
+
+      expect(button("Play").disabled).toBe(true);
+      expect(button("Pass").disabled).toBe(true);
+    });
+
+    it("keeps the selection and shows the reason after an invalid play is rejected", async () => {
+      const user = userEvent.setup();
+      const { sent, emit } = renderTable(myTurn);
+      await user.click(card(c(10, 3)));
+      await user.click(button("Play"));
+      expect(button("Playing\u2026").disabled).toBe(true);
+
+      emit({
+        version: 1,
+        type: "command_result",
+        command_id: "cmd-1",
+        status: "rejected",
+        error: { code: "invalid_play", message: "server text" },
+        room_code: "ABCDEF",
+        room_revision: 3,
+        game_id: game.game_id,
+        game_revision: game.game_revision,
+      });
+
+      expect(sent).toHaveLength(1);
+      expect(pressed(c(10, 3))).toBe("true");
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Not allowed. Play the same number of cards and beat Dee's play.",
+      );
+      expect(button("Play").disabled).toBe(false);
+
+      // The synchronous send guard must reset, or a tap would do nothing.
+      await user.click(button("Play"));
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toEqual(sent[0]);
+    });
   });
 });
