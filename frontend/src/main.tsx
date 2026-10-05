@@ -29,6 +29,18 @@ if (
       </StrictMode>,
     ),
   )
+} else if (
+  import.meta.env.DEV &&
+  new URLSearchParams(location.search).has('table-preview')
+) {
+  // Dev-only visual review page; the production build drops this branch.
+  void import('./table/TablePreview').then(({ default: TablePreview }) =>
+    root.render(
+      <StrictMode>
+        <TablePreview />
+      </StrictMode>,
+    ),
+  )
 } else {
   root.render(
     <StrictMode>
