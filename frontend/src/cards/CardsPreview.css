@@ -1,0 +1,46 @@
+.cards-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.cards-preview h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+/* Trial values for review only; DEV-91 owns the real hand layout. The card
+   width is set so 13 cards, each showing 36% of its width except the last,
+   exactly fill the row. */
+.preview-fan {
+  --visible: 0.36;
+  --w: calc(100% / (1 + 12 * var(--visible)));
+  display: flex;
+}
+
+.preview-fan .playing-card {
+  flex: none;
+  width: var(--w);
+}
+
+.preview-fan .playing-card + .playing-card {
+  margin-left: calc(var(--w) * (var(--visible) - 1));
+}
+
+.preview-trick {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 0.5rem;
+}
+
+.preview-widths {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.preview-transformed {
+  width: 5rem;
+  margin: 1rem 0 1rem 1rem;
+  transform: translate(0.5rem, 0.25rem) scale(1.25) rotate(-8deg);
+}

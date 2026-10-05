@@ -7,7 +7,10 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      workbox: { navigateFallbackDenylist: [/^\/api\//] },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg}'],
+        navigateFallbackDenylist: [/^\/api\//],
+      },
       manifest: {
         name: 'Big 2 Online',
         short_name: 'Big 2',

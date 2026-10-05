@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { closedView, shareUrl } from './flow'
 import LobbyPanel from './LobbyPanel'
+import { preloadCardImages } from '../cards/cards'
 import { createGameClient } from '../net/client'
 import type { GameClient } from '../net/client'
 import type { RoomState } from '../protocol/types'
@@ -23,6 +24,10 @@ export default function RoomScreen({
   const [client, setClient] = useState<GameClient | null>(null)
   const endedRef = useRef(onMembershipEnded)
   endedRef.current = onMembershipEnded
+
+  useEffect(() => {
+    void preloadCardImages()
+  }, [])
 
   useEffect(() => {
     const created = createGameClient({
