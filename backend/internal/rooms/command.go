@@ -25,6 +25,9 @@ const (
 // Lobby commands use ExpectedRoomRevision; play/pass use GameID and
 // ExpectedGameRevision, independently of presence-only room changes.
 type Command struct {
+	// ID enables membership-scoped retry retention. Empty IDs are reserved for
+	// trusted callers that do not need the wire retry guarantee.
+	ID                   string
 	Kind                 CommandKind
 	ExpectedRoomRevision int64
 	ExpectedGameRevision int64
@@ -37,6 +40,8 @@ type Command struct {
 // CommandResult captures current or committed context and detached recipient
 // views in member order. A departed actor has no view and no remaining authority.
 type CommandResult struct {
+	CommandID    string
+	Replay       bool
 	RoomCode     string
 	RoomRevision int64
 	GameID       string
@@ -58,6 +63,7 @@ var (
 	ErrInvalidPass       = errors.New("invalid pass")
 	ErrStaleRoomRevision = errors.New("stale room revision")
 	ErrStaleGameRevision = errors.New("stale game revision")
+	ErrCommandIDConflict = errors.New("command ID content conflict")
 	ErrGameMismatch      = errors.New("game mismatch")
 	ErrInvalidCommand    = errors.New("invalid command")
 	ErrInternal          = errors.New("internal command failure")
@@ -72,6 +78,34 @@ func (m *Manager) Execute(connection Connection, command Command) (CommandResult
 	if err := m.resolveConnection(connection); err != nil {
 		return CommandResult{}, err
 	}
+	r := connection.room
+	key := commandKey(command.ID)
+	if retained, ok := r.history[connection.playerID][key]; command.ID != "" && ok {
+		current, err := r.commandResult()
+		if err != nil {
+			return CommandResult{}, ErrInternal
+		}
+		if !sameCommand(retained.command, command) {
+			current.CommandID = command.ID
+			return current, ErrCommandIDConflict
+		}
+		result := retained.result
+		result.Replay = true
+		result.Views = current.Views
+		return result, retained.err
+	}
+	result, err := m.execute(connection, command)
+	result.CommandID = command.ID
+	// Successful departure ends membership and its retention immediately.
+	if command.ID != "" && command.Kind >= SetReady && command.Kind <= Pass && !result.Left {
+		r.retain(connection.playerID, key, command, result, err)
+	}
+	return result, err
+}
+
+// execute requires m.mu and a resolved active claim. It is the single mutation
+// path for both retained wire commands and trusted commands without IDs.
+func (m *Manager) execute(connection Connection, command Command) (CommandResult, error) {
 	r := connection.room
 	current, err := r.commandResult()
 	if err != nil {

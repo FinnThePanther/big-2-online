@@ -49,7 +49,7 @@ func TestMutationQueueOverflowPublishesCommittedStateBeforeCleanup(t *testing.T)
 		raw, _ = intent("sync_state", "")
 		send(t, stalled, raw)
 	}
-	raw, _ = intent("set_ready", roomFields(before.RoomRevision, `,"ready":true`))
+	raw, mutationID := intent("set_ready", roomFields(before.RoomRevision, `,"ready":true`))
 	start := time.Now()
 	must(t, stalled.WriteMessage(websocket.TextMessage, []byte(raw)))
 	changed, encoded := event(t, peer, "room_updated")
@@ -76,5 +76,20 @@ func TestMutationQueueOverflowPublishesCommittedStateBeforeCleanup(t *testing.T)
 	p := &commandPeers{m: m, sessions: sessions, clients: []*websocket.Conn{nil, peer}, states: []protocol.RoomState{{}, disconnected}}
 	p.unchanged(t)
 	p.mutate(t, 1, "set_ready", roomFields(disconnected.RoomRevision, `,"ready":true`), "room_updated")
+	p.unchanged(t)
+	// The actor never received its queued mutation result. Reconnect after a
+	// newer peer mutation and recover the committed original intent.
+	replacement := dial(t, url, nil)
+	current, _ := authenticate(t, replacement, sessions[0].Token)
+	p.clients[0], p.states[0] = replacement, current
+	p.states[1], _ = event(t, peer, "room_updated")
+	send(t, replacement, raw)
+	r := intentResult(t, replacement, "accepted", "", mutationID, sessions)
+	checkContext(t, r, changed) // original pre-disconnect result, not current revision.
+	recovered, encoded := event(t, replacement, "state_snapshot")
+	privatePayload(t, encoded, nil, sessions)
+	if !reflect.DeepEqual(recovered, current) {
+		t.Fatal("uncertain delivery retry lost current authority")
+	}
 	p.unchanged(t)
 }

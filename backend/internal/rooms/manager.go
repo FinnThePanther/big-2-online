@@ -61,6 +61,7 @@ type room struct {
 	revision     int64
 	gameID       string
 	gameRevision int64
+	history      map[string]map[string]retainedCommand
 	connections  map[string]uint64
 	code         string
 	hostID       string

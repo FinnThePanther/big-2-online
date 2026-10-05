@@ -161,6 +161,11 @@ func (m *Manager) resolveSession(token string) (sessionRecord, error) {
 }
 
 func (m *Manager) revokeSessions(r *room, playerID string) {
+	if playerID == "" {
+		r.history = nil
+	} else {
+		delete(r.history, playerID)
+	}
 	for digest, record := range m.sessions {
 		if record.room == r && (playerID == "" || record.playerID == playerID) {
 			m.sessions[digest] = sessionRecord{}

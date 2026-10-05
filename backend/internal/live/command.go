@@ -150,6 +150,9 @@ func decodeCommand(raw []byte, authenticated bool) command {
 		case protocol.TypePass:
 			c.mutation.Kind = rooms.Pass
 		}
+		if c.mutation.Kind != 0 {
+			c.mutation.ID = *c.id
+		}
 		for _, card := range payload.Cards {
 			c.mutation.Cards = append(c.mutation.Cards, cards.Card{Rank: card.Rank, Suit: card.Suit})
 		}
