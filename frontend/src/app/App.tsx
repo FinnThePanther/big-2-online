@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import AppShell from './AppShell'
 
 type BackendStatus = 'Checking' | 'Connected' | 'Disconnected'
 
@@ -41,9 +42,8 @@ export default function App() {
   }, [])
 
   return (
-    <main>
-      <h1>Big 2 Online</h1>
-      <p role="status">Backend: {backendStatus}</p>
-    </main>
+    <AppShell status={`Backend: ${backendStatus}`}>
+      <p>Room lobby coming soon.</p>
+    </AppShell>
   )
 }
