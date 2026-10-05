@@ -164,7 +164,7 @@ func (p *commandPeers) reject(t *testing.T, actor int, kind, fields string, code
 	}
 }
 
-func (p *commandPeers) mutate(t *testing.T, actor int, kind, fields, eventKind string) {
+func (p *commandPeers) mutate(t *testing.T, actor int, kind, fields, eventKind string) (string, *string, protocol.CommandResult) {
 	t.Helper()
 	before := p.states[actor]
 	raw, id := intent(kind, fields)
@@ -192,6 +192,7 @@ func (p *commandPeers) mutate(t *testing.T, actor int, kind, fields, eventKind s
 		checkContext(t, r, state)
 		p.states[i] = state
 	}
+	return raw, id, r
 }
 
 func (p *commandPeers) noop(t *testing.T, actor int, kind, fields string) {
@@ -322,7 +323,7 @@ func TestGameMutationsResetCompleteAndRecoverWithoutPrivateLeaks(t *testing.T) {
 	url := serve(t, m, live.Options{})
 	p := connectCommands(t, m, sessions, url)
 	p.hands = hands
-	p.mutate(t, 0, "start_game", roomFields(p.states[0].RoomRevision, ""), "game_started")
+	startRaw, startID, startResult := p.mutate(t, 0, "start_game", roomFields(p.states[0].RoomRevision, ""), "game_started")
 	p.reject(t, 0, "pass", `,"game_id":"游戏","expected_game_revision":9007199254740991`, protocol.ErrGameMismatch, true)
 	p.reject(t, 0, "pass", strings.Replace(gameFields(p.states[0], ""), `"expected_game_revision":1`, `"expected_game_revision":2`, 1), protocol.ErrStaleGameRevision, true)
 	p.reject(t, 1, "play", gameFields(p.states[1], `,"cards":[]`), protocol.ErrNotYourTurn, false)
@@ -356,6 +357,9 @@ func TestGameMutationsResetCompleteAndRecoverWithoutPrivateLeaks(t *testing.T) {
 		}
 		p.states[i] = state
 	}
+	var firstPlayRaw string
+	var firstPlayID *string
+	var firstPlayResult protocol.CommandResult
 	for n, play := range plays {
 		encoded, err := json.Marshal(play)
 		must(t, err)
@@ -365,7 +369,17 @@ func TestGameMutationsResetCompleteAndRecoverWithoutPrivateLeaks(t *testing.T) {
 		if n == 2 {
 			kind = "game_completed"
 		}
-		p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), kind)
+		playRaw, playID, playResult := p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), kind)
+		if n == 0 {
+			firstPlayRaw, firstPlayID, firstPlayResult = playRaw, playID, playResult
+			replayWire(t, p, 0, playRaw, playID, playResult)
+			// A separate double-tap ID at the original revision must be stale.
+			duplicate, duplicateID := intent("play", `,"game_id":"`+p.states[0].Game.GameID+`","expected_game_revision":1,"cards":`+string(encoded))
+			send(t, p.clients[0], duplicate)
+			intentResult(t, p.clients[0], "rejected", protocol.ErrStaleGameRevision, duplicateID, sessions)
+			event(t, p.clients[0], "state_snapshot")
+			p.unchanged(t)
+		}
 		if n == 0 {
 			c := dial(t, url, nil)
 			state, encoded := authenticate(t, c, sessions[3].Token)
@@ -382,7 +396,10 @@ func TestGameMutationsResetCompleteAndRecoverWithoutPrivateLeaks(t *testing.T) {
 			if actor == 3 {
 				p.public = nil
 			}
-			p.mutate(t, actor, "pass", gameFields(p.states[actor], ""), "state_updated")
+			passRaw, passID, passResult := p.mutate(t, actor, "pass", gameFields(p.states[actor], ""), "state_updated")
+			if actor == 1 && n == 0 {
+				replayWire(t, p, actor, passRaw, passID, passResult)
+			}
 			if actor < 3 {
 				g := p.states[0].Game
 				passed := [4]bool{false, true, false, false}
@@ -410,6 +427,8 @@ func TestGameMutationsResetCompleteAndRecoverWithoutPrivateLeaks(t *testing.T) {
 	p.reject(t, 1, "pass", `,"game_id":"wrong","expected_game_revision":1`, protocol.ErrGameMismatch, true)
 	p.reject(t, 1, "pass", strings.Replace(gameFields(p.states[1], ""), `"expected_game_revision":10`, `"expected_game_revision":1`, 1), protocol.ErrStaleGameRevision, true)
 	p.reject(t, 1, "pass", gameFields(p.states[1], ""), protocol.ErrGameComplete, false)
+	replayWire(t, p, 0, startRaw, startID, startResult)
+	replayWire(t, p, 0, firstPlayRaw, firstPlayID, firstPlayResult)
 	p.unchanged(t) // Also proves winning play emitted only game_completed.
 }
 

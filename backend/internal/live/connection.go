@@ -247,7 +247,7 @@ func (c *connection) mutateLocked(cmd command) {
 			kind = protocol.TypeGameCompleted
 		}
 	}
-	recover := code == protocol.ErrStaleRoomRevision || code == protocol.ErrStaleGameRevision || code == protocol.ErrGameMismatch
+	recover := result.Replay || code == protocol.ErrStaleRoomRevision || code == protocol.ErrStaleGameRevision || code == protocol.ErrGameMismatch
 	for _, view := range result.Views {
 		peer := s.active[rooms.Identity{RoomCode: view.Code, PlayerID: view.SelfPlayerID}]
 		if peer == nil || peer.ending || peer.rejecting {
@@ -287,6 +287,7 @@ func mutationError(err error) protocol.ErrorCode {
 		{rooms.ErrStaleRoomRevision, protocol.ErrStaleRoomRevision},
 		{rooms.ErrStaleGameRevision, protocol.ErrStaleGameRevision},
 		{rooms.ErrGameMismatch, protocol.ErrGameMismatch},
+		{rooms.ErrCommandIDConflict, protocol.ErrCommandIDConflict},
 		{rooms.ErrInvalidCommand, protocol.ErrInvalidMessage},
 	} {
 		if errors.Is(err, mapping.err) {
