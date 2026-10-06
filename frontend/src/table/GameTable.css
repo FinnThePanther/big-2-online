@@ -54,6 +54,7 @@
   align-self: center;
   justify-self: center;
   gap: 0.125rem;
+  position: relative;
   width: var(--seat-w);
   padding: 0.375rem;
   border-radius: 0.5rem;
@@ -72,9 +73,12 @@
 }
 
 /* The ring is drawn inside the box, so toggling it moves nothing. */
-.seat-active {
-  outline: 3px solid #0b4f49;
-  outline-offset: -3px;
+.seat-ring {
+  position: absolute;
+  inset: 0;
+  border: 3px solid #0b4f49;
+  border-radius: inherit;
+  pointer-events: none;
 }
 
 .seat-cards {
@@ -161,6 +165,24 @@
   height: calc(var(--trick-card-h) + 0.25rem + 2 * var(--caption-line-h));
 }
 
+/* Same size as the cards or placeholder inside it. Exit copies sit over it
+   without taking space, under the live cards that come later in the tree. */
+.trick-stage {
+  position: relative;
+  display: flex;
+  flex: none;
+  justify-content: center;
+  height: var(--trick-card-h);
+}
+
+.trick-exit {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
 .trick-cards,
 .trick-placeholder {
   display: flex;
@@ -170,6 +192,8 @@
 }
 
 .trick-card {
+  position: relative;
+  z-index: 1; /* Over the hand while a played card flies from it. */
   flex: none;
   width: var(--trick-card-w);
 }

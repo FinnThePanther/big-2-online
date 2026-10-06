@@ -38,18 +38,22 @@ const dealt: readonly Card[] = [
 ]
 
 const none = { type: 0 as const, cards: [] }
-const pair = { type: 2 as const, cards: [c(6, 1), c(6, 2)] }
+// No fixture trick holds a card from the dealt hand: the same card in the hand
+// and the trick would share a layout id.
+const pair = { type: 2 as const, cards: [c(7, 1), c(7, 2)] }
 const straight = {
   type: 4 as const,
-  cards: [c(2, 1), c(3, 2), c(4, 4), c(5, 3), c(6, 1)],
+  cards: [c(2, 1), c(3, 3), c(4, 4), c(5, 1), c(6, 2)],
 }
 const single = { type: 1 as const, cards: [c(12, 3)] }
 
-// The local player is seat 0, so seat 1 is right, 2 is top and 3 is left.
+// The local player is seat 0, so seat 1 is right, 2 is top and 3 is left. Only
+// the start of the game is at revision 1, which plays the deal; every other
+// fixture mounts mid-game and shows without motion.
 function game(overrides: Partial<GameState>): GameState {
   return {
     game_id: 'preview-game',
-    game_revision: 1,
+    game_revision: 7,
     seat: 0,
     hand: dealt,
     hand_counts: [13, 13, 13, 13],
@@ -75,7 +79,7 @@ interface Fixture {
 const fixtures: readonly Fixture[] = [
   {
     label: '1 Start of game, local to lead',
-    game: game({ opening: true }),
+    game: game({ game_revision: 1, opening: true }),
   },
   {
     label: '2 Trick in progress',
@@ -164,17 +168,24 @@ const fixtures: readonly Fixture[] = [
   },
 ]
 
-const switcher: CSSProperties = {
+// Collapsed by default so the controls leave the board visible at phone width.
+const corner: CSSProperties = {
   position: 'fixed',
   top: 0,
-  left: 0,
   zIndex: 10,
   display: 'flex',
   flexDirection: 'column',
   gap: '0.25rem',
+}
+const panel: CSSProperties = {
   padding: '0.25rem',
   font: '0.6875rem system-ui, sans-serif',
   background: 'rgb(255 255 255 / 0.85)',
+}
+const panelBody: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '0.25rem',
 }
 
 const answers: readonly { label: string; answer: PreviewAnswer }[] = [
@@ -194,11 +205,9 @@ const answers: readonly { label: string; answer: PreviewAnswer }[] = [
   { label: 'accepted + state', answer: { kind: 'accepted' } },
 ]
 
-const answerBox: CSSProperties = { ...switcher, left: 'auto', right: 0 }
-
-// Review tooling: renders the real board from fixed room states. The switcher
-// floats over the board so it adds no document height. Play and Pass go to a
-// fake client that stays silent (pending) until an answer is injected; the
+// Review tooling: renders the real board from fixed room states. The control
+// panels float over the board so they add no document height. Play and Pass go
+// to a fake client that stays silent (pending) until an answer is injected; the
 // waiting notice appears on its own after the real 10 s.
 export default function TablePreview() {
   const [index, setIndex] = useState(0)
@@ -226,29 +235,47 @@ export default function TablePreview() {
           members={members}
         />
       </main>
-      <div style={switcher} data-preview-controls>
-        <select
-          aria-label="State"
-          value={index}
-          onChange={(event) => setIndex(Number(event.target.value))}
-        >
-          {fixtures.map((fixture, i) => (
-            <option key={fixture.label} value={i}>
-              {fixture.label}
-            </option>
-          ))}
-        </select>
-        <label>
-          <input
-            type="checkbox"
-            checked={long}
-            onChange={(event) => setLong(event.target.checked)}
-          />{' '}
-          Long names
-        </label>
-        <button type="button" onClick={() => setReset((value) => value + 1)}>
-          Reset
-        </button>
+      <div style={{ ...corner, left: 0 }}>
+        <details style={panel} data-preview-controls>
+          <summary>State</summary>
+          <div style={panelBody}>
+            <select
+              aria-label="State"
+              value={index}
+              onChange={(event) => setIndex(Number(event.target.value))}
+            >
+              {fixtures.map((fixture, i) => (
+                <option key={fixture.label} value={i}>
+                  {fixture.label}
+                </option>
+              ))}
+            </select>
+            <label>
+              <input
+                type="checkbox"
+                checked={long}
+                onChange={(event) => setLong(event.target.checked)}
+              />{' '}
+              Long names
+            </label>
+            <button
+              type="button"
+              onClick={() => setReset((value) => value + 1)}
+            >
+              Reset
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                // Fixture 1 is revision 1 with a full hand.
+                setIndex(0)
+                setReset((value) => value + 1)
+              }}
+            >
+              Replay deal
+            </button>
+          </div>
+        </details>
       </div>
     </div>
   )
@@ -265,24 +292,63 @@ function PreviewBoard({
   const [preview] = useState(() =>
     createPreviewClient(initial, members, setSent),
   )
-  const { client, answer } = preview
+  const { client, answer, opponent, burst, jump } = preview
   const room = useSyncExternalStore(client.subscribe, client.getSnapshot).room!
+  const game = room.game!
+  const opponentOnTurn =
+    !game.complete && game.turn >= 0 && game.turn !== game.seat
+  // A seat that passed cannot play until the trick resets.
+  const passedOnTurn = opponentOnTurn && game.passed[game.turn]
 
   return (
     <>
-      <GameTable game={room.game!} members={room.members} client={client} />
-      <div style={answerBox} data-preview-controls>
-        <span>
-          Sent:{' '}
-          {sent.length === 0 ? 'nothing' : sent.map((c) => c.type).join(', ')}
-        </span>
-        <span>Answer the last command:</span>
-        {answers.map(({ label, answer: reply }) => (
-          <button key={label} type="button" onClick={() => answer(reply)}>
-            {label}
-          </button>
-        ))}
-        <span>No answer: pending, then a notice after 10 s.</span>
+      <GameTable game={game} members={room.members} client={client} />
+      <div style={{ ...corner, right: 0, alignItems: 'flex-end' }}>
+        <details style={panel} data-preview-controls>
+          <summary>Answers</summary>
+          <div style={panelBody}>
+            <span>
+              Sent:{' '}
+              {sent.length === 0
+                ? 'nothing'
+                : sent.map((c) => c.type).join(', ')}
+            </span>
+            <span>Answer the last command:</span>
+            {answers.map(({ label, answer: reply }) => (
+              <button key={label} type="button" onClick={() => answer(reply)}>
+                {label}
+              </button>
+            ))}
+            <span>No answer: pending, then a notice after 10 s.</span>
+          </div>
+        </details>
+        <details style={panel} data-preview-controls>
+          <summary>Opponents</summary>
+          <div style={panelBody}>
+            <span>
+              Opponent on turn (seat {opponentOnTurn ? game.turn : 'none'}):
+            </span>
+            {(
+              [
+                ['Plays', () => opponent('play')],
+                ['Passes', () => opponent('pass')],
+                ['Burst of 3', burst],
+                ['Jump 2 revisions', jump],
+              ] as const
+            ).map(([label, act]) => (
+              <button
+                key={label}
+                type="button"
+                disabled={
+                  !opponentOnTurn || (label === 'Plays' && passedOnTurn)
+                }
+                onClick={act}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </details>
       </div>
     </>
   )
