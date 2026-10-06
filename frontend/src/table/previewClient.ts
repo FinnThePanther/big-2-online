@@ -5,6 +5,7 @@ import type {
   ErrorCode,
   GameState,
   Member,
+  Rank,
   RoomState,
   ServerEvent,
 } from '../protocol/types'
@@ -18,9 +19,17 @@ export type PreviewAnswer =
   | { kind: 'stale' }
   | { kind: 'accepted' }
 
+export type OpponentAction = 'play' | 'pass'
+
 export interface PreviewClient {
   client: GameClient
   answer: (answer: PreviewAnswer) => void
+  // The opponent whose turn it is acts. Burst runs up to three actions about
+  // 40 ms apart; jump applies up to two and emits only the final state, two
+  // revisions on.
+  opponent: (action: OpponentAction) => void
+  burst: () => void
+  jump: () => void
 }
 
 // Delay between an accepted result and its state, like a real round trip.
@@ -48,6 +57,8 @@ export function createPreviewClient(
   const sent: OutgoingCommand[] = []
   const ids: string[] = []
   const game = () => room.game!
+  // Cards already on the table, which opponents must not play again.
+  const used = new Set(game().current_play.cards.map(key))
 
   function resultEvent(
     commandId: string,
@@ -126,42 +137,138 @@ export function createPreviewClient(
       emit(resultEvent(id, next.game_revision, 'stale_game_revision'))
       emitState(next, 'state_snapshot')
     } else {
-      const next = advance(current, command)
+      const cards = command.type === 'play' ? command.cards : null
+      cards?.forEach((card) => used.add(key(card)))
+      const next = apply(current, current.seat, cards)
       emit(resultEvent(id, next.game_revision, null))
       setTimeout(() => emitState(next, 'state_updated'), stateDelayMs)
     }
   }
 
-  return { client, answer }
+  // The next state if the opponent on turn did `action`, or null when it
+  // cannot: no opponent to act, a pass on a lead, or too few cards to match.
+  function opponentNext(
+    current: GameState,
+    action: OpponentAction,
+  ): GameState | null {
+    const seat = current.turn
+    if (current.complete || seat < 0 || seat === current.seat) {
+      return null
+    }
+    const led = current.current_play.cards.length
+    if (action === 'pass') {
+      return led > 0 ? apply(current, seat, null) : null
+    }
+    if (current.passed[seat]) {
+      return null
+    }
+    const size = led > 0 ? led : leadSizes[current.game_revision % 3]
+    if (current.hand_counts[seat] < size) {
+      return null
+    }
+    const hand = new Set(current.hand.map(key))
+    const pool = deck.filter(
+      (card) => !hand.has(key(card)) && !used.has(key(card)),
+    )
+    const start = (current.game_revision * 7) % pool.length
+    const cards = Array.from(
+      { length: size },
+      (_, i) => pool[(start + i) % pool.length],
+    )
+    cards.forEach((card) => used.add(key(card)))
+    return apply(current, seat, cards)
+  }
+
+  // A play on an empty trick, otherwise a pass, so repeated actions run a trick
+  // to its reset.
+  const auto = (current: GameState): OpponentAction =>
+    current.current_play.cards.length > 0 ? 'pass' : 'play'
+
+  function opponent(action: OpponentAction) {
+    const next = opponentNext(game(), action)
+    if (next !== null) {
+      emitState(next, 'state_updated')
+    }
+  }
+
+  function burst() {
+    for (let i = 0; i < 3; i++) {
+      setTimeout(() => opponent(auto(game())), i * 40)
+    }
+  }
+
+  function jump() {
+    const start = game()
+    let next = opponentNext(start, auto(start))
+    if (next === null) {
+      return
+    }
+    next = opponentNext(next, auto(next)) ?? next
+    emitState(
+      { ...next, game_revision: start.game_revision + 2 },
+      'state_snapshot',
+    )
+  }
+
+  return { client, answer, opponent, burst, jump }
 }
 
-// What the server's next state would show after the local player's command.
-function advance(current: GameState, command: OutgoingCommand): GameState {
-  const next = {
-    ...current,
-    game_revision: current.game_revision + 1,
-    turn: (current.seat + 1) % 4,
-  }
-  if (command.type === 'play') {
-    const played = new Set(command.cards.map(key))
+const leadSizes = [1, 2, 5]
+
+// The whole deck in game order, for choosing opponent cards.
+const deck: readonly Card[] = ([1, 2, 3, 4] as const).flatMap((suit) =>
+  Array.from({ length: 13 }, (_, i) => ({ rank: (i + 1) as Rank, suit })),
+)
+
+// What the server's next state would show after `seat` plays `cards` (null
+// for a pass). Passed flags last until the trick resets, on a third pass, and
+// then the last player leads.
+function apply(
+  current: GameState,
+  seat: number,
+  cards: readonly Card[] | null,
+): GameState {
+  const next = { ...current, game_revision: current.game_revision + 1 }
+  if (cards !== null) {
+    const played = new Set(cards.map(key))
     const counts = [...current.hand_counts] as [number, number, number, number]
-    counts[current.seat] -= command.cards.length
+    counts[seat] -= cards.length
+    const won = counts[seat] === 0
     return {
       ...next,
-      hand: current.hand.filter((card) => !played.has(key(card))),
+      hand:
+        seat === current.seat
+          ? current.hand.filter((card) => !played.has(key(card)))
+          : current.hand,
       hand_counts: counts,
+      turn: won ? -1 : (seat + 1) % 4,
       current_play: {
-        type: command.cards.length === 5 ? 4 : (command.cards.length as 1),
-        cards: command.cards,
+        type: cards.length === 5 ? 4 : (cards.length as 1),
+        cards,
       },
-      last_player: current.seat,
+      last_player: seat,
+      pass_count: 0,
+      complete: won,
+      winner: won ? seat : -1,
+    }
+  }
+  if (current.pass_count + 1 === 3) {
+    return {
+      ...next,
+      turn: current.last_player,
+      current_play: { type: 0, cards: [] },
       passed: [false, false, false, false],
       pass_count: 0,
     }
   }
   const passed = [...current.passed] as [boolean, boolean, boolean, boolean]
-  passed[current.seat] = true
-  return { ...next, passed, pass_count: current.pass_count + 1 }
+  passed[seat] = true
+  return {
+    ...next,
+    turn: (seat + 1) % 4,
+    passed,
+    pass_count: current.pass_count + 1,
+  }
 }
 
 const key = (card: Card) => `${card.rank}-${card.suit}`

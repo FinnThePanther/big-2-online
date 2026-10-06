@@ -1,11 +1,27 @@
-import { useId, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import {
+  AnimatePresence,
+  LayoutGroup,
+  MotionConfig,
+  motion,
+  useReducedMotion,
+  type TargetAndTransition,
+} from 'motion/react'
 import PlayingCard from '../cards/PlayingCard'
 import Hand from '../hand/Hand'
 import { useHandSelection } from '../hand/useHandSelection'
 import type { GameClient } from '../net/client'
-import type { GameState, Member } from '../protocol/types'
+import type { Card, GameState, Member } from '../protocol/types'
 import { actionAvailability, type FeedbackGroup } from './actions'
 import { seatLabel, tableModel, type OpponentSeat } from './model'
+import { motionMs, planTransition } from './motion'
 import { useGameActions } from './useGameActions'
 import './GameTable.css'
 
@@ -15,9 +31,77 @@ interface GameTableProps {
   client: GameClient
 }
 
+// Where a card can come from or go to: an opponent seat's card back, or the
+// local player's strip.
+type Place = OpponentSeat['position'] | 'self'
+
+const seconds = (ms: number) => ms / 1000
+// Reduced motion keeps only the fade, so it is shorter.
+const enterMs = (reduce: boolean | null) =>
+  reduce ? motionMs.fast : motionMs.base
+
 // The whole started-game screen. Seat and trick geometry is fixed by
 // GameTable.css so no game state moves anything.
 export default function GameTable({ game, members, client }: GameTableProps) {
+  // The previous state is stored during render, not read from a mutated ref.
+  // `epoch` changes whenever motion must end at once (a snap, or the page
+  // returning to the foreground): the motion containers remount and every
+  // layoutId is renamed, so nothing flies from or lingers on the old board.
+  const [tracked, setTracked] = useState(() => ({
+    game,
+    prev: null as GameState | null,
+    transition: planTransition(null, game),
+    step: 0,
+    epoch: 0,
+  }))
+  if (
+    tracked.game.game_id !== game.game_id ||
+    tracked.game.game_revision !== game.game_revision
+  ) {
+    const transition = planTransition(tracked.game, game)
+    setTracked({
+      game,
+      prev: tracked.game,
+      transition,
+      step: tracked.step + 1,
+      epoch: tracked.epoch + (transition.kind === 'snap' ? 1 : 0),
+    })
+  }
+  const { prev, transition, step, epoch } = tracked
+  // Animation frames pause in the background, so motion that was running (or
+  // that began while hidden) is ended on return. A page that was idle keeps its
+  // board, and its focus. Written only in effects and handlers, never in render.
+  const settling = useRef({ startedAt: 0, unsettled: false })
+  useEffect(() => {
+    settling.current.startedAt =
+      transition.kind === 'snap' ? 0 : performance.now()
+    settling.current.unsettled =
+      transition.kind !== 'snap' && document.visibilityState === 'hidden'
+    // Keyed on the step: a visibility snap does not restart the clock.
+  }, [step])
+  useEffect(() => {
+    function onVisibility() {
+      const state = settling.current
+      if (document.visibilityState === 'hidden') {
+        const running =
+          state.startedAt > 0 &&
+          performance.now() - state.startedAt < 2 * motionMs.slow
+        state.unsettled = state.unsettled || running
+      } else if (state.unsettled) {
+        state.unsettled = false
+        state.startedAt = 0
+        setTracked((t) => ({
+          ...t,
+          transition: { kind: 'snap' },
+          epoch: t.epoch + 1,
+        }))
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
+  const [exitedStep, setExitedStep] = useState(-1)
+
   const model = tableModel(game, members)
   // Selection stays here, local to the view; the game client never sees it.
   const { selectedKeys, selectedCards, toggle } = useHandSelection(game)
@@ -29,96 +113,279 @@ export default function GameTable({ game, members, client }: GameTableProps) {
   )
   const seat = (position: OpponentSeat['position']) =>
     model.opponents.find((opponent) => opponent.position === position)!
+  const placeOf = (seatIndex: number): Place | null =>
+    seatIndex === game.seat
+      ? 'self'
+      : (model.opponents.find((o) => o.seat === seatIndex)?.position ?? null)
   const trick = game.current_play.cards
+  const scope = String(epoch)
+  // Badges and rings enter only for an animated step, never on a snap or mount.
+  const enter = ['play', 'pass', 'reset'].includes(transition.kind)
+  // The old trick stays only as an inert exit copy, for this step alone.
+  const exiting =
+    prev !== null &&
+    exitedStep !== step &&
+    (transition.kind === 'reset' ||
+      (transition.kind === 'play' && transition.replaced))
+      ? prev.current_play.cards
+      : []
+  const from =
+    transition.kind === 'play' && transition.seat !== game.seat
+      ? placeOf(transition.seat)
+      : null
+  const seatProps = { enter }
 
   return (
-    <div className="game-table">
-      <div className="table-surface">
-        <Seat seat={seat('top')} />
-        <div className="table-middle">
-          <Seat seat={seat('left')} />
-          <div className="trick-area">
-            {trick.length === 0 ? (
-              <div className="trick-placeholder" aria-hidden="true" />
-            ) : (
-              <div className="trick-cards">
-                {trick.map((card) => (
-                  <div key={`${card.rank}-${card.suit}`} className="trick-card">
-                    <PlayingCard card={card} />
-                  </div>
-                ))}
+    <MotionConfig reducedMotion="user">
+      <LayoutGroup>
+        <div className="game-table">
+          <div className="table-surface" key={`surface-${epoch}`}>
+            <Seat seat={seat('top')} {...seatProps} />
+            <div className="table-middle">
+              <Seat seat={seat('left')} {...seatProps} />
+              <div className="trick-area">
+                <div className="trick-stage">
+                  {exiting.length > 0 && (
+                    <div className="trick-exit">
+                      {exiting.map((card) => (
+                        <ExitCard
+                          key={`${step}-${card.rank}-${card.suit}`}
+                          card={card}
+                          slideTo={
+                            transition.kind === 'reset'
+                              ? placeOf(transition.winner)
+                              : null
+                          }
+                          onDone={() => setExitedStep(step)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {trick.length === 0 ? (
+                    <div className="trick-placeholder" aria-hidden="true" />
+                  ) : (
+                    <div className="trick-cards">
+                      {trick.map((card) => (
+                        <TrickCard
+                          key={`${card.rank}-${card.suit}`}
+                          card={card}
+                          scope={scope}
+                          from={from}
+                          crossfade={transition.kind === 'play'}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <p className="trick-caption" role="status">
+                  {model.caption}
+                </p>
               </div>
-            )}
-            <p className="trick-caption" role="status">
-              {model.caption}
-            </p>
+              <Seat seat={seat('right')} {...seatProps} />
+            </div>
+            <div className="you-strip" data-anchor="self">
+              <span className="you-label">You</span>
+              {model.self.active && <Badge kind="turn" enter={enter} />}
+              <AnimatePresence>
+                {model.self.passed && (
+                  <Badge key="passed" kind="passed" enter={enter} />
+                )}
+              </AnimatePresence>
+            </div>
           </div>
-          <Seat seat={seat('right')} />
-        </div>
-        <div className="you-strip">
-          <span className="you-label">You</span>
-          {model.self.active && <Badge kind="turn" />}
-          {model.self.passed && <Badge kind="passed" />}
-        </div>
-      </div>
-      <div className="table-actions" aria-busy={pending !== null}>
-        <p
-          className="action-feedback"
-          role="alert"
-          data-group={feedback?.group}
-        >
-          {feedback !== null && (
-            <>
-              <FeedbackIcon group={feedback.group} />
-              <span className="action-feedback-text">{feedback.text}</span>
-            </>
-          )}
-        </p>
-        <div className="action-row">
-          <ActionButton
-            label="Pass"
-            busyLabel={'Passing\u2026'}
-            busy={pending?.action === 'pass'}
-            className="secondary"
-            disabled={!canPass}
-            onClick={() => submit('pass', [])}
+          <div className="table-actions" aria-busy={pending !== null}>
+            <p
+              className="action-feedback"
+              role="alert"
+              data-group={feedback?.group}
+            >
+              {feedback !== null && (
+                <>
+                  <FeedbackIcon group={feedback.group} />
+                  <span className="action-feedback-text">{feedback.text}</span>
+                </>
+              )}
+            </p>
+            <div className="action-row">
+              <ActionButton
+                label="Pass"
+                busyLabel={'Passing\u2026'}
+                busy={pending?.action === 'pass'}
+                className="secondary"
+                disabled={!canPass}
+                onClick={() => submit('pass', [])}
+              />
+              <ActionButton
+                label="Play"
+                busyLabel={'Playing\u2026'}
+                busy={pending?.action === 'play'}
+                disabled={!canPlay}
+                onClick={() => submit('play', selectedCards)}
+              />
+            </div>
+          </div>
+          <Hand
+            key={`hand-${epoch}`}
+            cards={game.hand}
+            selectedKeys={selectedKeys}
+            scope={scope}
+            deal={transition.kind === 'deal'}
+            onToggle={(card) => {
+              toggle(card)
+              handTap()
+            }}
           />
-          <ActionButton
-            label="Play"
-            busyLabel={'Playing\u2026'}
-            busy={pending?.action === 'play'}
-            disabled={!canPlay}
-            onClick={() => submit('play', selectedCards)}
-          />
         </div>
-      </div>
-      <Hand
-        cards={game.hand}
-        selectedKeys={selectedKeys}
-        onToggle={(card) => {
-          toggle(card)
-          handTap()
+      </LayoutGroup>
+    </MotionConfig>
+  )
+}
+
+// Distance from `el`'s centre to the centre of the anchor at `place`.
+function offsetTo(el: HTMLElement, place: Place) {
+  const anchor = el
+    .closest('.game-table')
+    ?.querySelector<HTMLElement>(`[data-anchor="${place}"]`)
+  if (!anchor) return null
+  const a = anchor.getBoundingClientRect()
+  const b = el.getBoundingClientRect()
+  if (b.width === 0) return null
+  return {
+    x: a.left + a.width / 2 - (b.left + b.width / 2),
+    y: a.top + a.height / 2 - (b.top + b.height / 2),
+    scale: a.width / b.width,
+  }
+}
+
+// A live trick card. A local play shares its layoutId with the hand card, so
+// Motion flies it from the hand. An opponent's card has no partner; it grows
+// out of the seat's card back instead.
+function TrickCard({
+  card,
+  scope,
+  from,
+  crossfade,
+}: {
+  card: Card
+  scope: string
+  from: Place | null
+  crossfade: boolean
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const inner = useRef<HTMLDivElement>(null)
+  const reduce = useReducedMotion()
+  const [entrance, setEntrance] = useState<TargetAndTransition>()
+  useLayoutEffect(() => {
+    const start = from && offsetTo(ref.current!, from)
+    if (start) {
+      // Motion starts its keyframes on the next frame, so pose the card at the
+      // seat now, before the first paint, to avoid a flash at the trick.
+      const el = inner.current!
+      if (reduce) {
+        el.style.opacity = '0'
+      } else {
+        el.style.transform = `translate(${start.x}px, ${start.y}px) scale(${start.scale})`
+      }
+      setEntrance({
+        x: [start.x, 0],
+        y: [start.y, 0],
+        scale: [start.scale, 1],
+        ...(reduce && { opacity: [0, 1] }),
+      })
+    }
+  }, [from])
+  // Reduced motion drops movement, so a new play fades in instead.
+  const fadeIn = reduce && crossfade
+  return (
+    <motion.div
+      ref={ref}
+      className="trick-card"
+      layoutId={`${scope}-card-${card.rank}-${card.suit}`}
+      initial={fadeIn ? { opacity: 0 } : undefined}
+      animate={fadeIn ? { opacity: 1 } : undefined}
+      transition={{
+        layout: { duration: seconds(motionMs.slow), ease: 'easeOut' },
+        opacity: { duration: seconds(motionMs.fast), ease: 'easeOut' },
+      }}
+    >
+      <motion.div
+        ref={inner}
+        animate={entrance}
+        transition={{
+          duration: seconds(reduce ? motionMs.fast : motionMs.slow),
+          ease: 'easeOut',
         }}
-      />
-    </div>
+      >
+        <PlayingCard card={card} />
+      </motion.div>
+    </motion.div>
+  )
+}
+
+// A card that has left the trick. It is a copy: hidden from assistive
+// technology and untappable, and it goes after one animation or when the next
+// state arrives. A cleared trick slides toward `slideTo` while fading; a
+// replaced one only fades under the new play.
+function ExitCard({
+  card,
+  slideTo,
+  onDone,
+}: {
+  card: Card
+  slideTo: Place | null
+  onDone: () => void
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const reduce = useReducedMotion()
+  // Unset until measured, so the only animation that runs is the exit itself.
+  const [target, setTarget] = useState<TargetAndTransition>()
+  useLayoutEffect(() => {
+    // Reduced motion fades in place; the slide would otherwise jump.
+    const shift = slideTo && !reduce && offsetTo(ref.current!, slideTo)
+    setTarget({ opacity: 0, ...(shift && { x: shift.x, y: shift.y }) })
+  }, [slideTo, reduce])
+  const ms = reduce
+    ? motionMs.fast
+    : slideTo === null
+      ? motionMs.base
+      : motionMs.slow
+  return (
+    <motion.div
+      ref={ref}
+      className="trick-card"
+      aria-hidden="true"
+      style={{ pointerEvents: 'none' }}
+      initial={{ opacity: 1 }}
+      animate={target}
+      transition={{ duration: seconds(ms), ease: 'easeOut' }}
+      onAnimationComplete={onDone}
+    >
+      <PlayingCard card={card} />
+    </motion.div>
   )
 }
 
 // The visible parts are hidden from assistive technology; the label span
 // carries the whole seat state, and mobile screen readers can land on it.
-function Seat({ seat }: { seat: OpponentSeat }) {
+function Seat({ seat, enter }: { seat: OpponentSeat; enter: boolean }) {
   const labelId = useId()
+  const reduce = useReducedMotion()
   return (
-    <div
-      className={seat.active ? 'seat seat-active' : 'seat'}
-      role="group"
-      aria-labelledby={labelId}
-    >
+    <div className="seat" role="group" aria-labelledby={labelId}>
+      {seat.active && (
+        <motion.span
+          className="seat-ring"
+          aria-hidden="true"
+          initial={enter ? { opacity: 0, scale: 0.9 } : false}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: seconds(enterMs(reduce)), ease: 'easeOut' }}
+        />
+      )}
       <span id={labelId} className="seat-label">
         {seatLabel(seat)}
       </span>
       <div className="seat-cards" aria-hidden="true">
-        <div className="seat-back">
+        <div className="seat-back" data-anchor={seat.position}>
           <PlayingCard faceDown />
         </div>
         <span className="seat-count">{seat.count}</span>
@@ -127,8 +394,10 @@ function Seat({ seat }: { seat: OpponentSeat }) {
         {seat.name}
       </span>
       <div className="seat-badges" aria-hidden="true">
-        {seat.active && <Badge kind="turn" />}
-        {seat.passed && <Badge kind="passed" />}
+        {seat.active && <Badge kind="turn" enter={enter} />}
+        <AnimatePresence>
+          {seat.passed && <Badge key="passed" kind="passed" enter={enter} />}
+        </AnimatePresence>
         {seat.offline && <Badge kind="offline" />}
       </div>
     </div>
@@ -163,15 +432,33 @@ const badges = {
   },
 }
 
-function Badge({ kind }: { kind: keyof typeof badges }) {
+// Turn and Passed fade and scale in when `enter`. The server clears Passed only
+// when the trick resets, so its exit is the fade that goes with the trick.
+function Badge({
+  kind,
+  enter = false,
+}: {
+  kind: keyof typeof badges
+  enter?: boolean
+}) {
   const { text, icon } = badges[kind]
+  const reduce = useReducedMotion()
   return (
-    <span className={`badge-state badge-${kind}`}>
+    <motion.span
+      className={`badge-state badge-${kind}`}
+      initial={enter ? { opacity: 0, scale: 0.8 } : false}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{
+        opacity: 0,
+        transition: { duration: seconds(motionMs.slow) },
+      }}
+      transition={{ duration: seconds(enterMs(reduce)), ease: 'easeOut' }}
+    >
       <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
         {icon}
       </svg>
       {text}
-    </span>
+    </motion.span>
   )
 }
 

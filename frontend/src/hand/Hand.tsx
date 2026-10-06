@@ -1,20 +1,46 @@
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
 import PlayingCard from '../cards/PlayingCard'
 import { cardLabel } from '../cards/cards'
 import { cardKey, sortHand, type CardKey } from './model'
 import type { Card } from '../protocol/types'
+import { motionMs } from '../table/motion'
 import './Hand.css'
 
 interface HandProps {
   cards: readonly Card[]
   selectedKeys: ReadonlySet<CardKey>
   onToggle: (card: Card) => void
+  // Prefixes each card's layoutId, so a trick card with the same scope and key
+  // flies from here. A new scope detaches cards that must not animate.
+  scope?: string
+  // Rise the cards in from below, once, on mount.
+  deal?: boolean
 }
 
+const dealStaggerS = 0.02
+
 // Controlled: selection lives in the caller. Slots are keyed by card so they
-// persist; Hand.css places each one from --i and --n.
-export default function Hand({ cards, selectedKeys, onToggle }: HandProps) {
+// persist; Hand.css places each one from --i and --n, and Motion animates the
+// layout change.
+export default function Hand({
+  cards,
+  selectedKeys,
+  onToggle,
+  scope = 'hand',
+  deal = false,
+}: HandProps) {
   const sorted = sortHand(cards)
+  const reduce = useReducedMotion()
+  // A lift is quick; the reflow after cards leave is slower. The slower value
+  // lasts until the next tap.
+  const [layout, setLayout] = useState<{ count: number; ms: number }>({
+    count: sorted.length,
+    ms: motionMs.fast,
+  })
+  if (layout.count !== sorted.length) {
+    setLayout({ count: sorted.length, ms: motionMs.base })
+  }
   return (
     <div
       className="hand"
@@ -29,17 +55,37 @@ export default function Hand({ cards, selectedKeys, onToggle }: HandProps) {
           const key = cardKey(card)
           const selected = selectedKeys.has(key)
           return (
-            <button
+            <motion.button
               key={key}
+              layout
+              layoutId={`${scope}-card-${key}`}
+              transition={{
+                layout: { duration: layout.ms / 1000, ease: 'easeOut' },
+              }}
               type="button"
               className="hand-card"
               style={{ '--i': index } as CSSProperties}
               aria-pressed={selected}
               aria-label={cardLabel(card)}
-              onClick={() => onToggle(card)}
+              onClick={() => {
+                if (layout.ms !== motionMs.fast) {
+                  setLayout({ count: layout.count, ms: motionMs.fast })
+                }
+                onToggle(card)
+              }}
             >
-              <PlayingCard card={card} selected={selected} />
-            </button>
+              <motion.div
+                initial={deal ? { y: '110%', opacity: 0 } : false}
+                animate={{ y: 0, opacity: 1 }}
+                transition={{
+                  duration: (reduce ? motionMs.fast : motionMs.base) / 1000,
+                  delay: reduce ? 0 : index * dealStaggerS,
+                  ease: 'easeOut',
+                }}
+              >
+                <PlayingCard card={card} selected={selected} />
+              </motion.div>
+            </motion.button>
           )
         })}
       </div>

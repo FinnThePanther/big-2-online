@@ -1,8 +1,8 @@
 /* One flat row of absolutely placed slots. The hand is a size container so its
    width (cqw) sizes the cards; .hand-row reserves the lift headroom above the
-   cards, so selecting never changes its height. */
+   cards, so selecting never changes its height. Motion animates the translate
+   changes below through its layout projection, so no CSS transition is set. */
 .hand {
-  --hand-motion-duration: 120ms; /* Placeholder; DEV-94 owns the final value. */
   --hand-visible: 0.36;
   container-type: inline-size;
 }
@@ -38,7 +38,6 @@
   background: none;
   touch-action: manipulation;
   translate: calc(var(--hand-start) + var(--i) * var(--hand-step)) 0;
-  transition: translate var(--hand-motion-duration) ease-out;
 }
 
 .hand-card[aria-pressed='true'] {
@@ -51,10 +50,4 @@
   z-index: 1;
   outline: 3px solid #1d5fd1;
   outline-offset: 2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .hand-card {
-    transition: none;
-  }
 }

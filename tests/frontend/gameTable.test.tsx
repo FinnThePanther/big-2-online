@@ -119,6 +119,77 @@ describe("GameTable", () => {
     expect(faceUp.sort()).toEqual([...hand, ...trick].map(cardLabel).sort());
   });
 
+  it("keeps only the latest hand and trick tappable or exposed when a newer state lands mid-transition", () => {
+    // Bob (the local seat) played the pair; Cy, Dee and Ann passed, so Ann's
+    // pass ends the trick and Bob leads. Bob then plays a single before any
+    // timer could finish the exit of the first trick.
+    const prev: GameState = {
+      ...game,
+      turn: 0,
+      last_player: 1,
+      passed: [false, false, true, true],
+      pass_count: 2,
+    };
+    const reset: GameState = {
+      ...prev,
+      game_revision: 10,
+      turn: 1,
+      current_play: { type: 0, cards: [] },
+      passed: [false, false, false, false],
+      pass_count: 0,
+    };
+    const latest: GameState = {
+      ...reset,
+      game_revision: 11,
+      hand: [c(1, 1), c(13, 4)],
+      hand_counts: [12, 2, 7, 1],
+      turn: 2,
+      current_play: { type: 1, cards: [c(10, 3)] },
+    };
+    const props = { members, client: fakeClient(prev).client };
+    const view = render(<GameTable game={prev} {...props} />);
+
+    // Straight after the reset, the old trick is only an inert exit copy. The
+    // exit animation cannot finish in jsdom, so no timer is needed here.
+    view.rerender(<GameTable game={reset} {...props} />);
+    for (const card of trick) {
+      const name = cardLabel(card);
+      expect(screen.queryAllByRole("img", { name })).toEqual([]);
+      const copies = screen.queryAllByRole("img", { name, hidden: true });
+      expect(copies.length).toBeGreaterThan(0);
+      for (const image of copies) {
+        const copy = image.closest<HTMLElement>(".trick-card")!;
+        expect(copy.getAttribute("aria-hidden")).toBe("true");
+        expect(copy.style.pointerEvents).toBe("none");
+      }
+    }
+
+    // A newer state ends every copy at once and leaves only the latest cards.
+    view.rerender(<GameTable game={latest} {...props} />);
+    for (const card of trick) {
+      expect(
+        screen.queryAllByRole("img", { name: cardLabel(card), hidden: true }),
+      ).toEqual([]);
+    }
+    const label = (image: HTMLElement) => image.getAttribute("aria-label");
+    expect(screen.getAllByRole("img").map(label).sort()).toEqual(
+      [...latest.hand, ...latest.current_play.cards].map(cardLabel).sort(),
+    );
+    expect(
+      screen
+        .getAllByRole("button")
+        .filter((button) => button.hasAttribute("aria-pressed")),
+    ).toHaveLength(latest.hand.length);
+    for (const card of latest.hand) {
+      expect(
+        screen.getByRole("button", { name: cardLabel(card) }),
+      ).toBeTruthy();
+    }
+    expect(
+      screen.queryByRole("button", { name: cardLabel(c(10, 3)) }),
+    ).toBeNull();
+  });
+
   describe("play and pass controls", () => {
     // Local seat 1 holds the turn. The hand is dealt out of order so a send in
     // selection order would differ from hand sort order.
