@@ -63,6 +63,7 @@ function fakeClient(initial: GameState) {
   const client: GameClient = {
     connect() {},
     close() {},
+    reconnectNow() {},
     send(command) {
       sent.push(command);
       return `cmd-${sent.length}`;
@@ -81,13 +82,27 @@ function fakeClient(initial: GameState) {
   return { client, sent, emit };
 }
 
-function renderTable(overrides: Partial<GameState> = {}) {
+function renderTable(overrides: Partial<GameState> = {}, connected = true) {
   const current = { ...game, ...overrides };
   const fake = fakeClient(current);
   const view = render(
-    <GameTable game={current} members={members} client={fake.client} />,
+    <GameTable
+      game={current}
+      members={members}
+      client={fake.client}
+      connected={connected}
+    />,
   );
-  return { ...fake, unmount: view.unmount };
+  const rerender = (next: boolean) =>
+    view.rerender(
+      <GameTable
+        game={current}
+        members={members}
+        client={fake.client}
+        connected={next}
+      />,
+    );
+  return { ...fake, unmount: view.unmount, rerender };
 }
 
 describe("GameTable", () => {
@@ -97,6 +112,7 @@ describe("GameTable", () => {
         game={game}
         members={members}
         client={fakeClient(game).client}
+        connected
       />,
     );
 
@@ -146,7 +162,7 @@ describe("GameTable", () => {
       turn: 2,
       current_play: { type: 1, cards: [c(10, 3)] },
     };
-    const props = { members, client: fakeClient(prev).client };
+    const props = { members, client: fakeClient(prev).client, connected: true };
     const view = render(<GameTable game={prev} {...props} />);
 
     // Straight after the reset, the old trick is only an inert exit copy. The
@@ -273,6 +289,58 @@ describe("GameTable", () => {
       expect(sent).toHaveLength(2);
       expect(sent[1]).toEqual(sent[0]);
     });
+
+    it("disables Play and Pass while not connected but keeps card selection working and kept across the reconnect", async () => {
+      const user = userEvent.setup();
+      const { sent, rerender } = renderTable(myTurn);
+      await user.click(card(c(10, 3)));
+      expect(button("Play").disabled).toBe(false);
+      expect(button("Pass").disabled).toBe(false);
+
+      rerender(false);
+
+      expect(button("Play").disabled).toBe(true);
+      expect(button("Pass").disabled).toBe(true);
+      await user.click(button("Play"));
+      expect(pressed(c(10, 3))).toBe("true");
+      await user.click(card(c(1, 1)));
+      expect(pressed(c(1, 1))).toBe("true");
+      expect(sent).toEqual([]);
+
+      rerender(true);
+
+      expect(button("Play").disabled).toBe(false);
+      expect(button("Pass").disabled).toBe(false);
+      expect(pressed(c(10, 3))).toBe("true");
+      expect(pressed(c(1, 1))).toBe("true");
+    });
+
+    // The connected case is the control: it proves the notice can appear here.
+    it.each([
+      [true, true],
+      [false, false],
+    ])(
+      "with connected %s, shows the 10s waiting notice: %s",
+      (connected, shown) => {
+        vi.useFakeTimers();
+        try {
+          const { rerender } = renderTable(myTurn);
+          act(() => card(c(10, 3)).click());
+          act(() => button("Play").click());
+          rerender(connected);
+
+          act(() => {
+            vi.advanceTimersByTime(10_000);
+          });
+
+          expect(!!screen.queryByText(/Still waiting for the server/)).toBe(
+            shown,
+          );
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
   });
 });
 
@@ -299,7 +367,12 @@ describe("GameTable rematch", () => {
   function renderCompleted() {
     const fake = fakeClient(done);
     const view = render(
-      <GameTable game={done} members={unready} client={fake.client} />,
+      <GameTable
+        game={done}
+        members={unready}
+        client={fake.client}
+        connected
+      />,
     );
     const deliver = (
       type: "room_updated" | "game_started",
@@ -321,7 +394,12 @@ describe("GameTable rematch", () => {
         },
       });
       view.rerender(
-        <GameTable game={next} members={nextMembers} client={fake.client} />,
+        <GameTable
+          game={next}
+          members={nextMembers}
+          client={fake.client}
+          connected
+        />,
       );
     };
     return { ...fake, deliver };
@@ -427,5 +505,19 @@ describe("GameTable rematch", () => {
     expect(button("Rematch").disabled).toBe(false);
     act(() => button("Rematch").click());
     expect(sent).toHaveLength(2);
+  });
+
+  it("disables Rematch while not connected and enables it again on reconnect", () => {
+    const fake = fakeClient(done);
+    const props = { game: done, members: unready, client: fake.client };
+    const view = render(<GameTable {...props} connected={false} />);
+
+    expect(button("Rematch").disabled).toBe(true);
+    act(() => button("Rematch").click());
+    expect(fake.sent).toEqual([]);
+
+    view.rerender(<GameTable {...props} connected />);
+
+    expect(button("Rematch").disabled).toBe(false);
   });
 });

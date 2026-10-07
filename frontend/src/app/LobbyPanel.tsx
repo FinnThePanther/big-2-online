@@ -10,19 +10,23 @@ import {
 } from '../protocol/types'
 import type { RoomState } from '../protocol/types'
 
-// Lobby commands are never retried automatically: a result that never arrives
-// leaves the controls disabled until the connection closes.
+// A lobby command with no result keeps the controls disabled. The client
+// re-sends it after a reconnect, and the controls stay disabled until its
+// result arrives or the connection closes. They are also disabled whenever the
+// client is not connected.
 export default function LobbyPanel({
   client,
   room,
+  connected,
 }: {
   client: GameClient
   room: RoomState
+  connected: boolean
 }) {
   const [state, dispatch] = useReducer(commandReducer, initialCommandState)
   const [confirmingLeave, setConfirmingLeave] = useState(false)
   const view = lobbyView(room)
-  const busy = state.pending !== null
+  const locked = state.pending !== null || !connected
 
   useEffect(
     () =>
@@ -78,7 +82,7 @@ export default function LobbyPanel({
             <input
               type="checkbox"
               checked={view.allowTriplets}
-              disabled={busy}
+              disabled={locked}
               onChange={(event) => {
                 const checked = event.currentTarget.checked
                 send((expected) => ({
@@ -103,7 +107,7 @@ export default function LobbyPanel({
       <div className="actions">
         <button
           type="button"
-          disabled={busy}
+          disabled={locked}
           onClick={() =>
             send((expected) => ({
               type: TypeSetReady,
@@ -117,7 +121,7 @@ export default function LobbyPanel({
         {view.isHost && (
           <button
             type="button"
-            disabled={busy || !view.canStart}
+            disabled={locked || !view.canStart}
             onClick={() =>
               send((expected) => ({
                 type: TypeStartGame,
@@ -132,7 +136,7 @@ export default function LobbyPanel({
           <button
             type="button"
             className="secondary"
-            disabled={busy}
+            disabled={locked}
             onClick={() => {
               dispatch({ kind: 'interact' })
               setConfirmingLeave(true)
@@ -149,7 +153,7 @@ export default function LobbyPanel({
           <div className="actions">
             <button
               type="button"
-              disabled={busy}
+              disabled={locked}
               onClick={() => {
                 setConfirmingLeave(false)
                 send((expected) => ({
@@ -163,7 +167,7 @@ export default function LobbyPanel({
             <button
               type="button"
               className="secondary"
-              disabled={busy}
+              disabled={locked}
               onClick={() => {
                 dispatch({ kind: 'interact' })
                 setConfirmingLeave(false)

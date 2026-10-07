@@ -1,6 +1,13 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import { closedView, shareUrl } from './flow'
 import LobbyPanel from './LobbyPanel'
+import ReconnectStrip from './ReconnectStrip'
 import { preloadCardImages } from '../cards/cards'
 import { createGameClient } from '../net/client'
 import type { GameClient } from '../net/client'
@@ -14,8 +21,8 @@ interface RoomScreenProps {
   onStartOver: () => void
 }
 
-// Owns one game client per connection attempt. Try again and Use here start a
-// new attempt; nothing reconnects automatically.
+// Owns one game client per connection. The client reconnects by itself after a
+// loss; Try again before the first connection and Use here start a new client.
 export default function RoomScreen({
   session,
   onMembershipEnded,
@@ -86,6 +93,31 @@ function RoomView({ client, session, onRetry, onStartOver }: RoomViewProps) {
         </section>
       )
     }
+    if (view === 'outdated') {
+      return (
+        <section className="panel">
+          <h2>App update needed</h2>
+          <p>This app is out of date. Reload to update.</p>
+          <div className="actions">
+            <button type="button" onClick={() => window.location.reload()}>
+              Reload
+            </button>
+          </div>
+        </section>
+      )
+    }
+    if (view === 'unavailable') {
+      return (
+        <section className="panel">
+          <h2>This game is no longer available</h2>
+          <div className="actions">
+            <button type="button" onClick={onStartOver}>
+              Start over
+            </button>
+          </div>
+        </section>
+      )
+    }
     if (view === 'reconnect') {
       return (
         <section className="panel">
@@ -104,22 +136,51 @@ function RoomView({ client, session, onRetry, onStartOver }: RoomViewProps) {
     return null
   }
 
-  if (snapshot.status !== 'ready' || snapshot.room === null) {
+  if (
+    (snapshot.status !== 'ready' && snapshot.status !== 'reconnecting') ||
+    snapshot.room === null
+  ) {
     return <ConnectionNote roomCode={session.room_code} />
   }
+  const connected = snapshot.status === 'ready'
+  const strip = (
+    <ReconnectStrip
+      onTryAgain={() => client.reconnectNow()}
+      onStartOver={onStartOver}
+    />
+  )
   if (snapshot.room.started && snapshot.room.game !== null) {
     return (
       <GameTable
         game={snapshot.room.game}
         members={snapshot.room.members}
         client={client}
+        connected={connected}
+        connectionNotice={strip}
       />
     )
   }
-  return <InRoom client={client} room={snapshot.room} />
+  return (
+    <InRoom
+      client={client}
+      room={snapshot.room}
+      connected={connected}
+      strip={strip}
+    />
+  )
 }
 
-function InRoom({ client, room }: { client: GameClient; room: RoomState }) {
+function InRoom({
+  client,
+  room,
+  connected,
+  strip,
+}: {
+  client: GameClient
+  room: RoomState
+  connected: boolean
+  strip: ReactNode
+}) {
   const roomCode = room.room_code
   const link = shareUrl(window.location.origin, roomCode)
   const linkField = useRef<HTMLInputElement>(null)
@@ -140,7 +201,7 @@ function InRoom({ client, room }: { client: GameClient; room: RoomState }) {
       <h2>
         Room <span className="room-code">{roomCode}</span>
       </h2>
-      <p role="status">Connection: Connected</p>
+      {connected ? <p role="status">Connection: Connected</p> : strip}
       <label className="field">
         Share link
         <input
@@ -157,7 +218,7 @@ function InRoom({ client, room }: { client: GameClient; room: RoomState }) {
         </button>
       </div>
       {copyNote !== '' && <p role="status">{copyNote}</p>}
-      <LobbyPanel client={client} room={room} />
+      <LobbyPanel client={client} room={room} connected={connected} />
     </section>
   )
 }

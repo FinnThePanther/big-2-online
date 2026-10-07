@@ -162,6 +162,7 @@ export function createPreviewClient(
 
   const client: GameClient = {
     connect() {},
+    reconnectNow() {},
     close() {},
     send(command) {
       sent.push(command)

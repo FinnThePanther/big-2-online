@@ -241,3 +241,21 @@ button:disabled {
 .app-shell:has(.game-table) .app-header {
   display: none;
 }
+
+.reconnect-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #7a4a00;
+  border-radius: 0.5rem;
+  color: #7a4a00;
+  background: #fff;
+}
+
+.reconnect-strip p {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}

@@ -344,7 +344,7 @@ function PreviewBoard({
 
   return (
     <>
-      <GameTable game={game} members={room.members} client={client} />
+      <GameTable game={game} members={room.members} client={client} connected />
       <div style={{ ...corner, right: 0, alignItems: 'flex-end' }}>
         <details style={panel} data-preview-controls>
           <summary>Answers</summary>

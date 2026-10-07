@@ -44,7 +44,8 @@ export function decideStartup(
   return { kind: 'conflict', session: stored, roomCode: linkRoom }
 }
 
-export type ClosedView = 'ended' | 'replaced' | 'reconnect'
+export type ClosedView =
+  'ended' | 'replaced' | 'outdated' | 'unavailable' | 'reconnect'
 
 export function closedView(close: CloseInfo): ClosedView {
   switch (close.reason) {
@@ -52,6 +53,10 @@ export function closedView(close: CloseInfo): ClosedView {
       return 'ended'
     case 'replaced':
       return 'replaced'
+    case 'incompatible':
+      return 'outdated'
+    case 'session_rejected':
+      return 'unavailable'
     default:
       return 'reconnect'
   }

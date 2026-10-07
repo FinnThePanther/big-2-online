@@ -9,6 +9,7 @@ import {
   TypeRoomUpdated,
   TypeStateSnapshot,
   TypeStateUpdated,
+  TypeSyncState,
   Version,
 } from '../protocol/types'
 import type {
@@ -18,8 +19,10 @@ import type {
   ServerEvent,
 } from '../protocol/types'
 
+// 'reconnecting' covers every attempt after the client has been ready once:
+// waiting, opening and authenticating. The room stays the last authoritative one.
 export type ConnectionStatus =
-  'idle' | 'connecting' | 'authenticating' | 'ready' | 'closed'
+  'idle' | 'connecting' | 'authenticating' | 'ready' | 'reconnecting' | 'closed'
 
 export type CloseReason =
   | 'left'
@@ -58,10 +61,21 @@ type WithoutEnvelopeIDs<C> = C extends AuthenticateCommand
   : Omit<C, 'version' | 'command_id'>
 export type OutgoingCommand = WithoutEnvelopeIDs<ClientCommand>
 
+export type LifecycleTrigger = 'visible' | 'online' | 'pageshow'
+
+// The page events that make a connection worth checking or retrying now.
+export interface PageLifecycle {
+  visible(): boolean
+  subscribe(listener: (trigger: LifecycleTrigger) => void): () => void
+}
+
 export interface ClientOptions {
   sessionToken: string
   url?: string
   createSocket?: (url: string) => WebSocketLike
+  lifecycle?: PageLifecycle
+  // Used only for retry jitter.
+  random?: () => number
   onInvalidMessage?: (problem: string) => void
   onMembershipEnded?: () => void
 }
@@ -71,10 +85,15 @@ export interface GameClient {
   send(command: OutgoingCommand): string | null
   subscribe(listener: (event: ServerEvent | null) => void): () => void
   getSnapshot(): ClientSnapshot
+  // Starts an attempt now while reconnecting; otherwise does nothing.
+  reconnectNow(): void
   close(): void
 }
 
 const NormalClosure = 1000
+const RetryBaseMs = [500, 1000, 2000, 4000, 8000, 10000]
+const ProbeTimeoutMs = 5000
+const UnansweredMs = 5000
 
 const stateEventTypes: ReadonlySet<string> = new Set([
   TypeStateSnapshot,
@@ -152,16 +171,53 @@ function parseServerEvent(
   return { event: frame as unknown as ServerEvent }
 }
 
+function browserLifecycle(): PageLifecycle {
+  return {
+    visible: () => document.visibilityState !== 'hidden',
+    subscribe(listener) {
+      const onVisibility = () => {
+        if (document.visibilityState !== 'hidden') {
+          listener('visible')
+        }
+      }
+      const onOnline = () => listener('online')
+      const onPageShow = () => listener('pageshow')
+      document.addEventListener('visibilitychange', onVisibility)
+      window.addEventListener('online', onOnline)
+      window.addEventListener('pageshow', onPageShow)
+      return () => {
+        document.removeEventListener('visibilitychange', onVisibility)
+        window.removeEventListener('online', onOnline)
+        window.removeEventListener('pageshow', onPageShow)
+      }
+    },
+  }
+}
+
+type Timer = ReturnType<typeof setTimeout>
+
 export function createGameClient(options: ClientOptions): GameClient {
+  const lifecycle = options.lifecycle ?? browserLifecycle()
+  const random = options.random ?? Math.random
   const listeners = new Set<(event: ServerEvent | null) => void>()
   const leaveIDs = new Set<string>()
+  // Mutation frames with no result yet, by command ID, in send order. They are
+  // re-sent unchanged after a reconnect.
+  const unanswered = new Map<string, { frame: string; timer: Timer | null }>()
   let snapshot: ClientSnapshot = { status: 'idle', room: null, close: null }
   let socket: WebSocketLike | null = null
+  let started = false
   let authID = ''
   let authAccepted = false
   let stateReceived = false
   let clientClosing = false
   let membershipEnded = false
+  let everReady = false
+  let rejectedSinceReady = false
+  let attempts = 0
+  let retryTimer: Timer | null = null
+  let probeTimer: Timer | null = null
+  let unsubscribeLifecycle: (() => void) | null = null
 
   function notify(event: ServerEvent | null) {
     for (const listener of [...listeners]) {
@@ -185,6 +241,143 @@ export function createGameClient(options: ClientOptions): GameClient {
     }
   }
 
+  function clearTimer(timer: Timer | null) {
+    if (timer !== null) {
+      clearTimeout(timer)
+    }
+  }
+
+  function stopLiveTimers() {
+    clearTimer(probeTimer)
+    probeTimer = null
+    for (const entry of unanswered.values()) {
+      clearTimer(entry.timer)
+      entry.timer = null
+    }
+  }
+
+  // Only the current socket's events matter, so a socket the client gives up
+  // on is detached before it is closed.
+  function dropSocket(closeIt: boolean) {
+    if (socket === null) {
+      return
+    }
+    const old = socket
+    socket = null
+    old.onopen = null
+    old.onmessage = null
+    old.onclose = null
+    old.onerror = null
+    if (closeIt) {
+      old.close(NormalClosure)
+    }
+  }
+
+  function terminate(info: CloseInfo) {
+    clearTimer(retryTimer)
+    retryTimer = null
+    stopLiveTimers()
+    unsubscribeLifecycle?.()
+    unsubscribeLifecycle = null
+    setStatus('closed', info)
+  }
+
+  function armUnanswered(commandID: string) {
+    const entry = unanswered.get(commandID)
+    if (entry === undefined) {
+      return
+    }
+    clearTimer(entry.timer)
+    entry.timer = setTimeout(probe, UnansweredMs)
+  }
+
+  // sync_state is side-effect free; any frame back shows the socket is alive.
+  function probe() {
+    if (snapshot.status !== 'ready' || socket === null || probeTimer !== null) {
+      return
+    }
+    const probeFrame = {
+      version: Version,
+      type: TypeSyncState,
+      command_id: crypto.randomUUID(),
+    }
+    socket.send(JSON.stringify(probeFrame))
+    probeTimer = setTimeout(() => {
+      probeTimer = null
+      beginReconnect(true)
+    }, ProbeTimeoutMs)
+  }
+
+  function startAttempt() {
+    clearTimer(retryTimer)
+    retryTimer = null
+    dropSocket(true)
+    authAccepted = false
+    stateReceived = false
+    const url = options.url ?? defaultSocketUrl(window.location)
+    // The browser WebSocket satisfies WebSocketLike; its handler parameter
+    // types are narrower than the interface's `unknown`.
+    const createSocket =
+      options.createSocket ??
+      ((target: string) => new WebSocket(target) as unknown as WebSocketLike)
+    const created = createSocket(url)
+    socket = created
+    created.onopen = handleOpen
+    created.onmessage = (event) => handleMessage(event.data)
+    created.onclose = (event) => handleClose(event.code)
+  }
+
+  // Waits 0.5 s, 1 s, 2 s, 4 s, 8 s, then 10 s, each with jitter. While the page
+  // is hidden nothing is scheduled; the next lifecycle trigger resumes.
+  function scheduleRetry() {
+    clearTimer(retryTimer)
+    retryTimer = null
+    if (!lifecycle.visible()) {
+      return
+    }
+    const base = RetryBaseMs[Math.min(attempts, RetryBaseMs.length - 1)]
+    attempts += 1
+    retryTimer = setTimeout(
+      () => {
+        retryTimer = null
+        if (lifecycle.visible()) {
+          startAttempt()
+        }
+      },
+      base * (0.8 + 0.4 * random()),
+    )
+  }
+
+  function attemptNow() {
+    attempts = 0
+    startAttempt()
+  }
+
+  function beginReconnect(immediate: boolean) {
+    dropSocket(true)
+    stopLiveTimers()
+    if (snapshot.status !== 'reconnecting') {
+      setStatus('reconnecting')
+    }
+    if (immediate && lifecycle.visible()) {
+      attemptNow()
+    } else {
+      scheduleRetry()
+    }
+  }
+
+  function handleLifecycle() {
+    if (snapshot.status === 'ready') {
+      probe()
+    } else if (
+      snapshot.status === 'reconnecting' &&
+      socket === null &&
+      lifecycle.visible()
+    ) {
+      attemptNow()
+    }
+  }
+
   function handleOpen() {
     authID = crypto.randomUUID()
     const authenticate: AuthenticateCommand = {
@@ -193,11 +386,15 @@ export function createGameClient(options: ClientOptions): GameClient {
       command_id: authID,
       session_token: options.sessionToken,
     }
-    setStatus('authenticating')
+    if (snapshot.status !== 'reconnecting') {
+      setStatus('authenticating')
+    }
     socket?.send(JSON.stringify(authenticate))
   }
 
   function handleMessage(data: unknown) {
+    clearTimer(probeTimer)
+    probeTimer = null
     const parsed = parseServerEvent(data)
     if ('problem' in parsed) {
       options.onInvalidMessage?.(parsed.problem)
@@ -214,6 +411,10 @@ export function createGameClient(options: ClientOptions): GameClient {
           endMembership()
         }
       }
+      if (event.command_id !== null) {
+        clearTimer(unanswered.get(event.command_id)?.timer ?? null)
+        unanswered.delete(event.command_id)
+      }
     } else {
       stateReceived = true
       if (
@@ -224,39 +425,58 @@ export function createGameClient(options: ClientOptions): GameClient {
       }
     }
 
-    if (snapshot.status === 'authenticating' && authAccepted && stateReceived) {
+    const becameReady =
+      (snapshot.status === 'authenticating' ||
+        snapshot.status === 'reconnecting') &&
+      authAccepted &&
+      stateReceived
+    if (becameReady) {
+      const resend = [...unanswered]
+      everReady = true
+      rejectedSinceReady = false
+      attempts = 0
       setStatus('ready')
+      notify(event)
+      // After the snapshot, so the server has authenticated this connection.
+      for (const [commandID, entry] of resend) {
+        socket?.send(entry.frame)
+        armUnanswered(commandID)
+      }
+      return
     }
     notify(event)
   }
 
   function handleClose(code: number) {
-    const info: CloseInfo = clientClosing
-      ? { code, reason: 'client_closed', retryable: false }
-      : { code, ...classifyClose(code) }
-    setStatus('closed', info)
-    if (code === NormalClosure && !clientClosing) {
+    if (clientClosing) {
+      terminate({ code, reason: 'client_closed', retryable: false })
+      return
+    }
+    const info = classifyClose(code)
+    const retry =
+      everReady && (info.retryable || (code === 4003 && !rejectedSinceReady))
+    if (retry) {
+      // Only an unbroken run of 4003 closes ends the session.
+      rejectedSinceReady = code === 4003
+      dropSocket(false)
+      beginReconnect(false)
+      return
+    }
+    terminate({ code, ...info })
+    if (code === NormalClosure) {
       endMembership()
     }
   }
 
   return {
     connect() {
-      if (socket !== null) {
+      if (started) {
         return
       }
-      const url = options.url ?? defaultSocketUrl(window.location)
-      // The browser WebSocket satisfies WebSocketLike; its handler parameter
-      // types are narrower than the interface's `unknown`.
-      const createSocket =
-        options.createSocket ??
-        ((target: string) => new WebSocket(target) as unknown as WebSocketLike)
-      const created = createSocket(url)
-      socket = created
+      started = true
+      unsubscribeLifecycle = lifecycle.subscribe(handleLifecycle)
+      startAttempt()
       setStatus('connecting')
-      created.onopen = handleOpen
-      created.onmessage = (event) => handleMessage(event.data)
-      created.onclose = (event) => handleClose(event.code)
     },
     send(command) {
       if (clientClosing || snapshot.status !== 'ready' || socket === null) {
@@ -266,9 +486,16 @@ export function createGameClient(options: ClientOptions): GameClient {
       if (command.type === TypeLeaveRoom) {
         leaveIDs.add(commandID)
       }
-      socket.send(
-        JSON.stringify({ ...command, version: Version, command_id: commandID }),
-      )
+      const frame = JSON.stringify({
+        ...command,
+        version: Version,
+        command_id: commandID,
+      })
+      socket.send(frame)
+      if (command.type !== TypeSyncState) {
+        unanswered.set(commandID, { frame, timer: null })
+        armUnanswered(commandID)
+      }
       return commandID
     },
     subscribe(listener) {
@@ -280,9 +507,27 @@ export function createGameClient(options: ClientOptions): GameClient {
     getSnapshot() {
       return snapshot
     },
+    reconnectNow() {
+      if (snapshot.status === 'reconnecting') {
+        attemptNow()
+      }
+    },
     close() {
+      if (snapshot.status === 'reconnecting') {
+        dropSocket(true)
+        terminate({
+          code: NormalClosure,
+          reason: 'client_closed',
+          retryable: false,
+        })
+        return
+      }
       if (socket !== null) {
         clientClosing = true
+        clearTimer(retryTimer)
+        stopLiveTimers()
+        unsubscribeLifecycle?.()
+        unsubscribeLifecycle = null
         socket.close(NormalClosure)
       }
     },
