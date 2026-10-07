@@ -100,7 +100,10 @@ describe("closedView", () => {
   it.each([
     [1000, "ended"],
     [4001, "replaced"],
-    [4003, "reconnect"],
+    [4002, "outdated"],
+    [4003, "unavailable"],
+    [1001, "reconnect"],
+    [1013, "reconnect"],
     [1006, "reconnect"],
   ])("close %d shows %s", (code, expected) => {
     expect(closedView({ code, ...classifyClose(code) })).toBe(expected);

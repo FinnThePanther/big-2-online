@@ -283,7 +283,27 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  height: var(--action-h);
+  /* Grows only when the reconnect notice adds its buttons. */
+  min-height: var(--action-h);
+}
+
+/* The reconnect notice takes the feedback line's place: the same two lines
+   tall until it escalates, and unframed because the board is the context. */
+.table-actions .reconnect-strip {
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  min-height: calc(2 * var(--feedback-line-h));
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: center;
+}
+
+.table-actions .reconnect-strip p {
+  font-size: 0.875rem;
+  line-height: var(--feedback-line-h);
 }
 
 /* Always present and two lines tall, so a message never shifts the board. The

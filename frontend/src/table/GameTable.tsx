@@ -29,6 +29,10 @@ interface GameTableProps {
   game: GameState
   members: readonly Member[]
   client: GameClient
+  // False while the client reconnects: the board stays, but nothing can be sent.
+  connected: boolean
+  // Shown in place of the action feedback while not connected.
+  connectionNotice?: ReactNode
 }
 
 // Where a card can come from or go to: an opponent seat's card back, or the
@@ -42,7 +46,13 @@ const enterMs = (reduce: boolean | null) =>
 
 // The whole started-game screen. Seat and trick geometry is fixed by
 // GameTable.css so no game state moves anything.
-export default function GameTable({ game, members, client }: GameTableProps) {
+export default function GameTable({
+  game,
+  members,
+  client,
+  connected,
+  connectionNotice,
+}: GameTableProps) {
   // The previous state is stored during render, not read from a mutated ref.
   // `epoch` changes whenever motion must end at once (a snap, or the page
   // returning to the foreground): the motion containers remount and every
@@ -117,6 +127,8 @@ export default function GameTable({ game, members, client }: GameTableProps) {
     selectedCards.length,
     pending !== null,
   )
+  const feedbackShown =
+    feedback !== null && !(!connected && feedback.group === 'not_sent')
   const seat = (position: OpponentSeat['position']) =>
     model.opponents.find((opponent) => opponent.position === position)!
   const placeOf = (seatIndex: number): Place | null =>
@@ -209,18 +221,24 @@ export default function GameTable({ game, members, client }: GameTableProps) {
             </div>
           </div>
           <div className="table-actions" aria-busy={pending !== null}>
-            <p
-              className="action-feedback"
-              role="alert"
-              data-group={feedback?.group}
-            >
-              {feedback !== null && (
-                <>
-                  <FeedbackIcon group={feedback.group} />
-                  <span className="action-feedback-text">{feedback.text}</span>
-                </>
-              )}
-            </p>
+            {!connected && connectionNotice ? (
+              connectionNotice
+            ) : (
+              <p
+                className="action-feedback"
+                role="alert"
+                data-group={feedbackShown ? feedback.group : undefined}
+              >
+                {feedbackShown && (
+                  <>
+                    <FeedbackIcon group={feedback.group} />
+                    <span className="action-feedback-text">
+                      {feedback.text}
+                    </span>
+                  </>
+                )}
+              </p>
+            )}
             <div className="action-row">
               {game.complete ? (
                 <ActionButton
@@ -228,7 +246,7 @@ export default function GameTable({ game, members, client }: GameTableProps) {
                   busyLabel={'Waiting\u2026'}
                   busy={!model.self.ready && pending?.action === 'rematch'}
                   className={model.self.ready ? 'rematch ready' : 'rematch'}
-                  disabled={model.self.ready || pending !== null}
+                  disabled={model.self.ready || pending !== null || !connected}
                   onClick={() => submit('rematch', [])}
                 />
               ) : (
@@ -238,14 +256,14 @@ export default function GameTable({ game, members, client }: GameTableProps) {
                     busyLabel={'Passing\u2026'}
                     busy={pending?.action === 'pass'}
                     className="secondary"
-                    disabled={!canPass}
+                    disabled={!canPass || !connected}
                     onClick={() => submit('pass', [])}
                   />
                   <ActionButton
                     label="Play"
                     busyLabel={'Playing\u2026'}
                     busy={pending?.action === 'play'}
-                    disabled={!canPlay}
+                    disabled={!canPlay || !connected}
                     onClick={() => submit('play', selectedCards)}
                   />
                 </>

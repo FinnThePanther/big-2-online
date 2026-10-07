@@ -432,6 +432,65 @@ func TestGameMutationsResetCompleteAndRecoverWithoutPrivateLeaks(t *testing.T) {
 	p.unchanged(t) // Also proves winning play emitted only game_completed.
 }
 
+// DEV-98: a disconnected turn player stalls the game. Presence is the only
+// thing that changes; nobody is skipped, and the player resumes on return.
+func TestDisconnectedTurnPlayerStallsTheGameUntilTheyReturnAndPlay(t *testing.T) {
+	deck, hands, plays := winningDeck()
+	m := rooms.New(rooms.Options{NewDeck: func() ([]cards.Card, error) { return deck, nil }})
+	sessions := readySessions(t, m, 4)
+	url := serve(t, m, live.Options{})
+	p := connectCommands(t, m, sessions, url)
+	p.hands = hands
+	p.mutate(t, 0, "start_game", roomFields(p.states[0].RoomRevision, ""), "game_started")
+	if p.states[0].Game.Turn != 0 {
+		t.Fatalf("seat 0 should hold the turn, got %d", p.states[0].Game.Turn)
+	}
+
+	before, own := p.states[1], p.states[0]
+	p.clients[0].Close()
+	p.clients[0] = nil
+	for i := 1; i < 4; i++ {
+		state, encoded := event(t, p.clients[i], "room_updated")
+		p.inspect(t, i, state, encoded)
+		if state.Members[0].Connected || state.RoomRevision != before.RoomRevision+1 ||
+			!reflect.DeepEqual(state.Game, p.states[i].Game) {
+			t.Fatalf("disconnect changed more than presence: %+v", state)
+		}
+		p.states[i] = state
+	}
+
+	// The game waits: no skip, no auto-pass, and nobody else may act.
+	otherCard, err := json.Marshal([]protocol.Card{hands[1][0]})
+	must(t, err)
+	p.reject(t, 1, "pass", gameFields(p.states[1], ""), protocol.ErrNotYourTurn, false)
+	p.reject(t, 1, "play", gameFields(p.states[1], `,"cards":`+string(otherCard)), protocol.ErrNotYourTurn, false)
+
+	// Returning restores the same private game and presence, then play resumes.
+	returned := dial(t, url, nil)
+	state, encoded := authenticate(t, returned, sessions[0].Token)
+	if !state.Members[0].Connected || !reflect.DeepEqual(state.Game, own.Game) {
+		t.Fatalf("reconnect did not restore the unchanged game: %+v", state)
+	}
+	p.clients[0], p.states[0] = returned, state
+	p.inspect(t, 0, state, encoded)
+	for i := 1; i < 4; i++ {
+		p.states[i], _ = event(t, p.clients[i], "room_updated")
+		if !p.states[i].Members[0].Connected {
+			t.Fatal("others were not told the player is back")
+		}
+	}
+	p.unchanged(t)
+
+	encodedPlay, err := json.Marshal(plays[0])
+	must(t, err)
+	p.public = slices.Clone(plays[0])
+	p.hands[0] = p.hands[0][len(plays[0]):]
+	p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encodedPlay)), "state_updated")
+	if g := p.states[1].Game; g.Turn != 1 || g.GameRevision != before.Game.GameRevision+1 {
+		t.Fatalf("game did not continue after the player returned: %+v", g)
+	}
+}
+
 func TestRematchFromCompletionStartsFreshPrivateGameOnTheFourthReady(t *testing.T) {
 	deck, hands, plays := winningDeck()
 	// The rematch deck gives every seat the next seat's old hand: hand-checked,
