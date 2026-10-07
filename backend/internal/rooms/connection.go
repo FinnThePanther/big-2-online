@@ -90,6 +90,9 @@ func (m *Manager) DisconnectSession(connection Connection) (bool, error) {
 	delete(r.connections, connection.playerID)
 	r.members[index].Connected = false
 	r.revision++
+	if !r.anyConnected() {
+		r.idleSince = m.options.Now()
+	}
 	return true, nil
 }
 

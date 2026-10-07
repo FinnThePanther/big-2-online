@@ -123,6 +123,7 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 
 	// Lobby slices must not alias authority while preparing a candidate. Game
 	// transitions are pure; connection ownership changes only at final commit.
+	wasConnected := r.anyConnected()
 	candidate := *r
 	candidate.members = slices.Clone(r.members)
 	switch command.Kind {
@@ -158,6 +159,9 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 	result.Changed = true
 	result.Left = command.Kind == LeaveRoom
 	if result.Left {
+		if wasConnected && !candidate.anyConnected() {
+			candidate.idleSince = m.options.Now()
+		}
 		m.revokeSessions(r, connection.playerID)
 		delete(r.connections, connection.playerID)
 	}
