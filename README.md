@@ -46,10 +46,12 @@ Run all required checks from the repository root:
 make verify
 ```
 
+`make verify` runs lint, tests, the protocol contract check, TypeScript checks, the production frontend build, and `make backend-build`, which writes a static production server binary to `backend/bin/server` (ignored by git). CI runs `make verify` on pull requests and pushes to `main`; any failing step fails the workflow.
+
 Put new tests below `tests/`. Put backend tests below `tests/backend/` and frontend tests below `tests/frontend/`. Run every test from the repository root with:
 
 ```sh
 make test
 ```
 
-The backend Go module command only tests packages under `backend/`; `make test` also runs the tests in `tests/`, including the frontend tests.
+The backend Go module command only tests packages under `backend/`; `make test` also runs the tests in `tests/`, including the frontend tests. Go tests run with the race detector (`-race`), which needs cgo and a C compiler.
