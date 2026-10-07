@@ -28,6 +28,7 @@ const (
 	TypeStartGame      = "start_game"
 	TypePlay           = "play"
 	TypePass           = "pass"
+	TypeRequestRematch = "request_rematch"
 	TypeSyncState      = "sync_state"
 	TypeSessionCreated = "session_created"
 	TypeCommandResult  = "command_result"
@@ -55,6 +56,7 @@ const (
 	ErrRoomNotReady       ErrorCode = "room_not_ready"
 	ErrGameNotStarted     ErrorCode = "game_not_started"
 	ErrGameComplete       ErrorCode = "game_complete"
+	ErrGameNotComplete    ErrorCode = "game_not_complete"
 	ErrNotYourTurn        ErrorCode = "not_your_turn"
 	ErrInvalidPlay        ErrorCode = "invalid_play"
 	ErrInvalidPass        ErrorCode = "invalid_pass"
@@ -131,6 +133,12 @@ type PlayCommand struct {
 }
 
 type PassCommand = GameCommand
+
+type RequestRematchCommand struct {
+	Command
+	GameID string `json:"game_id"`
+}
+
 type SyncStateCommand = Command
 
 type RegistrationResponse struct {

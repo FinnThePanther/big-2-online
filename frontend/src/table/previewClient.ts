@@ -30,6 +30,10 @@ export interface PreviewClient {
   opponent: (action: OpponentAction) => void
   burst: () => void
   jump: () => void
+  // Completed game: an opponent asks for a rematch, or drops or rejoins. The
+  // last of the four to be ready starts the next game, as the server does.
+  readyOpponent: (seat: number) => void
+  toggleOffline: (seat: number) => void
 }
 
 // Delay between an accepted result and its state, like a real round trip.
@@ -56,6 +60,7 @@ export function createPreviewClient(
   const listeners = new Set<(event: ServerEvent | null) => void>()
   const sent: OutgoingCommand[] = []
   const ids: string[] = []
+  let rematches = 0
   const game = () => room.game!
   // Cards already on the table, which opponents must not play again.
   const used = new Set(game().current_play.cards.map(key))
@@ -104,6 +109,57 @@ export function createPreviewClient(
     })
   }
 
+  function setMembers(change: (member: Member, seat: number) => Member) {
+    emit({
+      version: 1,
+      type: 'room_updated',
+      state: {
+        ...room,
+        room_revision: room.room_revision + 1,
+        members: room.members.map(change),
+      },
+    })
+  }
+
+  // Marks `seat` ready for a rematch; the fourth ready deals a fresh game for
+  // the same seats, with every flag cleared.
+  function ready(seat: number) {
+    if (room.members.every((member, i) => member.ready || i === seat)) {
+      const current = game()
+      used.clear()
+      rematches += 1
+      emit({
+        version: 1,
+        type: 'game_started',
+        state: {
+          ...room,
+          room_revision: room.room_revision + 1,
+          members: room.members.map((member) => ({ ...member, ready: false })),
+          game: {
+            ...current,
+            game_id: `preview-rematch-${rematches}`,
+            game_revision: 1,
+            // A different hand from the one just played.
+            hand: deck.filter((_, i) => i % 4 === rematches % 4),
+            hand_counts: [13, 13, 13, 13],
+            turn: current.seat,
+            current_play: { type: 0, cards: [] },
+            last_player: -1,
+            opening: true,
+            passed: [false, false, false, false],
+            pass_count: 0,
+            complete: false,
+            winner: -1,
+          },
+        },
+      })
+      return
+    }
+    setMembers((member, i) =>
+      i === seat ? { ...member, ready: true } : member,
+    )
+  }
+
   const client: GameClient = {
     connect() {},
     close() {},
@@ -136,6 +192,10 @@ export function createPreviewClient(
       const next = { ...current, game_revision: current.game_revision + 1 }
       emit(resultEvent(id, next.game_revision, 'stale_game_revision'))
       emitState(next, 'state_snapshot')
+    } else if (command.type === 'request_rematch') {
+      // Acceptance changes no game revision; the readiness arrives after it.
+      emit(resultEvent(id, current.game_revision, null))
+      setTimeout(() => ready(current.seat), stateDelayMs)
     } else {
       const cards = command.type === 'play' ? command.cards : null
       cards?.forEach((card) => used.add(key(card)))
@@ -210,7 +270,18 @@ export function createPreviewClient(
     )
   }
 
-  return { client, answer, opponent, burst, jump }
+  return {
+    client,
+    answer,
+    opponent,
+    burst,
+    jump,
+    readyOpponent: ready,
+    toggleOffline: (seat) =>
+      setMembers((member, i) =>
+        i === seat ? { ...member, connected: !member.connected } : member,
+      ),
+  }
 }
 
 const leadSizes = [1, 2, 5]

@@ -255,3 +255,34 @@ func TestConcurrentPlayRetainsExactlyOneTerminalTransition(t *testing.T) {
 		})
 	}
 }
+
+func TestRetainedRematchReplaysTheStartingCommandWithoutRepeating(t *testing.T) {
+	m := sessionManager()
+	sessions, claims := commandMembers(t, m, 4)
+	started := startGame(t, m, sessions, claims)
+	playToCompletion(t, m, sessions, claims, started.GameID)
+	for seat := 0; seat < 3; seat++ {
+		executeChanged(t, m, claims[seat], rooms.Command{Kind: rooms.RequestRematch, GameID: started.GameID}, sessions, true, 0)
+	}
+	cmd := rooms.Command{ID: historyID, Kind: rooms.RequestRematch, GameID: started.GameID}
+	first, err := m.Execute(claims[3], cmd)
+	must(t, err)
+	if !first.Changed || first.GameID == started.GameID || first.GameRevision != 1 {
+		t.Fatalf("fixture did not start a new game: %+v", first)
+	}
+	// The game has moved on; a replay must return the retained outcome, not
+	// game_mismatch/game_not_complete and not a second start.
+	irrelevant := cmd
+	irrelevant.ExpectedRoomRevision, irrelevant.ExpectedGameRevision, irrelevant.Ready = -99, 99, true
+	irrelevant.Cards = []cards.Card{{Rank: cards.Two, Suit: cards.Spades}}
+	retained(t, m, claims[3], cmd, first, nil)
+	retained(t, m, claims[3], irrelevant, first, nil)
+	conflict := cmd
+	conflict.GameID = first.GameID
+	before := view(t, m)
+	got, err := m.Execute(claims[3], conflict)
+	if !errors.Is(err, rooms.ErrCommandIDConflict) || got.Replay || got.Changed || !reflect.DeepEqual(view(t, m), before) {
+		t.Fatalf("same ID with a different game_id = %+v / %v, want an unchanged conflict", got, err)
+	}
+	retained(t, m, claims[3], cmd, first, nil)
+}

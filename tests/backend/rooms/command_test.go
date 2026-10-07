@@ -148,6 +148,12 @@ func TestExecuteGameChecksAndRevisionTransactions(t *testing.T) {
 	if started.GameID == "" || !view(t, m).Started {
 		t.Fatal("start did not initialize a game identity")
 	}
+	// readyAll above made every member ready; a started game must hold none of it.
+	for _, member := range view(t, m).Members {
+		if member.Ready {
+			t.Fatal("start left lobby readiness set; during a game ready means rematch only")
+		}
+	}
 	for seat, projection := range started.Views {
 		if projection.Game == nil || projection.Game.Seat != seat || len(projection.Game.Hand) != 13 || projection.Game.Hand[0] != (cards.Card{Rank: cards.Three, Suit: []cards.Suit{cards.Diamonds, cards.Clubs, cards.Hearts, cards.Spades}[seat]}) {
 			t.Fatalf("start did not deal fixed join-order seat %d", seat)
@@ -357,4 +363,108 @@ func TestExecuteSameRevisionCommitsOneCommand(t *testing.T) {
 	if accepted != 1 || stale != 1 || view(t, m).RoomRevision != before.RoomRevision+1 {
 		t.Fatalf("same-revision commands accepted/stale = %d/%d, revision = %d", accepted, stale, view(t, m).RoomRevision)
 	}
+}
+
+func startGame(t *testing.T, m *rooms.Manager, sessions []rooms.Session, claims []rooms.Connection) rooms.CommandResult {
+	t.Helper()
+	readyAll(t, m)
+	return executeChanged(t, m, claims[0], rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision}, sessions, true, 1)
+}
+
+// playToCompletion has seat 0 win by leading one diamond at a time while the
+// others pass, the same sequence as TestExecuteGameChecksAndRevisionTransactions.
+func playToCompletion(t *testing.T, m *rooms.Manager, sessions []rooms.Session, claims []rooms.Connection, gameID string) {
+	t.Helper()
+	command := func(kind rooms.CommandKind, selected ...cards.Card) rooms.Command {
+		return rooms.Command{Kind: kind, GameID: gameID, ExpectedGameRevision: view(t, m).GameRevision, Cards: selected}
+	}
+	for rankIndex, rank := range ranks {
+		executeChanged(t, m, claims[0], command(rooms.Play, cards.Card{Rank: rank, Suit: cards.Diamonds}), sessions, true, 1)
+		if rankIndex == len(ranks)-1 {
+			break
+		}
+		for seat := 1; seat < 4; seat++ {
+			executeChanged(t, m, claims[seat], command(rooms.Pass), sessions, true, 1)
+		}
+	}
+	if !view(t, m).Game.Complete {
+		t.Fatal("fixture did not complete the game")
+	}
+}
+
+func TestExecuteRematchGatingReadinessAndAutomaticStart(t *testing.T) {
+	decks := 0
+	m := rooms.New(rooms.Options{GenerateCode: func() (string, error) { return code, nil }, NewDeck: func() ([]cards.Card, error) {
+		decks++
+		deck := fixedDeck()
+		if decks > 1 {
+			slices.Reverse(deck) // Prove the new hands come from the provider's new deck.
+		}
+		return deck, nil
+	}})
+	sessions, claims := commandMembers(t, m, 4)
+	must(t, m.SetRules(code, sessions[0].Identity.PlayerID, combinations.Rules{AllowTriplets: true}))
+	rematch := func(gameID string) rooms.Command { return rooms.Command{Kind: rooms.RequestRematch, GameID: gameID} }
+
+	// Gate order: no game, then game identity, then completion.
+	executeRejected(t, m, claims[1], rematch("anything"), sessions, rooms.ErrGameNotStarted)
+	started := startGame(t, m, sessions, claims)
+	firstHand := started.Views[0].Game.Hand
+	executeRejected(t, m, claims[1], rematch("wrong"), sessions, rooms.ErrGameMismatch)
+	executeRejected(t, m, claims[1], rematch(started.GameID), sessions, rooms.ErrGameNotComplete)
+	playToCompletion(t, m, sessions, claims, started.GameID)
+	executeRejected(t, m, claims[1], rematch("wrong"), sessions, rooms.ErrGameMismatch)
+	executeRejected(t, m, claims[1], rooms.Command{Kind: rooms.SetReady, Ready: true}, sessions, rooms.ErrRoomStarted)
+
+	wantReady := func(want ...bool) {
+		t.Helper()
+		for seat, member := range view(t, m).Members {
+			if member.Ready != want[seat] {
+				t.Fatalf("seat %d ready = %v, want %v", seat, member.Ready, want[seat])
+			}
+		}
+	}
+	wantReady(false, false, false, false)
+	executeChanged(t, m, claims[1], rematch(started.GameID), sessions, true, 0)
+	wantReady(false, true, false, false) // Only the authenticated actor becomes ready.
+	executeChanged(t, m, claims[1], rematch(started.GameID), sessions, false, 0)
+
+	// Readiness survives presence changes, and the start ignores presence.
+	changed, err := m.DisconnectSession(claims[1])
+	must(t, err)
+	if !changed {
+		t.Fatal("disconnect fixture did not change presence")
+	}
+	wantReady(false, true, false, false)
+	claims[1], _ = connected(t, m, sessions[1])
+	wantReady(false, true, false, false)
+	executeChanged(t, m, claims[2], rematch(started.GameID), sessions, true, 0)
+	_, err = m.DisconnectSession(claims[2])
+	must(t, err)
+	executeChanged(t, m, claims[0], rematch(started.GameID), sessions, true, 0)
+	wantReady(true, true, true, false)
+
+	before := view(t, m)
+	result := executeChanged(t, m, claims[3], rematch(started.GameID), sessions, true, 1-before.GameRevision)
+	if result.GameID == "" || result.GameID == started.GameID || result.GameRevision != 1 || decks != 2 {
+		t.Fatalf("fourth ready result = %+v after %d deck calls, want one new game from a new deck", result, decks)
+	}
+	got := view(t, m)
+	if got.Game.Complete || !reflect.DeepEqual(got.Rules, before.Rules) || !got.Rules.AllowTriplets || len(got.Members) != 4 {
+		t.Fatalf("new game or rules wrong: %+v", got)
+	}
+	for seat, member := range got.Members {
+		if member.ID != before.Members[seat].ID || member.Ready {
+			t.Fatalf("seat %d member = %+v, want same player with ready cleared", seat, member)
+		}
+		if projection := result.Views[seat]; projection.Game == nil || projection.Game.Seat != seat || len(projection.Game.Hand) != 13 {
+			t.Fatalf("seat %d did not receive a fresh 13-card hand", seat)
+		}
+	}
+	if reflect.DeepEqual(result.Views[0].Game.Hand, firstHand) {
+		t.Fatal("rematch reused the previous deal")
+	}
+	// A late tap for the finished game, or one for the live game, must not act.
+	executeRejected(t, m, claims[3], rematch(started.GameID), sessions, rooms.ErrGameMismatch)
+	executeRejected(t, m, claims[3], rematch(result.GameID), sessions, rooms.ErrGameNotComplete)
 }

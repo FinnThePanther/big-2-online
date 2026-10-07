@@ -16,6 +16,8 @@ interface HandProps {
   scope?: string
   // Rise the cards in from below, once, on mount.
   deal?: boolean
+  // The cards stay visible but cannot be tapped, focused or shown selected.
+  disabled?: boolean
 }
 
 const dealStaggerS = 0.02
@@ -29,6 +31,7 @@ export default function Hand({
   onToggle,
   scope = 'hand',
   deal = false,
+  disabled = false,
 }: HandProps) {
   const sorted = sortHand(cards)
   const reduce = useReducedMotion()
@@ -53,7 +56,7 @@ export default function Hand({
       >
         {sorted.map((card, index) => {
           const key = cardKey(card)
-          const selected = selectedKeys.has(key)
+          const selected = !disabled && selectedKeys.has(key)
           return (
             <motion.button
               key={key}
@@ -65,6 +68,7 @@ export default function Hand({
               type="button"
               className="hand-card"
               style={{ '--i': index } as CSSProperties}
+              disabled={disabled}
               aria-pressed={selected}
               aria-label={cardLabel(card)}
               onClick={() => {

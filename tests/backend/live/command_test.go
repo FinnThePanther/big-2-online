@@ -432,6 +432,148 @@ func TestGameMutationsResetCompleteAndRecoverWithoutPrivateLeaks(t *testing.T) {
 	p.unchanged(t) // Also proves winning play emitted only game_completed.
 }
 
+func TestRematchFromCompletionStartsFreshPrivateGameOnTheFourthReady(t *testing.T) {
+	deck, hands, plays := winningDeck()
+	// The rematch deck gives every seat the next seat's old hand: hand-checked,
+	// distinct deals without depending on the production shuffle or deal.
+	var next []cards.Card
+	for n := range 13 {
+		for seat := range 4 {
+			c := hands[(seat+1)%4][n]
+			next = append(next, cards.Card{Rank: c.Rank, Suit: c.Suit})
+		}
+	}
+	dealt := 0
+	m := rooms.New(rooms.Options{NewDeck: func() ([]cards.Card, error) {
+		dealt++
+		if dealt == 1 {
+			return deck, nil
+		}
+		return next, nil
+	}})
+	sessions := readySessions(t, m, 4)
+	url := serve(t, m, live.Options{})
+	p := connectCommands(t, m, sessions, url)
+	p.hands = hands
+	rematchFields := func(state protocol.RoomState) string {
+		id, _ := json.Marshal(state.Game.GameID)
+		return `,"game_id":` + string(id)
+	}
+	p.mutate(t, 0, "start_game", roomFields(p.states[0].RoomRevision, ""), "game_started")
+	p.reject(t, 1, "request_rematch", rematchFields(p.states[1]), protocol.ErrGameNotComplete, false)
+	for n, play := range plays {
+		encoded, err := json.Marshal(play)
+		must(t, err)
+		p.public = slices.Clone(play)
+		p.hands[0] = p.hands[0][len(play):]
+		kind := "state_updated"
+		if n == 2 {
+			kind = "game_completed"
+		}
+		p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), kind)
+		if n == 2 {
+			break
+		}
+		for actor := 1; actor <= 3; actor++ {
+			if actor == 3 {
+				p.public = nil
+			}
+			p.mutate(t, actor, "pass", gameFields(p.states[actor], ""), "state_updated")
+		}
+	}
+	finished := p.states[0].Game.GameID
+	p.reject(t, 1, "request_rematch", `,"game_id":"wrong"`, protocol.ErrGameMismatch, true)
+
+	var ready [4]bool
+	// A readiness change is one room_updated for everyone that leaves the finished game untouched.
+	accept := func(actor int) (string, *string, protocol.CommandResult) {
+		t.Helper()
+		before := p.states[actor]
+		raw, id := intent("request_rematch", rematchFields(before))
+		send(t, p.clients[actor], raw)
+		r := intentResult(t, p.clients[actor], "accepted", "", id, sessions)
+		ready[actor] = true
+		for i, c := range p.clients {
+			if c == nil {
+				continue
+			}
+			state, encoded := event(t, c, "room_updated")
+			p.inspect(t, i, state, encoded)
+			if state.RoomRevision != before.RoomRevision+1 || !reflect.DeepEqual(state.Game, p.states[i].Game) {
+				t.Fatalf("readiness advanced the revision wrongly or touched the finished game: %+v", state)
+			}
+			for seat, member := range state.Members {
+				if member.Ready != ready[seat] {
+					t.Fatalf("member %d ready = %v, want %v", seat, member.Ready, ready[seat])
+				}
+			}
+			checkContext(t, r, state)
+			p.states[i] = state
+		}
+		return raw, id, r
+	}
+	raw, id, first := accept(1)
+	replayWire(t, p, 1, raw, id, first)
+	// A second tap with a new ID is an accepted no-op: no event and no revision.
+	again, againID := intent("request_rematch", rematchFields(p.states[1]))
+	send(t, p.clients[1], again)
+	checkContext(t, intentResult(t, p.clients[1], "accepted", "", againID, sessions), p.states[1])
+	p.unchanged(t)
+
+	// Readiness survives the member leaving and returning.
+	p.clients[1].Close()
+	p.clients[1] = nil
+	for _, i := range []int{0, 2, 3} {
+		state, _ := event(t, p.clients[i], "room_updated")
+		if state.Members[1].Connected || !state.Members[1].Ready {
+			t.Fatal("disconnect lost or ignored rematch readiness")
+		}
+		p.states[i] = state
+	}
+	returned := dial(t, url, nil)
+	state, encoded := authenticate(t, returned, sessions[1].Token)
+	p.clients[1], p.states[1] = returned, state
+	p.inspect(t, 1, state, encoded)
+	if !state.Members[1].Connected || !state.Members[1].Ready {
+		t.Fatal("reconnect lost rematch readiness")
+	}
+	for _, i := range []int{0, 2, 3} {
+		p.states[i], _ = event(t, p.clients[i], "room_updated")
+	}
+	// No room revision is needed, so the presence changes above cannot have made these stale.
+	accept(2)
+	accept(3)
+
+	before := p.states[0]
+	raw, id = intent("request_rematch", rematchFields(before))
+	send(t, p.clients[0], raw)
+	last := intentResult(t, p.clients[0], "accepted", "", id, sessions)
+	p.hands = [4][]protocol.Card{hands[1], hands[2], hands[3], hands[0]}
+	p.public = nil
+	for i, c := range p.clients {
+		state, encoded := event(t, c, "game_started")
+		g := state.Game
+		if g == nil || g.GameID == finished || g.GameRevision != 1 || g.Complete || state.RoomRevision != before.RoomRevision+1 || !reflect.DeepEqual(state.Rules, before.Rules) {
+			t.Fatalf("fourth ready did not start a fresh game: %+v", state)
+		}
+		for seat, member := range state.Members {
+			if member.Ready || member.PlayerID != before.Members[seat].PlayerID {
+				t.Fatalf("member %d = %+v, want same seat with ready cleared", seat, member)
+			}
+		}
+		// Checks seat, the new 13-card hand and a whole-payload scan for other hands.
+		p.inspect(t, i, state, encoded)
+		checkContext(t, last, state)
+		p.states[i] = state
+	}
+	if dealt != 2 {
+		t.Fatalf("deck provider called %d times, want one per game", dealt)
+	}
+	p.unchanged(t) // The start sent no separate room_updated.
+	replayWire(t, p, 0, raw, id, last)
+	p.reject(t, 1, "request_rematch", `,"game_id":"`+finished+`"`, protocol.ErrGameMismatch, true)
+}
+
 func TestDepartureResultPrecedesCloseAndRevokesWithoutCleanupRevision(t *testing.T) {
 	m, sessions := room(t, 3)
 	for _, s := range sessions {

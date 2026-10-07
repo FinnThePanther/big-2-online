@@ -100,6 +100,7 @@ describe("tableModel opponents", () => {
       expect(model.self).toEqual({
         active: local === 2,
         passed: local === 1 || local === 3,
+        ready: false,
       });
     },
   );
@@ -154,17 +155,6 @@ describe("tableModel caption", () => {
       caption: "You played",
     },
     {
-      name: "shows the final play of a completed game",
-      state: {
-        turn: -1,
-        complete: true,
-        current_play: pairOfEights,
-        last_player: 3,
-      },
-      members: connectedAll,
-      caption: "Dee played",
-    },
-    {
       name: "names the opponent to lead an empty trick",
       state: { turn: 2 },
       members: connectedAll,
@@ -189,6 +179,117 @@ describe("tableModel caption", () => {
   });
 });
 
+describe("tableModel completion and rematch", () => {
+  const withReady = (
+    ready: readonly boolean[],
+    connected = [true, true, true, true],
+  ) =>
+    members.map((member, seat) => ({
+      ...member,
+      ready: ready[seat],
+      connected: connected[seat],
+    }));
+  const done = (seat: number, overrides: Partial<GameState> = {}) =>
+    game(seat, { complete: true, turn: -1, winner: 3, ...overrides });
+
+  it.each([
+    { name: "the local winner", local: 1, winner: 1, result: "You win" },
+    { name: "another winner", local: 1, winner: 3, result: "Dee wins" },
+    {
+      name: "a winner seen from seat 0",
+      local: 0,
+      winner: 2,
+      result: "Cy wins",
+    },
+  ])("labels the result for $name", ({ local, winner, result }) => {
+    const model = tableModel(done(local, { winner }), withReady([]));
+
+    expect(model.result).toBe(result);
+  });
+
+  it("has no result and no ready flags while the game is active, however members are marked", () => {
+    const model = tableModel(
+      game(1, { turn: 2, winner: -1 }),
+      withReady([true, true, true, true]),
+    );
+
+    expect(model.result).toBeNull();
+    expect(model.self.ready).toBe(false);
+    expect(model.opponents.map((o) => o.ready)).toEqual([false, false, false]);
+  });
+
+  it("reports readiness per seat once complete, for the opponents and for self", () => {
+    // Local seat 2 (Cy) is ready; Ann and Bob are ready; Dee is not.
+    const model = tableModel(done(2), withReady([true, true, true, false]));
+
+    expect(model.opponents.map((o) => [o.seat, o.ready])).toEqual([
+      [3, false],
+      [0, true],
+      [1, true],
+    ]);
+    expect(model.self.ready).toBe(true);
+  });
+
+  const caption = [
+    {
+      name: "names one member who is not ready, even offline",
+      local: 1,
+      ready: [true, true, false, true],
+      connected: [true, true, false, true],
+      pending: false,
+      caption: "Waiting for Cy",
+    },
+    {
+      name: "lists two names in seat order, not table order from the local seat",
+      local: 1,
+      ready: [false, true, false, true],
+      pending: false,
+      caption: "Waiting for Ann and Cy",
+    },
+    {
+      name: "joins three names with commas and a final and",
+      local: 1,
+      ready: [false, true, false, false],
+      pending: false,
+      caption: "Waiting for Ann, Cy and Dee",
+    },
+    {
+      name: "calls the local player you",
+      local: 0,
+      ready: [false, false, false, true],
+      pending: false,
+      caption: "Waiting for you, Bob and Cy",
+    },
+    {
+      name: "waits for the local player alone until they tap",
+      local: 1,
+      ready: [true, false, true, true],
+      pending: false,
+      caption: "Waiting for you",
+    },
+    {
+      name: "starts the new game when only the local pending request is missing",
+      local: 1,
+      ready: [true, false, true, true],
+      pending: true,
+      caption: "Starting new game\u2026",
+    },
+  ];
+
+  it.each(caption)(
+    "caption: $name",
+    ({ local, ready, connected, pending, caption: want }) => {
+      const model = tableModel(
+        done(local),
+        withReady(ready, connected),
+        pending,
+      );
+
+      expect(model.caption).toBe(want);
+    },
+  );
+});
+
 describe("seatLabel", () => {
   const seat = (overrides: Partial<OpponentSeat>): OpponentSeat => ({
     seat: 1,
@@ -198,6 +299,7 @@ describe("seatLabel", () => {
     active: false,
     passed: false,
     offline: false,
+    ready: false,
     ...overrides,
   });
 
@@ -221,6 +323,11 @@ describe("seatLabel", () => {
       name: "orders turn, passed, offline after the count",
       seat: seat({ active: true, passed: true, offline: true }),
       label: "Bob, 7 cards, their turn, passed, offline",
+    },
+    {
+      name: "appends ready for rematch after every other part",
+      seat: seat({ offline: true, ready: true }),
+      label: "Bob, 7 cards, offline, ready for rematch",
     },
   ])("$name", ({ seat: input, label }) => {
     expect(seatLabel(input)).toBe(label);

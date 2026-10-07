@@ -64,7 +64,13 @@ export default function GameTable({ game, members, client }: GameTableProps) {
       prev: tracked.game,
       transition,
       step: tracked.step + 1,
-      epoch: tracked.epoch + (transition.kind === 'snap' ? 1 : 0),
+      // A rematch deals onto a new game, so the old board must not linger.
+      epoch:
+        tracked.epoch +
+        (transition.kind === 'snap' ||
+        (transition.kind === 'deal' && tracked.game.game_id !== game.game_id)
+          ? 1
+          : 0),
     })
   }
   const { prev, transition, step, epoch } = tracked
@@ -102,10 +108,10 @@ export default function GameTable({ game, members, client }: GameTableProps) {
   }, [])
   const [exitedStep, setExitedStep] = useState(-1)
 
-  const model = tableModel(game, members)
   // Selection stays here, local to the view; the game client never sees it.
   const { selectedKeys, selectedCards, toggle } = useHandSelection(game)
   const { pending, feedback, submit, handTap } = useGameActions(client, game)
+  const model = tableModel(game, members, pending?.action === 'rematch')
   const { canPlay, canPass } = actionAvailability(
     game,
     selectedCards.length,
@@ -134,16 +140,21 @@ export default function GameTable({ game, members, client }: GameTableProps) {
       ? placeOf(transition.seat)
       : null
   const seatProps = { enter }
+  // The seat that won; -1 while the game is on.
+  const winner = game.complete ? game.winner : -1
 
   return (
     <MotionConfig reducedMotion="user">
       <LayoutGroup>
         <div className="game-table">
           <div className="table-surface" key={`surface-${epoch}`}>
-            <Seat seat={seat('top')} {...seatProps} />
+            <Seat seat={seat('top')} {...seatProps} winner={winner} />
             <div className="table-middle">
-              <Seat seat={seat('left')} {...seatProps} />
+              <Seat seat={seat('left')} {...seatProps} winner={winner} />
               <div className="trick-area">
+                {model.result !== null && (
+                  <TrickResult text={model.result} enter={enter} />
+                )}
                 <div className="trick-stage">
                   {exiting.length > 0 && (
                     <div className="trick-exit">
@@ -181,16 +192,20 @@ export default function GameTable({ game, members, client }: GameTableProps) {
                   {model.caption}
                 </p>
               </div>
-              <Seat seat={seat('right')} {...seatProps} />
+              <Seat seat={seat('right')} {...seatProps} winner={winner} />
             </div>
             <div className="you-strip" data-anchor="self">
-              <span className="you-label">You</span>
+              <span className="you-label">
+                {winner === game.seat && <Ring enter={enter} />}
+                You
+              </span>
               {model.self.active && <Badge kind="turn" enter={enter} />}
               <AnimatePresence>
                 {model.self.passed && (
                   <Badge key="passed" kind="passed" enter={enter} />
                 )}
               </AnimatePresence>
+              {model.self.ready && <Badge kind="ready" />}
             </div>
           </div>
           <div className="table-actions" aria-busy={pending !== null}>
@@ -207,21 +222,34 @@ export default function GameTable({ game, members, client }: GameTableProps) {
               )}
             </p>
             <div className="action-row">
-              <ActionButton
-                label="Pass"
-                busyLabel={'Passing\u2026'}
-                busy={pending?.action === 'pass'}
-                className="secondary"
-                disabled={!canPass}
-                onClick={() => submit('pass', [])}
-              />
-              <ActionButton
-                label="Play"
-                busyLabel={'Playing\u2026'}
-                busy={pending?.action === 'play'}
-                disabled={!canPlay}
-                onClick={() => submit('play', selectedCards)}
-              />
+              {game.complete ? (
+                <ActionButton
+                  label={model.self.ready ? 'Ready \u2713' : 'Rematch'}
+                  busyLabel={'Waiting\u2026'}
+                  busy={!model.self.ready && pending?.action === 'rematch'}
+                  className={model.self.ready ? 'rematch ready' : 'rematch'}
+                  disabled={model.self.ready || pending !== null}
+                  onClick={() => submit('rematch', [])}
+                />
+              ) : (
+                <>
+                  <ActionButton
+                    label="Pass"
+                    busyLabel={'Passing\u2026'}
+                    busy={pending?.action === 'pass'}
+                    className="secondary"
+                    disabled={!canPass}
+                    onClick={() => submit('pass', [])}
+                  />
+                  <ActionButton
+                    label="Play"
+                    busyLabel={'Playing\u2026'}
+                    busy={pending?.action === 'play'}
+                    disabled={!canPlay}
+                    onClick={() => submit('play', selectedCards)}
+                  />
+                </>
+              )}
             </div>
           </div>
           <Hand
@@ -230,6 +258,7 @@ export default function GameTable({ game, members, client }: GameTableProps) {
             selectedKeys={selectedKeys}
             scope={scope}
             deal={transition.kind === 'deal'}
+            disabled={game.complete}
             onToggle={(card) => {
               toggle(card)
               handTap()
@@ -367,20 +396,19 @@ function ExitCard({
 
 // The visible parts are hidden from assistive technology; the label span
 // carries the whole seat state, and mobile screen readers can land on it.
-function Seat({ seat, enter }: { seat: OpponentSeat; enter: boolean }) {
+function Seat({
+  seat,
+  enter,
+  winner,
+}: {
+  seat: OpponentSeat
+  enter: boolean
+  winner: number
+}) {
   const labelId = useId()
-  const reduce = useReducedMotion()
   return (
     <div className="seat" role="group" aria-labelledby={labelId}>
-      {seat.active && (
-        <motion.span
-          className="seat-ring"
-          aria-hidden="true"
-          initial={enter ? { opacity: 0, scale: 0.9 } : false}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: seconds(enterMs(reduce)), ease: 'easeOut' }}
-        />
-      )}
+      {(seat.active || seat.seat === winner) && <Ring enter={enter} />}
       <span id={labelId} className="seat-label">
         {seatLabel(seat)}
       </span>
@@ -399,8 +427,48 @@ function Seat({ seat, enter }: { seat: OpponentSeat; enter: boolean }) {
           {seat.passed && <Badge key="passed" kind="passed" enter={enter} />}
         </AnimatePresence>
         {seat.offline && <Badge kind="offline" />}
+        {seat.ready && <Badge kind="ready" />}
       </div>
     </div>
+  )
+}
+
+// Outlines the seat to act, and after the game the winner, which is also
+// named in the result text. It fades and scales in when `enter`.
+function Ring({ enter }: { enter: boolean }) {
+  const reduce = useReducedMotion()
+  return (
+    <motion.span
+      className="seat-ring"
+      aria-hidden="true"
+      initial={enter ? { opacity: 0, scale: 0.9 } : false}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ duration: seconds(enterMs(reduce)), ease: 'easeOut' }}
+    />
+  )
+}
+
+// The game result, above the final trick. Text carries it; the entrance only
+// draws the eye, and reduced motion keeps the fade. The accessible text is one
+// string; the visible copy shortens a long winner name but never the verb.
+function TrickResult({ text, enter }: { text: string; enter: boolean }) {
+  const reduce = useReducedMotion()
+  const verb = text.endsWith(' wins') ? ' wins' : ''
+  return (
+    <motion.div
+      className="trick-result"
+      initial={enter ? { opacity: 0, scale: 0.9 } : false}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ duration: seconds(enterMs(reduce)), ease: 'easeOut' }}
+    >
+      <p className="trick-result-text">{text}</p>
+      <span className="trick-result-visible" aria-hidden="true">
+        <span className="trick-result-name">
+          {text.slice(0, text.length - verb.length)}
+        </span>
+        {verb && <span className="trick-result-verb">{verb}</span>}
+      </span>
+    </motion.div>
   )
 }
 
@@ -420,6 +488,18 @@ const badges = {
       </>
     ),
   },
+  ready: {
+    text: 'Ready',
+    // Check mark.
+    icon: (
+      <path
+        d="M2.5 6.5 5 9l4.5-6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+      />
+    ),
+  },
   offline: {
     text: 'Offline',
     // Circle with a slash.
@@ -432,7 +512,7 @@ const badges = {
   },
 }
 
-// Turn and Passed fade and scale in when `enter`. The server clears Passed only
+// Turn and Passed fade and scale in when `enter`; Ready just appears. The server clears Passed only
 // when the trick resets, so its exit is the fade that goes with the trick.
 function Badge({
   kind,

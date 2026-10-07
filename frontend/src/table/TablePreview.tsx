@@ -70,10 +70,27 @@ function game(overrides: Partial<GameState>): GameState {
   }
 }
 
+// A won game seen from the local seat 0; every other player still holds cards.
+function completed(winner: number): GameState {
+  const counts: [number, number, number, number] = [5, 4, 5, 3]
+  counts[winner] = 0
+  return game({
+    hand: winner === 0 ? [] : dealt.slice(0, 5),
+    hand_counts: counts,
+    turn: -1,
+    current_play: pair,
+    last_player: winner,
+    complete: true,
+    winner,
+  })
+}
+
 interface Fixture {
   label: string
   game: GameState
   offline?: number
+  // Seats already ready for a rematch.
+  ready?: readonly number[]
 }
 
 const fixtures: readonly Fixture[] = [
@@ -155,16 +172,33 @@ const fixtures: readonly Fixture[] = [
     }),
   },
   {
-    label: '8 Game complete',
-    game: game({
-      hand: [],
-      hand_counts: [0, 4, 5, 3],
-      turn: -1,
-      current_play: pair,
-      last_player: 0,
-      complete: true,
-      winner: 0,
-    }),
+    label: '8a Complete, you win',
+    game: completed(0),
+  },
+  {
+    label: '8b Complete, Ann wins',
+    game: completed(1),
+  },
+  {
+    label: '8c Complete, you are ready',
+    game: completed(1),
+    ready: [0],
+  },
+  {
+    label: '8d Complete, Ann and Bea ready',
+    game: completed(1),
+    ready: [1, 2],
+  },
+  {
+    label: '8e Complete, all others ready',
+    game: completed(1),
+    ready: [1, 2, 3],
+  },
+  {
+    label: '8f Complete, Bea offline',
+    game: completed(1),
+    ready: [1],
+    offline: 2,
   },
 ]
 
@@ -214,11 +248,11 @@ export default function TablePreview() {
   const [long, setLong] = useState(false)
   // Bumping this restarts the fixture with a fresh fake client.
   const [reset, setReset] = useState(0)
-  const { game: state, offline } = fixtures[index]
+  const { game: state, offline, ready } = fixtures[index]
   const members: Member[] = (long ? longNames : names).map((name, seat) => ({
     player_id: `preview-player-${seat}`,
     display_name: name,
-    ready: true,
+    ready: ready?.includes(seat) ?? false,
     connected: seat !== offline,
   }))
 
@@ -292,7 +326,15 @@ function PreviewBoard({
   const [preview] = useState(() =>
     createPreviewClient(initial, members, setSent),
   )
-  const { client, answer, opponent, burst, jump } = preview
+  const {
+    client,
+    answer,
+    opponent,
+    burst,
+    jump,
+    readyOpponent,
+    toggleOffline,
+  } = preview
   const room = useSyncExternalStore(client.subscribe, client.getSnapshot).room!
   const game = room.game!
   const opponentOnTurn =
@@ -346,6 +388,31 @@ function PreviewBoard({
               >
                 {label}
               </button>
+            ))}
+          </div>
+        </details>
+        <details style={panel} data-preview-controls>
+          <summary>Rematch</summary>
+          <div style={panelBody}>
+            <span>Completed game only. The fourth ready deals.</span>
+            {room.members.slice(1).map((member, i) => (
+              <span key={member.player_id}>
+                {member.display_name}{' '}
+                <button
+                  type="button"
+                  disabled={!game.complete || member.ready}
+                  onClick={() => readyOpponent(i + 1)}
+                >
+                  Ready
+                </button>{' '}
+                <button
+                  type="button"
+                  disabled={!game.complete}
+                  onClick={() => toggleOffline(i + 1)}
+                >
+                  {member.connected ? 'Go offline' : 'Reconnect'}
+                </button>
+              </span>
             ))}
           </div>
         </details>

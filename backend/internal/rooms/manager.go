@@ -282,19 +282,21 @@ func (m *Manager) Start(code, playerID string) error {
 	if err != nil {
 		return err
 	}
-	if err := m.start(r, playerID); err != nil {
+	if err := r.requireHost(playerID); err != nil {
+		return err
+	}
+	if err := m.start(r); err != nil {
 		return err
 	}
 	m.nextGameID++
 	return nil
 }
 
-// start prepares a game under m.mu. The caller advances nextGameID only on
-// commit, allowing Execute to project its candidate before changing authority.
-func (m *Manager) start(r *room, playerID string) error {
-	if err := r.requireHost(playerID); err != nil {
-		return err
-	}
+// start prepares a game under m.mu; callers own any actor authorization. The
+// caller advances nextGameID only on commit, allowing Execute to project its
+// candidate before changing authority. Every start clears readiness, which
+// afterwards means only readiness for a rematch.
+func (m *Manager) start(r *room) error {
 	if err := r.requireReady(); err != nil {
 		return err
 	}
@@ -316,6 +318,29 @@ func (m *Manager) start(r *room, playerID string) error {
 	r.gameRevision = 1
 	r.revision++
 	r.state = &state
+	r.clearReady()
+	return nil
+}
+
+// requestRematch requires m.mu and a completed current game. Readiness is
+// one-way until the fourth ready member starts the next game in the same
+// transaction, regardless of presence; that start advances the revision once.
+func (m *Manager) requestRematch(r *room, playerID string) error {
+	index := r.memberIndex(playerID)
+	if index < 0 {
+		return fmt.Errorf("player is not a room member")
+	}
+	if r.members[index].Ready {
+		return nil
+	}
+	r.members[index].Ready = true
+	if r.requireReady() == nil {
+		return m.start(r)
+	}
+	if err := r.canChange(); err != nil {
+		return err
+	}
+	r.revision++
 	return nil
 }
 

@@ -65,6 +65,8 @@ func commandResult(id *string, view *rooms.PlayerView, code protocol.ErrorCode) 
 			message = "The game has not started."
 		case protocol.ErrGameComplete:
 			message = "The game is complete."
+		case protocol.ErrGameNotComplete:
+			message = "The game is not complete."
 		case protocol.ErrNotYourTurn:
 			message = "It is not your turn."
 		case protocol.ErrInvalidPlay:
