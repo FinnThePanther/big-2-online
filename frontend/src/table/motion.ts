@@ -1,8 +1,9 @@
 import type { Card, GameState } from '../protocol/types'
 
 // What changed between two consecutive authoritative states. The board animates
-// only a same-game +1 revision, whose actor is known to be the previous turn;
-// anything else snaps straight to the newest state.
+// only a same-game +1 revision, whose actor is known to be the previous turn,
+// or a rematch's first state, which deals; anything else snaps straight to the
+// newest state.
 export type TableTransition =
   | { kind: 'snap' }
   | { kind: 'deal' }
@@ -23,10 +24,10 @@ export function planTransition(
   if (prev === null) {
     return next.game_revision === 1 ? { kind: 'deal' } : snap
   }
-  if (
-    prev.game_id !== next.game_id ||
-    next.game_revision !== prev.game_revision + 1
-  ) {
+  if (prev.game_id !== next.game_id) {
+    return next.game_revision === 1 ? { kind: 'deal' } : snap
+  }
+  if (next.game_revision !== prev.game_revision + 1) {
     return snap
   }
   const actor = prev.turn

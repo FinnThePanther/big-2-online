@@ -204,6 +204,11 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 		{"commands", "start_game", protocol.StartGameCommand(roomCommand(protocol.TypeStartGame)), nil},
 		{"commands", "play", protocol.PlayCommand{GameCommand: gameCommand(protocol.TypePlay), Cards: protocol.List[protocol.Card]{{Rank: cards.Three, Suit: cards.Diamonds}}}, nil},
 		{"commands", "pass", protocol.PassCommand(gameCommand(protocol.TypePass)), nil},
+		// request_rematch carries only game_id: no room or game revision precondition.
+		{"commands", "request_rematch", struct {
+			protocol.Command
+			GameID string `json:"game_id"`
+		}{command(protocol.TypeRequestRematch), "game-opaque-a"}, nil},
 		{"commands", "sync_state", protocol.SyncStateCommand(command(protocol.TypeSyncState)), nil},
 		{"registration_responses", "create_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: commandID, SessionToken: sessionToken, RoomCode: "ABCDEF", PlayerID: "player-a"}, nil},
 		{"registration_responses", "join_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: joinCommandID, SessionToken: joinToken, RoomCode: "ABCDEF", PlayerID: "player-b"}, nil},

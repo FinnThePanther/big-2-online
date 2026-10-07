@@ -166,6 +166,65 @@ describe("actionReducer pending", () => {
   });
 });
 
+describe("actionReducer rematch", () => {
+  // The game is over and the local member (Bob, seat 1) has not been marked ready.
+  const finished = makeGame({ complete: true, turn: -1, winner: 3 });
+  const notReady = members.map((member, seat) => ({
+    ...member,
+    ready: seat !== 1,
+  }));
+  const sentRematch: ActionEvent = {
+    kind: "sent",
+    action: "rematch",
+    commandId: "cmd-1",
+  };
+  const resultOf = (r: CommandResult): ActionEvent => ({
+    kind: "result",
+    result: r,
+    game: finished,
+    members: notReady,
+  });
+
+  // Acceptance only means "recorded"; unlike play and pass, the game revision
+  // never advances, so an accepted result must not end the wait by itself.
+  it.each([
+    ["at the current game revision", finished.game_revision],
+    ["with no revision", null],
+  ])("keeps pending after an accepted result %s", (_name, revision) => {
+    const next = run(start, sentRematch, resultOf(accepted("cmd-1", revision)));
+
+    expect(next.pending).toMatchObject({
+      commandId: "cmd-1",
+      action: "rematch",
+    });
+  });
+
+  // Readiness arrives as room state; only the local member's flag ends the wait.
+  it("ends the wait once state shows the local member ready", () => {
+    const waiting = run(start, sentRematch, resultOf(accepted("cmd-1", null)));
+    const ready = members.map((member) => ({ ...member, ready: true }));
+
+    expect(
+      run(waiting, { kind: "state", game: finished, members: notReady })
+        .pending,
+    ).not.toBeNull();
+    expect(
+      run(waiting, { kind: "state", game: finished, members: ready }).pending,
+    ).toBeNull();
+  });
+
+  it("ends on a rejection and records its feedback, so the control returns", () => {
+    const next = run(
+      start,
+      sentRematch,
+      resultOf(rejected("cmd-1", "game_mismatch")),
+    );
+
+    expect(next.pending).toBeNull();
+    expect(next.feedback?.group).toBe("out_of_date");
+  });
+});
+
 describe("actionReducer feedback copy", () => {
   const cases: [string, ErrorCode, GameState, FeedbackGroup, string][] = [
     [

@@ -275,3 +275,157 @@ describe("GameTable", () => {
     });
   });
 });
+
+describe("GameTable rematch", () => {
+  // Dee won. Nobody is ready yet; Cy is still offline.
+  const done: GameState = {
+    ...game,
+    turn: -1,
+    complete: true,
+    winner: 3,
+    hand_counts: [12, 3, 7, 0],
+  };
+  const withReady = (ready: readonly boolean[]): Member[] =>
+    members.map((member, seat) => ({ ...member, ready: ready[seat] }));
+  const unready = withReady([false, false, false, false]);
+  const button = (name: string) =>
+    screen.getByRole("button", { name }) as HTMLButtonElement;
+  const handButtons = () =>
+    screen
+      .getAllByRole("button")
+      .filter((candidate) => candidate.hasAttribute("aria-pressed"));
+
+  // Mirrors the app: the client snapshot and the props both follow the event.
+  function renderCompleted() {
+    const fake = fakeClient(done);
+    const view = render(
+      <GameTable game={done} members={unready} client={fake.client} />,
+    );
+    const deliver = (
+      type: "room_updated" | "game_started",
+      next: GameState,
+      nextMembers: Member[],
+    ) => {
+      fake.emit({
+        version: 1,
+        type,
+        state: {
+          room_code: "ABCDEF",
+          host_id: members[0].player_id,
+          self_player_id: members[1].player_id,
+          members: nextMembers,
+          rules: next.rules,
+          started: true,
+          room_revision: 4,
+          game: next,
+        },
+      });
+      view.rerender(
+        <GameTable game={next} members={nextMembers} client={fake.client} />,
+      );
+    };
+    return { ...fake, deliver };
+  }
+
+  it("shows the result and a disabled hand, then follows pending, accepted, ready and the new game", () => {
+    const { sent, emit, deliver } = renderCompleted();
+
+    expect(screen.getByText("Dee wins")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pass" })).toBeNull();
+    for (const card of hand) {
+      const tile = button(cardLabel(card));
+      expect(tile.disabled).toBe(true);
+      expect(tile.getAttribute("aria-pressed")).not.toBe("true");
+    }
+    expect(button("Rematch").disabled).toBe(false);
+
+    // A double tap in one batch sends once, and the control shows the wait.
+    act(() => {
+      button("Rematch").click();
+      button("Rematch").click();
+    });
+    expect(sent).toEqual([{ type: "request_rematch", game_id: done.game_id }]);
+    expect(button("Waiting\u2026").disabled).toBe(true);
+
+    // Acceptance alone is not readiness: the game revision never moves.
+    emit({
+      version: 1,
+      type: "command_result",
+      command_id: "cmd-1",
+      status: "accepted",
+      error: null,
+      room_code: "ABCDEF",
+      room_revision: 3,
+      game_id: done.game_id,
+      game_revision: done.game_revision,
+    });
+    expect(button("Waiting\u2026").disabled).toBe(true);
+
+    deliver("room_updated", done, withReady([false, true, false, false]));
+    expect(button("Ready \u2713").disabled).toBe(true);
+    // The wait itself is over, not just relabelled.
+    expect(
+      document.querySelector(".table-actions")?.getAttribute("aria-busy"),
+    ).toBe("false");
+    expect(screen.getAllByText("Ready")).toHaveLength(1);
+    act(() => button("Ready \u2713").click());
+    expect(sent).toHaveLength(1);
+
+    // Only a state with a new game id ends the completed view.
+    const fresh: GameState = {
+      ...game,
+      game_id: "22222222-2222-4222-8222-222222222222",
+      game_revision: 1,
+      hand: [c(2, 2), c(5, 1)],
+      hand_counts: [13, 13, 13, 13],
+      turn: 0,
+      current_play: { type: 0, cards: [] },
+      last_player: -1,
+      opening: true,
+      passed: [false, false, false, false],
+      pass_count: 0,
+    };
+    deliver("game_started", fresh, unready);
+
+    expect(screen.queryByText("Dee wins")).toBeNull();
+    expect(screen.queryByText("Ready")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rematch" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ready \u2713" })).toBeNull();
+    expect(button("Play")).toBeTruthy();
+    expect(button("Pass")).toBeTruthy();
+    expect(
+      handButtons()
+        .map((tile) => tile.getAttribute("aria-label"))
+        .sort(),
+    ).toEqual(fresh.hand.map(cardLabel).sort());
+    for (const tile of handButtons()) {
+      expect(tile.getAttribute("aria-pressed")).toBe("false");
+    }
+  });
+
+  it("shows the reason and offers Rematch again when the request is rejected", () => {
+    const { sent, emit } = renderCompleted();
+    act(() => button("Rematch").click());
+    expect(button("Waiting\u2026").disabled).toBe(true);
+
+    emit({
+      version: 1,
+      type: "command_result",
+      command_id: "cmd-1",
+      status: "rejected",
+      error: { code: "game_mismatch", message: "server text" },
+      room_code: "ABCDEF",
+      room_revision: 3,
+      game_id: done.game_id,
+      game_revision: done.game_revision,
+    });
+
+    expect(screen.getByRole("alert").textContent).toContain(
+      "The table changed before that went through.",
+    );
+    expect(button("Rematch").disabled).toBe(false);
+    act(() => button("Rematch").click());
+    expect(sent).toHaveLength(2);
+  });
+});

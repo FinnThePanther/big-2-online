@@ -10,11 +10,15 @@ export interface OpponentSeat {
   active: boolean
   passed: boolean
   offline: boolean
+  // Ready for a rematch; only ever set once the game is complete.
+  ready: boolean
 }
 
 export interface TableModel {
   opponents: readonly OpponentSeat[]
-  self: { active: boolean; passed: boolean }
+  self: { active: boolean; passed: boolean; ready: boolean }
+  // "You win" / "{Name} wins" once the game is complete.
+  result: string | null
   caption: string
 }
 
@@ -27,6 +31,7 @@ const positions: readonly SeatPosition[] = ['right', 'top', 'left']
 export function tableModel(
   game: GameState,
   members: readonly Member[],
+  rematchPending = false,
 ): TableModel {
   const opponents = positions.map((position, index): OpponentSeat => {
     const seat = (game.seat + index + 1) % 4
@@ -38,6 +43,7 @@ export function tableModel(
       active: game.turn === seat,
       passed: game.passed[seat],
       offline: !members[seat].connected,
+      ready: isReady(game, members, seat),
     }
   })
   return {
@@ -45,12 +51,39 @@ export function tableModel(
     self: {
       active: game.turn === game.seat,
       passed: game.passed[game.seat],
+      ready: isReady(game, members, game.seat),
     },
-    caption: caption(game, members),
+    result: result(game, members),
+    caption: caption(game, members, rematchPending),
   }
 }
 
-function caption(game: GameState, members: readonly Member[]): string {
+// During an active game `ready` is cleared by the server, but it is only
+// meaningful as rematch readiness once the game is complete.
+function isReady(
+  game: GameState,
+  members: readonly Member[],
+  seat: number,
+): boolean {
+  return game.complete && members[seat].ready
+}
+
+function result(game: GameState, members: readonly Member[]): string | null {
+  const winner = members[game.winner]
+  if (!game.complete || winner === undefined) {
+    return null
+  }
+  return game.winner === game.seat ? 'You win' : `${winner.display_name} wins`
+}
+
+function caption(
+  game: GameState,
+  members: readonly Member[],
+  rematchPending: boolean,
+): string {
+  if (game.complete) {
+    return rematchCaption(game, members, rematchPending)
+  }
   const { turn } = game
   if (turn !== -1 && !members[turn].connected) {
     return `Waiting for ${members[turn].display_name} to reconnect`
@@ -68,6 +101,31 @@ function caption(game: GameState, members: readonly Member[]): string {
   return ''
 }
 
+// The local player counts as ready while their request is pending. The server
+// never reports everyone ready in a completed game (the fourth ready starts the
+// next one), so nobody waiting is the same moment seen from the client.
+function rematchCaption(
+  game: GameState,
+  members: readonly Member[],
+  rematchPending: boolean,
+): string {
+  const names: string[] = []
+  members.forEach((member, seat) => {
+    if (seat === game.seat || member.ready) {
+      return
+    }
+    names.push(member.display_name)
+  })
+  if (!members[game.seat].ready && !rematchPending) {
+    names.unshift('you')
+  }
+  if (names.length === 0) {
+    return 'Starting new game\u2026'
+  }
+  const last = names.length > 1 ? ` and ${names.pop()}` : ''
+  return `Waiting for ${names.join(', ')}${last}`
+}
+
 // The accessible name of a seat; the visible text repeats it.
 export function seatLabel(seat: OpponentSeat): string {
   const parts = [
@@ -77,5 +135,6 @@ export function seatLabel(seat: OpponentSeat): string {
   if (seat.active) parts.push('their turn')
   if (seat.passed) parts.push('passed')
   if (seat.offline) parts.push('offline')
+  if (seat.ready) parts.push('ready for rematch')
   return parts.join(', ')
 }

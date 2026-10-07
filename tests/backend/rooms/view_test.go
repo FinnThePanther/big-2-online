@@ -133,7 +133,7 @@ func TestSessionViewLobbyAndSeatBinding(t *testing.T) {
 		t.Run(fmt.Sprintf("live seat %d", seat), func(t *testing.T) {
 			want := rooms.PlayerView{Code: code, HostID: host.Identity.PlayerID, SelfPlayerID: session.Identity.PlayerID, RoomRevision: 12, GameID: before.GameID, GameRevision: 1, Rules: combinations.Rules{AllowTriplets: true}, Started: true}
 			for _, member := range sessions {
-				want.Members = append(want.Members, rooms.Member{ID: member.Identity.PlayerID, DisplayName: "Player", Ready: true})
+				want.Members = append(want.Members, rooms.Member{ID: member.Identity.PlayerID, DisplayName: "Player"}) // Start clears lobby readiness.
 			}
 			hand := make([]cards.Card, 0, 13)
 			for _, rank := range ranks {

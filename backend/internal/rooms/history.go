@@ -32,6 +32,8 @@ func sameCommand(a, b Command) bool {
 		return a.GameID == b.GameID && a.ExpectedGameRevision == b.ExpectedGameRevision && slices.Equal(a.Cards, b.Cards)
 	case Pass:
 		return a.GameID == b.GameID && a.ExpectedGameRevision == b.ExpectedGameRevision
+	case RequestRematch:
+		return a.GameID == b.GameID
 	default:
 		return false
 	}

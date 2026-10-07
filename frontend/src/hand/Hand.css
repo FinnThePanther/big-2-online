@@ -51,3 +51,9 @@
   outline: 3px solid #1d5fd1;
   outline-offset: 2px;
 }
+
+/* A finished game leaves the cards in view: dimming would hide what remains. */
+.hand-card:disabled {
+  opacity: 1;
+  cursor: default;
+}

@@ -78,6 +78,25 @@ const cases: Case[] = [
     expected: { kind: "snap" },
   },
   {
+    // A rematch is a new game on the same table; it deals like a fresh mount.
+    name: "deals for a different game id at revision 1",
+    prev: state({ complete: true, turn: -1, winner: 1 }),
+    next: state({
+      game_id: "22222222-2222-4222-8222-222222222222",
+      game_revision: 1,
+    }),
+    expected: { kind: "deal" },
+  },
+  {
+    name: "snaps for a different game id at revision 2",
+    prev: state({}),
+    next: state({
+      game_id: "22222222-2222-4222-8222-222222222222",
+      game_revision: 2,
+    }),
+    expected: { kind: "snap" },
+  },
+  {
     name: "snaps on an unchanged revision",
     prev: state({}),
     next: state({ ...localPlay, game_revision: 5 }),

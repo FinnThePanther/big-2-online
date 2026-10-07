@@ -322,7 +322,7 @@ func TestStartCommitsOnlyValidGame(t *testing.T) {
 	if !got.Started || got.Game == nil || !got.Game.Rules.AllowTriplets || got.Game.Turn != 0 || !got.Game.Opening {
 		t.Fatalf("started game = %+v", got)
 	}
-	wantMembers(t, m, "host", []rooms.Member{{ID: "host", DisplayName: "host", Ready: true}, {ID: "third", DisplayName: "third", Ready: true}, {ID: "second", DisplayName: "second", Ready: true}, {ID: "fourth", DisplayName: "fourth", Ready: true}})
+	wantMembers(t, m, "host", []rooms.Member{{ID: "host", DisplayName: "host"}, {ID: "third", DisplayName: "third"}, {ID: "second", DisplayName: "second"}, {ID: "fourth", DisplayName: "fourth"}}) // Start clears lobby readiness.
 	for seat, suit := range []cards.Suit{cards.Diamonds, cards.Clubs, cards.Hearts, cards.Spades} {
 		want := make([]cards.Card, 0, 13)
 		for _, rank := range ranks {

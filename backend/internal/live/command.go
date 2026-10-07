@@ -100,6 +100,10 @@ func decodeCommand(raw []byte, authenticated bool) command {
 				valid = valid && rank && suit
 			}
 		}
+	case protocol.TypeRequestRematch:
+		keys = append(keys, "game_id")
+		var gameID string
+		valid = json.Unmarshal(fields["game_id"], &gameID) == nil && gameID != ""
 	default:
 		c.code = protocol.ErrUnknownCommand
 		return c
@@ -138,6 +142,8 @@ func decodeCommand(raw []byte, authenticated bool) command {
 			c.mutation.Kind = rooms.Play
 		case protocol.TypePass:
 			c.mutation.Kind = rooms.Pass
+		case protocol.TypeRequestRematch:
+			c.mutation.Kind = rooms.RequestRematch
 		}
 		if c.mutation.Kind != 0 {
 			c.mutation.ID = *c.id

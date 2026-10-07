@@ -18,6 +18,7 @@ export const TypeLeaveRoom = 'leave_room'
 export const TypeStartGame = 'start_game'
 export const TypePlay = 'play'
 export const TypePass = 'pass'
+export const TypeRequestRematch = 'request_rematch'
 export const TypeSyncState = 'sync_state'
 export const TypeSessionCreated = 'session_created'
 export const TypeCommandResult = 'command_result'
@@ -39,6 +40,7 @@ export const ErrForbidden = 'forbidden'
 export const ErrRoomNotReady = 'room_not_ready'
 export const ErrGameNotStarted = 'game_not_started'
 export const ErrGameComplete = 'game_complete'
+export const ErrGameNotComplete = 'game_not_complete'
 export const ErrNotYourTurn = 'not_your_turn'
 export const ErrInvalidPlay = 'invalid_play'
 export const ErrInvalidPass = 'invalid_pass'
@@ -60,6 +62,7 @@ export type ErrorCode =
   | typeof ErrRoomNotReady
   | typeof ErrGameNotStarted
   | typeof ErrGameComplete
+  | typeof ErrGameNotComplete
   | typeof ErrNotYourTurn
   | typeof ErrInvalidPlay
   | typeof ErrInvalidPass
@@ -166,6 +169,10 @@ export interface PlayCommand extends GameCommand {
 export interface PassCommand extends GameCommand {
   type: typeof TypePass
 }
+export interface RequestRematchCommand extends Command {
+  type: typeof TypeRequestRematch
+  game_id: string
+}
 export interface SyncStateCommand extends Command {
   type: typeof TypeSyncState
 }
@@ -177,6 +184,7 @@ export type ClientCommand =
   | StartGameCommand
   | PlayCommand
   | PassCommand
+  | RequestRematchCommand
   | SyncStateCommand
 
 export interface RegistrationResponse extends Envelope {

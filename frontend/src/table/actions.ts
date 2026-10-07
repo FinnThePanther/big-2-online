@@ -1,6 +1,6 @@
 import type { CommandResult, GameState, Member } from '../protocol/types'
 
-export type GameAction = 'play' | 'pass'
+export type GameAction = 'play' | 'pass' | 'rematch'
 export type FeedbackGroup = 'not_allowed' | 'out_of_date' | 'not_sent'
 
 export interface Feedback {
@@ -43,7 +43,7 @@ export type ActionEvent =
       game: GameState
       members: readonly Member[]
     }
-  | { kind: 'state'; game: GameState }
+  | { kind: 'state'; game: GameState; members?: readonly Member[] }
   | { kind: 'timeout'; commandId: string; game: GameState }
   | { kind: 'hand_tap' }
 
@@ -75,7 +75,7 @@ export function actionReducer(
     case 'result':
       return applyResult(state, event.result, event.game, event.members)
     case 'state':
-      return applyState(state, event.game)
+      return applyState(state, event.game, event.members)
     case 'timeout':
       if (state.pending?.commandId !== event.commandId) {
         return state
@@ -104,6 +104,11 @@ function applyResult(
     return state
   }
   if (result.status === 'accepted') {
+    if (pending.action === 'rematch') {
+      // Acceptance only records the request; the game revision never moves, so
+      // the wait ends when a state shows the member ready, or a new game.
+      return state
+    }
     const revision = result.game_revision
     if (revision === null || game.game_revision >= revision) {
       return { ...state, pending: null, feedback: null }
@@ -125,14 +130,27 @@ function applyResult(
   }
 }
 
-function applyState(state: ActionState, game: GameState): ActionState {
+function rematchRecorded(
+  game: GameState,
+  members: readonly Member[] | undefined,
+): boolean {
+  return game.complete && members?.[game.seat]?.ready === true
+}
+
+function applyState(
+  state: ActionState,
+  game: GameState,
+  members?: readonly Member[],
+): ActionState {
   if (game.game_id !== state.gameId) {
     return initialActionState(game.game_id)
   }
   const { pending, feedback } = state
   const accepted =
-    pending?.acceptedRevision != null &&
-    game.game_revision >= pending.acceptedRevision
+    pending?.action === 'rematch'
+      ? rematchRecorded(game, members)
+      : pending?.acceptedRevision != null &&
+        game.game_revision >= pending.acceptedRevision
   const stale = feedback !== null && game.game_revision > feedback.anchor
   if (!accepted && !stale) {
     return state
@@ -161,6 +179,8 @@ function rejection(
       return { group: 'not_allowed', text: "It's not your turn." }
     case 'game_complete':
       return { group: 'not_allowed', text: 'The game is over.' }
+    case 'game_not_complete':
+      return { group: 'not_allowed', text: "The game isn't over yet." }
     case 'stale_game_revision':
     case 'game_mismatch':
       return { group: 'out_of_date', text: staleText }

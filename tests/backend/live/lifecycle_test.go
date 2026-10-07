@@ -42,7 +42,7 @@ func TestAuthenticationAndRecoveryUseSafeCurrentMemberState(t *testing.T) {
 				if seat == 0 {
 					wantName = "Åda 🐾"
 				}
-				if member.PlayerID != sessions[seat].Identity.PlayerID || member.DisplayName != wantName || !member.Ready || member.Connected != (seat == 1) {
+				if member.PlayerID != sessions[seat].Identity.PlayerID || member.DisplayName != wantName || member.Ready == started || member.Connected != (seat == 1) {
 					t.Fatalf("wrong member state at seat %d: %+v", seat, member)
 				}
 			}

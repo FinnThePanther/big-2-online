@@ -8,7 +8,7 @@ import {
   type GameAction,
 } from './actions'
 
-// Sends Play and Pass and follows the server's answer. The game and members an
+// Sends Play, Pass and Rematch and follows the server's answer. The game and members an
 // event carries come from the client snapshot, so they are never older than the
 // event itself.
 export function useGameActions(client: GameClient, game: GameState) {
@@ -38,7 +38,7 @@ export function useGameActions(client: GameClient, game: GameState) {
           members: room.members,
         })
       } else {
-        dispatch({ kind: 'state', game: room.game })
+        dispatch({ kind: 'state', game: room.game, members: room.members })
       }
     })
   }, [client])
@@ -71,9 +71,11 @@ export function useGameActions(client: GameClient, game: GameState) {
       expected_game_revision: live.game_revision,
     }
     const id = client.send(
-      action === 'play'
-        ? { type: 'play', ...target, cards }
-        : { type: 'pass', ...target },
+      action === 'rematch'
+        ? { type: 'request_rematch', game_id: live.game_id }
+        : action === 'play'
+          ? { type: 'play', ...target, cards }
+          : { type: 'pass', ...target },
     )
     if (id === null) {
       dispatch({ kind: 'send_failed', game: live })

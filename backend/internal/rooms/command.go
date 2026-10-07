@@ -19,11 +19,13 @@ const (
 	StartGame
 	Play
 	Pass
+	RequestRematch
 )
 
 // Command carries typed inputs. Actor identity comes exclusively from Connection.
 // Lobby commands use ExpectedRoomRevision; play/pass use GameID and
 // ExpectedGameRevision, independently of presence-only room changes.
+// RequestRematch uses GameID only.
 type Command struct {
 	// ID enables membership-scoped retry retention. Empty IDs are reserved for
 	// trusted callers that do not need the wire retry guarantee.
@@ -61,6 +63,7 @@ var (
 	ErrRoomNotReady      = errors.New("room is not ready")
 	ErrGameNotStarted    = errors.New("game has not started")
 	ErrGameComplete      = errors.New("game is complete")
+	ErrGameNotComplete   = errors.New("game is not complete")
 	ErrNotYourTurn       = errors.New("not your turn")
 	ErrInvalidPlay       = errors.New("invalid play")
 	ErrInvalidPass       = errors.New("invalid pass")
@@ -100,7 +103,7 @@ func (m *Manager) Execute(connection Connection, command Command) (CommandResult
 	result, err := m.execute(connection, command)
 	result.CommandID = command.ID
 	// Successful departure ends membership and its retention immediately.
-	if command.ID != "" && command.Kind >= SetReady && command.Kind <= Pass && !result.Left {
+	if command.ID != "" && command.Kind >= SetReady && command.Kind <= RequestRematch && !result.Left {
 		r.retain(connection.playerID, key, command, result, err)
 	}
 	return result, err
@@ -130,7 +133,9 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 	case LeaveRoom:
 		err = candidate.leave(connection.playerID)
 	case StartGame:
-		err = m.start(&candidate, connection.playerID)
+		err = m.start(&candidate)
+	case RequestRematch:
+		err = m.requestRematch(&candidate, connection.playerID)
 	case Play, Pass:
 		err = candidate.apply(connection.playerID, command)
 	}
@@ -156,7 +161,7 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 		m.revokeSessions(r, connection.playerID)
 		delete(r.connections, connection.playerID)
 	}
-	if command.Kind == StartGame {
+	if candidate.gameID != r.gameID {
 		m.nextGameID++
 	}
 	*r = candidate
@@ -201,6 +206,16 @@ func (r *room) commandPrecondition(playerID string, command Command, current Com
 		}
 		if view.Turn != seat {
 			return ErrNotYourTurn
+		}
+	case RequestRematch:
+		if r.state == nil {
+			return ErrGameNotStarted
+		}
+		if command.GameID != r.gameID {
+			return ErrGameMismatch
+		}
+		if !current.Views[r.memberIndex(playerID)].Game.Complete {
+			return ErrGameNotComplete
 		}
 	default:
 		return ErrInvalidCommand

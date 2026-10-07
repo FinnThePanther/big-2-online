@@ -25,6 +25,7 @@ const commandTypes = {
   start_game: "StartGameCommand",
   play: "PlayCommand",
   pass: "PassCommand",
+  request_rematch: "RequestRematchCommand",
   sync_state: "SyncStateCommand",
 };
 assert.deepEqual(
