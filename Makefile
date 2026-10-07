@@ -1,4 +1,4 @@
-.PHONY: backend-dev frontend-dev test lint format verify gofmt-check vet frontend-lint format-check typecheck build protocol-check
+.PHONY: backend-dev frontend-dev test lint format verify gofmt-check vet frontend-lint format-check typecheck build backend-build protocol-check
 
 backend-dev:
 	cd backend && go run ./cmd/server
@@ -7,8 +7,8 @@ frontend-dev:
 	pnpm --dir frontend dev
 
 test:
-	cd backend && go test ./...
-	cd tests && go test ./...
+	cd backend && go test -race ./...
+	cd tests && go test -race ./...
 	pnpm --dir frontend test
 
 gofmt-check:
@@ -36,7 +36,10 @@ typecheck:
 build:
 	pnpm --dir frontend build
 
+backend-build:
+	cd backend && CGO_ENABLED=0 go build -trimpath -o bin/server ./cmd/server
+
 protocol-check:
 	node tests/protocol/check-contract.mjs
 
-verify: lint test protocol-check typecheck build
+verify: lint test protocol-check typecheck build backend-build
