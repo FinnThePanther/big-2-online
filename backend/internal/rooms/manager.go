@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -24,6 +25,14 @@ const collisionRetries = 10
 // Maximum exact integer supported by the wire protocol and JavaScript clients.
 const maxRoomRevision int64 = 9007199254740991
 
+// Idle timeouts: how long a room with no connected member is kept, by state.
+// Each is also that room's reconnect window.
+const (
+	lobbyIdleTimeout    = 30 * time.Minute
+	playingIdleTimeout  = 2 * time.Hour
+	finishedIdleTimeout = 15 * time.Minute
+)
+
 // Options supplies nondeterministic boundaries. Nil fields use secure code
 // generation, secure session tokens, and a fresh shuffle. Callbacks are serialized
 // under the manager's lock and must finish without calling back into the manager. Returned decks
@@ -32,6 +41,16 @@ type Options struct {
 	GenerateCode  func() (string, error)
 	GenerateToken func() (string, error)
 	NewDeck       func() ([]cards.Card, error)
+	// Now supplies the manager's clock. Nil uses time.Now. Called under the manager lock.
+	Now func() time.Time
+}
+
+// Expired describes one room removed by ExpireIdle. It contains no player or card data.
+type Expired struct {
+	Code    string
+	State   string // "lobby", "playing", or "finished"
+	Members int
+	Idle    time.Duration
 }
 
 // Member identifies a trusted caller and their explicit lobby readiness.
@@ -68,6 +87,9 @@ type room struct {
 	members      []Member
 	rules        combinations.Rules
 	state        *game.State
+	// idleSince is when the room last became or started being without a
+	// connected member; it matters only while no member is connected.
+	idleSince time.Time
 }
 
 // Manager serializes complete room operations, including generated inputs.
@@ -92,6 +114,9 @@ func New(options Options) *Manager {
 	}
 	if options.GenerateToken == nil {
 		options.GenerateToken = generateToken
+	}
+	if options.Now == nil {
+		options.Now = time.Now
 	}
 	return &Manager{rooms: make(map[string]*room), sessions: make(map[[32]byte]sessionRecord), options: options}
 }
@@ -123,7 +148,7 @@ func (m *Manager) create(playerID, displayName string) (Snapshot, error) {
 		if _, exists := m.rooms[code]; exists {
 			continue
 		}
-		r := &room{code: code, hostID: playerID, revision: 1, connections: make(map[string]uint64), members: []Member{{ID: playerID, DisplayName: displayName}}}
+		r := &room{code: code, hostID: playerID, revision: 1, connections: make(map[string]uint64), members: []Member{{ID: playerID, DisplayName: displayName}}, idleSince: m.options.Now()}
 		m.rooms[code] = r
 		return r.snapshot()
 	}
@@ -160,6 +185,7 @@ func (m *Manager) join(code, playerID, displayName string) error {
 	}
 	r.members = append(r.members, Member{ID: playerID, DisplayName: displayName})
 	r.revision++
+	r.idleSince = m.options.Now()
 	if len(r.members) == 1 {
 		r.hostID = playerID
 	}
@@ -246,8 +272,12 @@ func (m *Manager) leave(code, playerID string) error {
 	if err != nil {
 		return err
 	}
+	wasConnected := r.anyConnected()
 	if err := r.leave(playerID); err != nil {
 		return err
+	}
+	if wasConnected && !r.anyConnected() {
+		r.idleSince = m.options.Now()
 	}
 	m.revokeSessions(r, playerID)
 	delete(r.connections, playerID)
@@ -361,7 +391,7 @@ func (m *Manager) RemoveEmpty(code string) error {
 }
 
 // Expire unconditionally removes a room selected by trusted server code. It
-// defines no timeout policy and does not schedule automatic removal.
+// defines no timeout policy; ExpireIdle applies the idle policy.
 func (m *Manager) Expire(code string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -372,6 +402,53 @@ func (m *Manager) Expire(code string) error {
 	m.revokeSessions(r, "")
 	delete(m.rooms, r.code)
 	return nil
+}
+
+// ExpireIdle removes every room that has had no connected member for at least
+// its state's timeout, revoking it exactly as Expire does. Results are sorted
+// by room code. The clock is read once per sweep.
+func (m *Manager) ExpireIdle() []Expired {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.options.Now()
+	var removed []Expired
+	for _, r := range m.rooms {
+		if r.anyConnected() {
+			continue
+		}
+		state, timeout := r.idleState()
+		idle := now.Sub(r.idleSince)
+		if idle < timeout {
+			continue
+		}
+		removed = append(removed, Expired{Code: r.code, State: state, Members: len(r.members), Idle: idle})
+		m.revokeSessions(r, "")
+		delete(m.rooms, r.code)
+	}
+	slices.SortFunc(removed, func(a, b Expired) int { return strings.Compare(a.Code, b.Code) })
+	return removed
+}
+
+// idleState names the room's state and its idle timeout. A started game is
+// finished only once complete and until a rematch replaces it.
+func (r *room) idleState() (string, time.Duration) {
+	if r.state == nil {
+		return "lobby", lobbyIdleTimeout
+	}
+	// A snapshot failure keeps the room on the longest timeout rather than dropping a game.
+	if snapshot, err := r.state.Snapshot(); err == nil && snapshot.Complete {
+		return "finished", finishedIdleTimeout
+	}
+	return "playing", playingIdleTimeout
+}
+
+func (r *room) anyConnected() bool {
+	for _, member := range r.members {
+		if member.Connected {
+			return true
+		}
+	}
+	return false
 }
 
 // find and lobby require m.mu to be held.

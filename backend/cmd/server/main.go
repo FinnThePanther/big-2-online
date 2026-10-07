@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"big2online/backend/internal/httpapi"
 	"big2online/backend/internal/live"
@@ -36,6 +37,7 @@ func run() int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go service.ExpireIdleRooms(ctx, manager, time.Minute, logger)
 
 	listener, err := net.Listen("tcp", ":"+config.Port)
 	if err != nil {
