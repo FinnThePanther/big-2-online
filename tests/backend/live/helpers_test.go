@@ -71,7 +71,7 @@ func send(t *testing.T, c *websocket.Conn, raw string) {
 }
 
 func command(kind string, fields string) string {
-	return `{"version":1,"type":"` + kind + `","command_id":"` + commandID + `"` + fields + `}`
+	return `{"version":2,"type":"` + kind + `","command_id":"` + commandID + `"` + fields + `}`
 }
 
 func read(t *testing.T, c *websocket.Conn) (map[string]json.RawMessage, []byte) {
@@ -84,8 +84,8 @@ func read(t *testing.T, c *websocket.Conn) (map[string]json.RawMessage, []byte) 
 	}
 	var envelope map[string]json.RawMessage
 	must(t, json.Unmarshal(raw, &envelope))
-	if string(envelope["version"]) != "1" {
-		t.Fatalf("output missing version 1: %s", raw)
+	if string(envelope["version"]) != "2" {
+		t.Fatalf("output missing version 2: %s", raw)
 	}
 	return envelope, raw
 }

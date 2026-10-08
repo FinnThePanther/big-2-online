@@ -8,6 +8,7 @@ import type {
   Rank,
   RoomState,
   ServerEvent,
+  StateEvent,
 } from '../protocol/types'
 
 // Review tooling for ?table-preview only. A fake client that records what the
@@ -71,7 +72,7 @@ export function createPreviewClient(
     error: ErrorCode | null,
   ): CommandResult {
     const context = {
-      version: 1 as const,
+      version: 2 as const,
       type: 'command_result' as const,
       room_code: room.room_code,
       room_revision: room.room_revision,
@@ -88,7 +89,7 @@ export function createPreviewClient(
         }
   }
 
-  function emit(event: ServerEvent) {
+  function emit(event: CommandResult | StateEvent) {
     if (event.type !== 'command_result') {
       room = event.state
       snapshot = { ...snapshot, room }
@@ -103,7 +104,7 @@ export function createPreviewClient(
     type: 'state_snapshot' | 'state_updated',
   ) {
     emit({
-      version: 1,
+      version: 2,
       type,
       state: { ...room, room_revision: room.room_revision + 1, game: next },
     })
@@ -111,7 +112,7 @@ export function createPreviewClient(
 
   function setMembers(change: (member: Member, seat: number) => Member) {
     emit({
-      version: 1,
+      version: 2,
       type: 'room_updated',
       state: {
         ...room,
@@ -129,7 +130,7 @@ export function createPreviewClient(
       used.clear()
       rematches += 1
       emit({
-        version: 1,
+        version: 2,
         type: 'game_started',
         state: {
           ...room,

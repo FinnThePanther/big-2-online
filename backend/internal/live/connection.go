@@ -20,11 +20,6 @@ type output struct {
 	terminal  bool
 }
 
-type pong struct {
-	payload  string
-	received time.Time
-}
-
 type connection struct {
 	server       *Server
 	ws           *websocket.Conn
@@ -33,11 +28,6 @@ type connection struct {
 	closeCode    chan int
 	readFinished chan struct{}
 	authReady    chan struct{}
-	pongs        chan pong
-	healthMu     sync.Mutex
-	pingPayload  string
-	pingStart    time.Time
-	pingEnd      time.Time
 	claim        rooms.Connection
 	// Membership and lifecycle fields below are protected by server.mu.
 	authenticated bool
@@ -48,25 +38,14 @@ type connection struct {
 	endReason     string
 	opened        time.Time
 	id            int64
+	// The outstanding heartbeat payload ("" when none) and its deadline.
+	heartbeatPending string
+	heartbeatExpires time.Time
 }
 
 func newConnection(s *Server, ws *websocket.Conn) *connection {
-	c := &connection{server: s, ws: ws, queue: make(chan output, 32), done: make(chan struct{}), closeCode: make(chan int, 1), readFinished: make(chan struct{}), authReady: make(chan struct{}), pongs: make(chan pong, 1), opened: time.Now()}
+	c := &connection{server: s, ws: ws, queue: make(chan output, 32), done: make(chan struct{}), closeCode: make(chan int, 1), readFinished: make(chan struct{}), authReady: make(chan struct{}), opened: time.Now()}
 	ws.SetReadLimit(protocol.MaxMessageBytes)
-	ws.SetPongHandler(func(payload string) error {
-		received := time.Now()
-		c.healthMu.Lock()
-		matching := payload == c.pingPayload && payload != "" && !received.Before(c.pingStart) && received.Before(c.pingEnd)
-		c.healthMu.Unlock()
-		if !matching {
-			return nil
-		}
-		select {
-		case c.pongs <- pong{payload, received}:
-		default:
-		}
-		return nil
-	})
 	// The reader's default close handler performs network writes. It is safe
 	// concurrently with our application writer and always bounded.
 	ws.SetCloseHandler(func(code int, text string) error {
@@ -237,6 +216,14 @@ func (c *connection) processLocked(cmd command) {
 			batch = append(batch, s.presenceLocked(view.Code, c)...)
 		}
 		s.scheduleLocked(batch)
+		return
+	}
+	if cmd.kind == protocol.TypeHeartbeat {
+		// An echo is not a command: it never produces a result, log line or state
+		// change. Only the outstanding payload received before its deadline counts.
+		if c.heartbeatPending != "" && cmd.payload == c.heartbeatPending && time.Now().Before(c.heartbeatExpires) {
+			c.heartbeatPending = ""
+		}
 		return
 	}
 	view, err := s.manager.ViewConnection(c.claim)
@@ -428,11 +415,9 @@ func (c *connection) heartbeat() {
 		s.mu.Unlock()
 	case <-c.authReady:
 	}
-	ticker := time.NewTicker(s.options.PingInterval)
+	ticker := time.NewTicker(s.options.HeartbeatInterval)
 	defer ticker.Stop()
 	var sequence uint64
-	var pending string
-	var sent, expires time.Time
 	var deadline <-chan time.Time
 	var timer *time.Timer
 	defer func() {
@@ -444,39 +429,36 @@ func (c *connection) heartbeat() {
 		select {
 		case <-c.done:
 			return
-		case pong := <-c.pongs:
-			if pending != "" && pong.payload == pending && !pong.received.Before(sent) && pong.received.Before(expires) {
-				pending, deadline = "", nil
-				c.healthMu.Lock()
-				c.pingPayload = ""
-				c.healthMu.Unlock()
-				if timer != nil {
-					timer.Stop()
-				}
-			}
 		case <-deadline:
 			s.mu.Lock()
-			s.endLocked(c, websocket.CloseGoingAway, reasonHeartbeatTimeout)
-			s.mu.Unlock()
-			return
-		case <-ticker.C:
-			if pending != "" {
-				continue
-			}
-			sequence++
-			pending = strconv.FormatUint(sequence, 10)
-			sent = time.Now()
-			expires = sent.Add(s.options.PongTimeout)
-			c.healthMu.Lock()
-			c.pingPayload, c.pingStart, c.pingEnd = pending, sent, expires
-			c.healthMu.Unlock()
-			if err := c.ws.WriteControl(websocket.PingMessage, []byte(pending), time.Now().Add(s.options.WriteTimeout)); err != nil {
-				s.mu.Lock()
-				s.endLocked(c, websocket.CloseGoingAway, reasonWriteError)
+			// A satisfied heartbeat clears the pending payload before its deadline.
+			if c.heartbeatPending != "" {
+				s.endLocked(c, websocket.CloseGoingAway, reasonHeartbeatTimeout)
 				s.mu.Unlock()
 				return
 			}
-			timer = time.NewTimer(time.Until(expires))
+			s.mu.Unlock()
+			deadline = nil
+		case <-ticker.C:
+			s.mu.Lock()
+			if c.heartbeatPending != "" {
+				s.mu.Unlock()
+				continue
+			}
+			sequence++
+			payload := strconv.FormatUint(sequence, 10)
+			// Heartbeats share the FIFO queue with all other application output.
+			if !s.enqueueLocked(c, output{value: protocol.Heartbeat{Envelope: protocol.Envelope{Version: protocol.Version, Type: protocol.TypeHeartbeat}, Payload: payload}}) {
+				s.mu.Unlock()
+				return
+			}
+			c.heartbeatPending = payload
+			c.heartbeatExpires = time.Now().Add(s.options.HeartbeatTimeout)
+			s.mu.Unlock()
+			if timer != nil {
+				timer.Stop()
+			}
+			timer = time.NewTimer(s.options.HeartbeatTimeout)
 			deadline = timer.C
 		}
 	}

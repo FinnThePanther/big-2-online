@@ -27,6 +27,7 @@ const commandTypes = {
   pass: "PassCommand",
   request_rematch: "RequestRematchCommand",
   sync_state: "SyncStateCommand",
+  heartbeat: "HeartbeatMessage",
 };
 assert.deepEqual(
   Object.keys(fixtures.registration_requests).sort(),
@@ -76,7 +77,13 @@ for (const [name, message] of Object.entries(fixtures.registration_requests)) {
   );
 }
 for (const [name, message] of Object.entries(fixtures.commands)) {
-  checkLiteral(`command_${name}`, message, commandTypes[name], "ClientCommand");
+  // The echo is a client message but not a command: it has no command_id.
+  checkLiteral(
+    `command_${name}`,
+    message,
+    commandTypes[name],
+    name === "heartbeat" ? undefined : "ClientCommand",
+  );
 }
 for (const [name, message] of Object.entries(fixtures.registration_responses)) {
   checkLiteral(`response_${name}`, message, "RegistrationResponse");
@@ -84,7 +91,11 @@ for (const [name, message] of Object.entries(fixtures.registration_responses)) {
 const stateDiscriminators = new Set();
 for (const [name, message] of Object.entries(fixtures.events)) {
   const type =
-    message.type === "command_result" ? "CommandResult" : "StateEvent";
+    message.type === "command_result"
+      ? "CommandResult"
+      : message.type === "heartbeat"
+        ? "HeartbeatMessage"
+        : "StateEvent";
   if (type === "StateEvent") stateDiscriminators.add(message.type);
   checkLiteral(`event_${name}`, message, type, "ServerEvent");
 }

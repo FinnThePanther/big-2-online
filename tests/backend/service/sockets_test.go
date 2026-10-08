@@ -89,7 +89,7 @@ func newSockets(t *testing.T) (*rooms.Manager, *live.Server, rooms.Session) {
 	}
 	sockets, err := live.New(manager, live.Options{
 		AuthenticationTimeout: 3 * time.Second,
-		PingInterval:          10 * time.Second,
+		HeartbeatInterval:     10 * time.Second,
 		CloseGrace:            200 * time.Millisecond,
 	})
 	if err != nil {
@@ -123,7 +123,7 @@ func authenticateSocket(t *testing.T, conn *websocket.Conn, token string) {
 		t.Fatal(err)
 	}
 	if err := conn.WriteJSON(map[string]any{
-		"version": 1, "type": "authenticate", "command_id": "a7b046be-0726-4c76-a4d1-6f8658901870", "session_token": token,
+		"version": 2, "type": "authenticate", "command_id": "a7b046be-0726-4c76-a4d1-6f8658901870", "session_token": token,
 	}); err != nil {
 		t.Fatal(err)
 	}

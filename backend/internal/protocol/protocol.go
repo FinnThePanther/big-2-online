@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	Version                      = 1
+	Version                      = 2
 	MaxMessageBytes              = 16384
 	MaxRevision                  = 9007199254740991
 	AuthenticationTimeoutSeconds = 5
@@ -30,6 +30,7 @@ const (
 	TypePass           = "pass"
 	TypeRequestRematch = "request_rematch"
 	TypeSyncState      = "sync_state"
+	TypeHeartbeat      = "heartbeat"
 	TypeSessionCreated = "session_created"
 	TypeCommandResult  = "command_result"
 	TypeStateSnapshot  = "state_snapshot"
@@ -140,6 +141,13 @@ type RequestRematchCommand struct {
 }
 
 type SyncStateCommand = Command
+
+// Heartbeat is sent by the server and echoed unchanged by the client. It is not
+// a command: it has no command_id and gets no command_result.
+type Heartbeat struct {
+	Envelope
+	Payload string `json:"payload"`
+}
 
 type RegistrationResponse struct {
 	Envelope

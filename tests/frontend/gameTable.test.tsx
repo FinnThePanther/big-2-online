@@ -76,7 +76,8 @@ function fakeClient(initial: GameState) {
   };
   const emit = (event: ServerEvent) =>
     act(() => {
-      if (event.type !== "command_result") room = event.state;
+      if (event.type !== "command_result" && event.type !== "heartbeat")
+        room = event.state;
       for (const listener of [...listeners]) listener(event);
     });
   return { client, sent, emit };
@@ -266,7 +267,7 @@ describe("GameTable", () => {
       expect(button("Playing\u2026").disabled).toBe(true);
 
       emit({
-        version: 1,
+        version: 2,
         type: "command_result",
         command_id: "cmd-1",
         status: "rejected",
@@ -380,7 +381,7 @@ describe("GameTable rematch", () => {
       nextMembers: Member[],
     ) => {
       fake.emit({
-        version: 1,
+        version: 2,
         type,
         state: {
           room_code: "ABCDEF",
@@ -428,7 +429,7 @@ describe("GameTable rematch", () => {
 
     // Acceptance alone is not readiness: the game revision never moves.
     emit({
-      version: 1,
+      version: 2,
       type: "command_result",
       command_id: "cmd-1",
       status: "accepted",
@@ -488,7 +489,7 @@ describe("GameTable rematch", () => {
     expect(button("Waiting\u2026").disabled).toBe(true);
 
     emit({
-      version: 1,
+      version: 2,
       type: "command_result",
       command_id: "cmd-1",
       status: "rejected",

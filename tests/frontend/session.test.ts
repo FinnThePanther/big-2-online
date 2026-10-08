@@ -26,7 +26,7 @@ describe("session store with working storage", () => {
     const store = createSessionStore(() => storage);
     // A RegistrationResponse carries more than the stored fields.
     const response = {
-      version: 1,
+      version: 2,
       type: "session_created",
       command_id: "c-1",
       ...session,

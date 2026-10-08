@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,107 +19,206 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func TestHeartbeatRequiresMatchingPongRatherThanApplicationTraffic(t *testing.T) {
-	for _, mode := range []string{"matching", "unrelated pong", "missing pong"} {
-		t.Run(mode, func(t *testing.T) {
-			m, sessions := room(t, 2)
-			url := serve(t, m, live.Options{PingInterval: 40 * time.Millisecond, PongTimeout: 100 * time.Millisecond})
-			peer := dial(t, url, nil)
-			authenticate(t, peer, sessions[1].Token)
-			c := dial(t, url, nil)
-			state, _ := authenticate(t, c, sessions[0].Token)
-			peerState, _ := event(t, peer, "room_updated")
-			// Keep the healthy peer's real reader running so its default
-			// Ping handler can answer while we await the tested client's loss.
-			type peerRead struct {
-				raw []byte
-				err error
-			}
-			peerOutput, peerDone := make(chan peerRead, 1), make(chan struct{})
-			go func() {
-				defer close(peerDone)
-				peer.SetReadDeadline(time.Now().Add(readBudget))
-				_, raw, err := peer.ReadMessage()
-				peerOutput <- peerRead{raw, err}
-			}()
-			defer func() { peer.Close(); <-peerDone }()
-			pingCount := 0
-			c.SetPingHandler(func(payload string) error {
-				pingCount++
-				if mode == "missing pong" {
-					return nil
-				}
-				pong := payload
-				if mode == "unrelated pong" {
-					pong += "-not-matching"
-				}
-				if err := c.WriteControl(websocket.PongMessage, []byte(pong), time.Now().Add(readBudget)); err != nil {
-					return err
-				}
-				if mode == "matching" && pingCount == 3 {
-					return c.WriteMessage(websocket.TextMessage, []byte(command("sync_state", "")))
-				}
-				return nil
-			})
-			if mode == "matching" {
-				refreshed, _ := recovery(t, c) // Reading services Ping/Pong while idle.
-				if pingCount < 3 || !reflect.DeepEqual(refreshed, state) {
-					t.Fatal("idle responsive client disconnected or mutated state")
-				}
+// heartbeatClient stands in for a browser behind a proxy. Like Cloudflare's
+// edge, the gorilla default Ping handler answers protocol Pings on its behalf;
+// only the JSON heartbeat is answered (or not) by the injected echo function.
+type heartbeatClient struct {
+	conn       *websocket.Conn
+	writeMu    sync.Mutex // gorilla allows one concurrent writer
+	heartbeats chan []byte
+	frames     chan []byte // every non-heartbeat frame, in arrival order
+	done       chan error
+}
+
+func startHeartbeatClient(conn *websocket.Conn, echo func(payload string) []string) *heartbeatClient {
+	h := &heartbeatClient{conn: conn, heartbeats: make(chan []byte, 256), frames: make(chan []byte, 256), done: make(chan error, 1)}
+	go func() {
+		for {
+			_, raw, err := conn.ReadMessage()
+			if err != nil {
+				h.done <- err
 				return
 			}
-			// Actual commands continue during the failed health check. Their
-			// results must not refresh the outstanding matching-Pong deadline.
-			stop, done := make(chan struct{}), make(chan struct{})
-			go func() {
-				defer close(done)
-				ticker := time.NewTicker(15 * time.Millisecond)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-stop:
-						return
-					case <-ticker.C:
-						if err := c.WriteMessage(websocket.TextMessage, []byte(command("sync_state", ""))); err != nil {
+			var frame struct {
+				Type    string `json:"type"`
+				Payload string `json:"payload"`
+			}
+			if json.Unmarshal(raw, &frame) != nil || frame.Type != protocol.TypeHeartbeat {
+				h.frames <- raw
+				continue
+			}
+			h.heartbeats <- raw
+			for _, payload := range echo(frame.Payload) {
+				quoted, _ := json.Marshal(payload)
+				h.write(`{"version":2,"type":"heartbeat","payload":` + string(quoted) + `}`)
+			}
+		}
+	}()
+	return h
+}
+
+func (h *heartbeatClient) write(raw string) error {
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	h.conn.SetWriteDeadline(time.Now().Add(readBudget))
+	return h.conn.WriteMessage(websocket.TextMessage, []byte(raw))
+}
+
+func (h *heartbeatClient) next(t *testing.T, from chan []byte) []byte {
+	t.Helper()
+	select {
+	case raw := <-from:
+		return raw
+	case err := <-h.done:
+		t.Fatalf("connection ended while awaiting a frame: %v", err)
+	case <-time.After(readBudget):
+		t.Fatal("timed out awaiting a frame")
+	}
+	return nil
+}
+
+func echoExactly(payload string) []string { return []string{payload} }
+
+func stateEvent(t *testing.T, raw []byte, kind string) protocol.RoomState {
+	t.Helper()
+	var e protocol.StateEvent
+	must(t, json.Unmarshal(raw, &e))
+	if e.Type != kind {
+		t.Fatalf("want %s, got %s", kind, raw)
+	}
+	return e.State
+}
+
+func TestMissedHeartbeatCutsOnlyTheDeadClient(t *testing.T) {
+	modes := map[string]func(string) []string{
+		"silent":                   func(string) []string { return nil },
+		"wrong payload":            func(payload string) []string { return []string{payload + "-stale"} },
+		"application traffic only": func(string) []string { return nil },
+	}
+	for mode, echo := range modes {
+		t.Run(mode, func(t *testing.T) {
+			m, sessions := room(t, 2)
+			sink := &logSink{}
+			url := serve(t, m, live.Options{Logger: sink.logger(), HeartbeatInterval: 40 * time.Millisecond, HeartbeatTimeout: 100 * time.Millisecond})
+			peerConn := dial(t, url, nil)
+			authenticate(t, peerConn, sessions[1].Token)
+			peer := startHeartbeatClient(peerConn, echoExactly)
+			deadConn := dial(t, url, nil)
+			authenticate(t, deadConn, sessions[0].Token)
+			dead := startHeartbeatClient(deadConn, echo)
+			joined := stateEvent(t, peer.next(t, peer.frames), "room_updated")
+			if mode == "application traffic only" {
+				// Commands keep arriving; their results must not stand in for the echo.
+				stop, stopped := make(chan struct{}), make(chan struct{})
+				go func() {
+					defer close(stopped)
+					ticker := time.NewTicker(15 * time.Millisecond)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-stop:
 							return
+						case <-ticker.C:
+							if dead.write(command("sync_state", "")) != nil {
+								return
+							}
 						}
 					}
+				}()
+				defer func() { close(stop); <-stopped }()
+			}
+			select {
+			case err := <-dead.done:
+				var closeErr *websocket.CloseError
+				if !errors.As(err, &closeErr) || closeErr.Code != websocket.CloseGoingAway {
+					t.Fatalf("want close 1001, got %v", err)
 				}
-			}()
-			defer func() { close(stop); c.Close(); <-done }()
-			must(t, c.SetReadDeadline(time.Now().Add(readBudget)))
-			start := time.Now()
+			case <-time.After(time.Second):
+				t.Fatal("unanswered heartbeat did not end the connection within interval + timeout + slack")
+			}
+			records := waitForLog(t, sink, "heartbeat timeout close", func(records []record) bool {
+				return len(where(records, func(r record) bool { return r.msg() == "connection closed" })) > 0
+			})
+			closes := where(records, func(r record) bool { return r.msg() == "connection closed" })
+			if len(closes) != 1 || closes[0].str(t, "reason") != "heartbeat_timeout" || closes[0].num(t, "close_code") != websocket.CloseGoingAway {
+				t.Fatalf("want one heartbeat_timeout close, got %v", closes)
+			}
+
+			// Frames reach the peer in order, so a sync_state round trip proves
+			// the dead client's departure produced exactly one presence update.
+			must(t, peer.write(command("sync_state", "")))
+			var frames [][]byte
 			for {
-				_, _, err := c.ReadMessage()
-				if err == nil {
-					continue
+				raw := peer.next(t, peer.frames)
+				frames = append(frames, raw)
+				if strings.Contains(string(raw), `"state_snapshot"`) {
+					break
 				}
-				var timeout net.Error
-				if errors.As(err, &timeout) && timeout.Timeout() {
-					t.Fatal("application traffic or unrelated Pong kept failed heartbeat alive")
-				}
-				break
 			}
-			if pingCount == 0 || time.Since(start) > time.Second {
-				t.Fatal("health timeout was not bounded by injected timings")
+			if len(frames) != 3 {
+				t.Fatalf("peer received %d frames, want room_updated, result, snapshot: %s", len(frames), frames)
 			}
-			observed := <-peerOutput
-			must(t, observed.err)
-			var update struct {
-				Type  string             `json:"type"`
-				State protocol.RoomState `json:"state"`
-			}
-			must(t, json.Unmarshal(observed.raw, &update))
-			if update.Type != "room_updated" {
-				t.Fatalf("heartbeat cleanup emitted unexpected event: %s", observed.raw)
-			}
-			disconnected := update.State
-			peerState.RoomRevision++
-			peerState.Members[0].Connected = false
-			if !reflect.DeepEqual(disconnected, peerState) {
-				t.Fatal("failed heartbeat did not clean up exactly affected presence")
+			want := joined
+			want.RoomRevision++
+			want.Members = append(protocol.List[protocol.Member](nil), joined.Members...)
+			want.Members[0].Connected = false
+			if got := stateEvent(t, frames[0], "room_updated"); !reflect.DeepEqual(got, want) {
+				t.Fatalf("presence update = %+v, want only member 0 disconnected at revision+1: %+v", got, want)
 			}
 		})
+	}
+}
+
+func TestEchoedHeartbeatsKeepConnectionWithoutCommandSideEffects(t *testing.T) {
+	m, sessions := room(t, 1)
+	sink := &logSink{}
+	url := serve(t, m, live.Options{Logger: sink.logger(), HeartbeatInterval: 40 * time.Millisecond, HeartbeatTimeout: 100 * time.Millisecond})
+	conn := dial(t, url, nil)
+	var pings atomic.Int32
+	conn.SetPingHandler(func(string) error { pings.Add(1); return nil })
+	state, _ := authenticate(t, conn, sessions[0].Token)
+	client := startHeartbeatClient(conn, echoExactly)
+
+	// Four heartbeats span more than one full HeartbeatTimeout, so a deadline
+	// left running after an echo would already have closed the connection.
+	payloads := map[string]bool{}
+	for range 4 {
+		var frame map[string]json.RawMessage
+		must(t, json.Unmarshal(client.next(t, client.heartbeats), &frame))
+		var payload string
+		if len(frame) != 3 || string(frame["version"]) != "2" || string(frame["type"]) != `"heartbeat"` ||
+			json.Unmarshal(frame["payload"], &payload) != nil || payload == "" || payloads[payload] {
+			t.Fatalf("heartbeat is not exactly a v2 frame with a fresh payload: %v", frame)
+		}
+		payloads[payload] = true
+	}
+	select {
+	case err := <-client.done:
+		t.Fatalf("echoing client was disconnected: %v", err)
+	default:
+	}
+
+	// Had an echo produced a result, it would precede the sync_state result.
+	must(t, client.write(command("sync_state", "")))
+	var resultFrame map[string]json.RawMessage
+	raw := client.next(t, client.frames)
+	must(t, json.Unmarshal(raw, &resultFrame))
+	checkResult(t, resultFrame, raw, "accepted", "", id())
+	if refreshed := stateEvent(t, client.next(t, client.frames), "state_snapshot"); !reflect.DeepEqual(refreshed, state) {
+		t.Fatal("echoing heartbeats changed room state or revision")
+	}
+	if pings.Load() != 0 {
+		t.Fatal("server sent a protocol Ping")
+	}
+	records := waitForLog(t, sink, "sync_state command line", func(records []record) bool {
+		return len(where(records, func(r record) bool { return r["command"] == "sync_state" })) > 0
+	})
+	var commands []any
+	for _, r := range where(records, func(r record) bool { return strings.HasPrefix(r.msg(), "command ") }) {
+		commands = append(commands, r.msg()+" "+fmt.Sprint(r["command"]))
+	}
+	if want := []any{"command accepted sync_state"}; !reflect.DeepEqual(commands, want) {
+		t.Fatalf("heartbeats must not be logged as commands: %v", commands)
 	}
 }
 

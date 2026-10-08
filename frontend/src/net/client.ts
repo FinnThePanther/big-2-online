@@ -5,6 +5,7 @@ import {
   TypeCommandResult,
   TypeGameCompleted,
   TypeGameStarted,
+  TypeHeartbeat,
   TypeLeaveRoom,
   TypeRoomUpdated,
   TypeStateSnapshot,
@@ -94,6 +95,7 @@ const NormalClosure = 1000
 const RetryBaseMs = [500, 1000, 2000, 4000, 8000, 10000]
 const ProbeTimeoutMs = 5000
 const UnansweredMs = 5000
+const SilenceMs = 30000
 
 const stateEventTypes: ReadonlySet<string> = new Set([
   TypeStateSnapshot,
@@ -160,6 +162,10 @@ function parseServerEvent(
     if (frame.status !== StatusAccepted && frame.status !== StatusRejected) {
       return { problem: 'command result has an unknown status' }
     }
+  } else if (frame.type === TypeHeartbeat) {
+    if (typeof frame.payload !== 'string') {
+      return { problem: 'heartbeat has no payload' }
+    }
   } else if (
     typeof frame.type !== 'string' ||
     !stateEventTypes.has(frame.type)
@@ -217,6 +223,7 @@ export function createGameClient(options: ClientOptions): GameClient {
   let attempts = 0
   let retryTimer: Timer | null = null
   let probeTimer: Timer | null = null
+  let silenceTimer: Timer | null = null
   let unsubscribeLifecycle: (() => void) | null = null
 
   function notify(event: ServerEvent | null) {
@@ -250,6 +257,8 @@ export function createGameClient(options: ClientOptions): GameClient {
   function stopLiveTimers() {
     clearTimer(probeTimer)
     probeTimer = null
+    clearTimer(silenceTimer)
+    silenceTimer = null
     for (const entry of unanswered.values()) {
       clearTimer(entry.timer)
       entry.timer = null
@@ -306,6 +315,18 @@ export function createGameClient(options: ClientOptions): GameClient {
       probeTimer = null
       beginReconnect(true)
     }, ProbeTimeoutMs)
+  }
+
+  // Every frame is a sign of life. While ready, 30 s without one runs the probe.
+  function restartSilenceTimer() {
+    clearTimer(silenceTimer)
+    silenceTimer = null
+    if (snapshot.status === 'ready' && socket !== null && !clientClosing) {
+      silenceTimer = setTimeout(() => {
+        silenceTimer = null
+        probe()
+      }, SilenceMs)
+    }
   }
 
   function startAttempt() {
@@ -395,12 +416,29 @@ export function createGameClient(options: ClientOptions): GameClient {
   function handleMessage(data: unknown) {
     clearTimer(probeTimer)
     probeTimer = null
+    processMessage(data)
+    restartSilenceTimer()
+  }
+
+  function processMessage(data: unknown) {
     const parsed = parseServerEvent(data)
     if ('problem' in parsed) {
       options.onInvalidMessage?.(parsed.problem)
       return
     }
     const { event } = parsed
+
+    if (event.type === TypeHeartbeat) {
+      // Answered from the message handler, not a timer, and kept from subscribers.
+      socket?.send(
+        JSON.stringify({
+          version: Version,
+          type: TypeHeartbeat,
+          payload: event.payload,
+        }),
+      )
+      return
+    }
 
     if (event.type === TypeCommandResult) {
       if (event.status === StatusAccepted) {

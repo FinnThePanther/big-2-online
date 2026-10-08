@@ -101,7 +101,7 @@ func TestInvalidTransportConfigurationIsRejected(t *testing.T) {
 		})
 	}
 	for _, options := range []live.Options{
-		{AuthenticationTimeout: -time.Second}, {PingInterval: -time.Second}, {PongTimeout: -time.Second},
+		{AuthenticationTimeout: -time.Second}, {HeartbeatInterval: -time.Second}, {HeartbeatTimeout: -time.Second},
 		{WriteTimeout: -time.Second}, {CloseGrace: -time.Second},
 	} {
 		s, err := live.New(m, options)

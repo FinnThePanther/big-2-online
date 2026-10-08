@@ -108,7 +108,7 @@ func TestInvalidAuthenticationCannotDiscloseOrDisplaceMembership(t *testing.T) {
 		{name: "nonstring", fields: `,"session_token":7`},
 		{name: "malformed", fields: `,"session_token":"credential-private-sentinel"`},
 		{name: "unknown", fields: `,"session_token":"` + unknown + `"`},
-		{name: "credential takes precedence over missing id", fields: `{"version":1,"type":"authenticate"}`, uncorrelated: true},
+		{name: "credential takes precedence over missing id", fields: `{"version":2,"type":"authenticate"}`, uncorrelated: true},
 		{name: "revoked", revoke: true},
 		{name: "expired room", expire: true},
 		{name: "restart", restart: true},
@@ -149,7 +149,7 @@ func TestInvalidAuthenticationCannotDiscloseOrDisplaceMembership(t *testing.T) {
 }
 
 func TestPreauthenticationDenialAndOpeningDeadline(t *testing.T) {
-	for _, kind := range []string{"sync_state", "set_ready", "unknown", "missing command id", "unsupported version", "timeout"} {
+	for _, kind := range []string{"sync_state", "set_ready", "unknown", "missing command id", "unsupported version", "heartbeat", "timeout"} {
 		t.Run(kind, func(t *testing.T) {
 			m, sessions := room(t, 1)
 			before := lookup(t, m, sessions[0].Identity.RoomCode)
@@ -159,9 +159,12 @@ func TestPreauthenticationDenialAndOpeningDeadline(t *testing.T) {
 				correlation = nil
 			} else if kind == "missing command id" {
 				correlation = nil
-				send(t, c, `{"version":1,"type":"sync_state"}`)
+				send(t, c, `{"version":2,"type":"sync_state"}`)
+			} else if kind == "heartbeat" {
+				correlation = nil
+				send(t, c, `{"version":2,"type":"heartbeat","payload":"1"}`)
 			} else if kind == "unsupported version" {
-				send(t, c, `{"version":2,"type":"sync_state","command_id":"`+commandID+`"}`)
+				send(t, c, `{"version":1,"type":"sync_state","command_id":"`+commandID+`"}`)
 			} else {
 				fields := ""
 				if kind == "set_ready" {

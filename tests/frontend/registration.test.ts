@@ -94,7 +94,7 @@ describe("register request", () => {
         "application/json",
       );
       expect(calls[0].body).toEqual({
-        version: 1,
+        version: 2,
         type: input.type,
         command_id: expect.stringMatching(UuidPattern),
         ...fields,
@@ -133,7 +133,7 @@ describe("register success", () => {
 describe("register response validation", () => {
   // Each variant must be rejected so a malformed session is never saved.
   it.each<[string, (call: Call) => Response]>([
-    ["wrong version", (c) => json(created(c, { version: 2 }), 201)],
+    ["wrong version", (c) => json(created(c, { version: 1 }), 201)],
     ["wrong type", (c) => json(created(c, { type: "command_result" }), 201)],
     [
       "missing session_token",

@@ -196,7 +196,7 @@ describe("lobbyErrorMessage", () => {
 });
 
 describe("commandReducer", () => {
-  const base = { version: 1, type: "command_result" } as const;
+  const base = { version: 2, type: "command_result" } as const;
   const context = {
     room_code: "ABCDEF",
     room_revision: 3,

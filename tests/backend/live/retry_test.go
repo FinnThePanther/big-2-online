@@ -43,11 +43,11 @@ func TestWireRetryUsesTypedContentAndPreservesFirstOutcome(t *testing.T) {
 	upper := strings.ToUpper(lower)
 	// Structural rejection cannot reserve this ID. Read/auth IDs likewise remain
 	// outside mutation history, although they share the fixed helper ID.
-	malformed := fmt.Sprintf(`{"version":1,"type":"set_ready","command_id":"%s","expected_room_revision":%d,"ready":"bad"}`, upper, p.states[0].RoomRevision)
+	malformed := fmt.Sprintf(`{"version":2,"type":"set_ready","command_id":"%s","expected_room_revision":%d,"ready":"bad"}`, upper, p.states[0].RoomRevision)
 	send(t, p.clients[0], malformed)
 	intentResult(t, p.clients[0], "rejected", protocol.ErrInvalidMessage, &upper, sessions)
 	p.unchanged(t)
-	raw := fmt.Sprintf(`{"version":1,"type":"set_ready","command_id":"%s","expected_room_revision":%d,"ready":true}`, upper, p.states[0].RoomRevision)
+	raw := fmt.Sprintf(`{"version":2,"type":"set_ready","command_id":"%s","expected_room_revision":%d,"ready":true}`, upper, p.states[0].RoomRevision)
 	send(t, p.clients[0], raw)
 	original := intentResult(t, p.clients[0], "accepted", "", &upper, sessions)
 	for i, c := range p.clients {
@@ -65,14 +65,14 @@ func TestWireRetryUsesTypedContentAndPreservesFirstOutcome(t *testing.T) {
 	p.mutate(t, 0, "set_rules", roomFields(p.states[0].RoomRevision, `,"rules":{"allow_triplets":true}`), "room_updated")
 	// Object order/whitespace and decoded escapes are presentation only; UUID
 	// value is case insensitive. Exact original ID spelling must be replayed.
-	retry := fmt.Sprintf(" { \"ready\":true, \"command_id\":\"%s\", \"type\":\"set_\\u0072eady\", \"expected_room_revision\":%d, \"version\":1 } ", lower, *original.RoomRevision-1)
+	retry := fmt.Sprintf(" { \"ready\":true, \"command_id\":\"%s\", \"type\":\"set_\\u0072eady\", \"expected_room_revision\":%d, \"version\":2 } ", lower, *original.RoomRevision-1)
 	replayWire(t, p, 0, retry, &upper, original)
 	replayWire(t, p, 0, noopRaw, noopID, noop)
 	for _, extra := range []string{
 		fmt.Sprintf(`"expected_room_revision":%d,"ready":false`, *original.RoomRevision-1),
 		fmt.Sprintf(`"expected_room_revision":%d,"ready":true`, p.states[0].RoomRevision),
 	} {
-		conflict := fmt.Sprintf(`{"version":1,"type":"set_ready","command_id":"%s",%s}`, lower, extra)
+		conflict := fmt.Sprintf(`{"version":2,"type":"set_ready","command_id":"%s",%s}`, lower, extra)
 		send(t, p.clients[0], conflict)
 		r := intentResult(t, p.clients[0], "rejected", protocol.ErrCommandIDConflict, &lower, sessions)
 		checkContext(t, r, p.states[0])

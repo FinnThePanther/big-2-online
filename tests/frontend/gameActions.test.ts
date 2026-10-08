@@ -58,7 +58,7 @@ function accepted(
   gameRevision: number | null,
 ): CommandResult {
   return {
-    version: 1,
+    version: 2,
     type: "command_result",
     command_id: commandId,
     status: "accepted",

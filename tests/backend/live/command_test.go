@@ -24,7 +24,7 @@ var mutationIDs atomic.Uint64
 func intent(kind, fields string) (string, *string) {
 	n := mutationIDs.Add(1)
 	id := fmt.Sprintf("%08x-0000-4000-8000-%012x", n, n)
-	return `{"version":1,"type":"` + kind + `","command_id":"` + id + `"` + fields + `}`, &id
+	return `{"version":2,"type":"` + kind + `","command_id":"` + id + `"` + fields + `}`, &id
 }
 
 func roomFields(revision int64, extra string) string {
