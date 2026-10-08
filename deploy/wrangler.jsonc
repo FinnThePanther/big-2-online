@@ -12,7 +12,8 @@
     "run_worker_first": ["/api/*"],
   },
   "vars": { "WS_ALLOWED_ORIGINS": "https://big-2.finnthepanther.com" },
-  "observability": { "enabled": true },
+  // Invocation logs would store request headers, including client IPs.
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
   "containers": [
     {
       "class_name": "Backend",
