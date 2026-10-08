@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
+	"strings"
 
 	"big2online/backend/internal/protocol"
 	"big2online/backend/internal/rooms"
@@ -32,17 +34,17 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, route string) 
 		return
 	}
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
-		writeRegistrationError(w, nil, protocol.ErrInvalidMessage)
+		s.registrationRejected(w, route, nil, nil, protocol.ErrInvalidMessage, nil)
 		return
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRegistrationBytes))
 	if err != nil {
-		writeRegistrationError(w, nil, protocol.ErrInvalidMessage)
+		s.registrationRejected(w, route, nil, nil, protocol.ErrInvalidMessage, nil)
 		return
 	}
 	request := decodeRegistration(raw, route)
 	if request.code != "" {
-		writeRegistrationError(w, request.id, request.code)
+		s.registrationRejected(w, route, request.id, nil, request.code, nil)
 		return
 	}
 	var session rooms.Session
@@ -52,8 +54,15 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, route string) 
 		session, err = s.joinSession(request.roomCode, request.displayName)
 	}
 	if err != nil {
-		writeRegistrationError(w, request.id, registrationError(err))
+		var roomCode []slog.Attr
+		if route == protocol.TypeJoinRoom {
+			roomCode = roomCodeAttr(request.roomCode)
+		}
+		s.registrationRejected(w, route, request.id, roomCode, registrationError(err), err)
 		return
+	}
+	if route == protocol.TypeCreateRoom {
+		s.log(slog.LevelInfo, "room created", slog.String("room_code", session.Identity.RoomCode), slog.String("player_id", session.Identity.PlayerID))
 	}
 	writeRegistration(w, http.StatusCreated, protocol.RegistrationResponse{
 		Envelope:  protocol.Envelope{Version: protocol.Version, Type: protocol.TypeSessionCreated},
@@ -69,9 +78,38 @@ func (s *Server) joinSession(code, displayName string) (rooms.Session, error) {
 	defer s.mu.Unlock()
 	session, err := s.manager.JoinSession(code, displayName)
 	if err == nil {
+		if view, err := s.manager.ViewSession(session.Token); err == nil {
+			s.log(slog.LevelInfo, "room joined", slog.String("room_code", session.Identity.RoomCode),
+				slog.String("player_id", session.Identity.PlayerID), slog.Int("members", len(view.Members)))
+		}
 		s.broadcastLocked(session.Identity.RoomCode, nil)
 	}
 	return session, err
+}
+
+// registrationRejected logs the failed request, then replies. cause is the
+// underlying failure and is logged only for an internal error.
+func (s *Server) registrationRejected(w http.ResponseWriter, route string, id *string, roomCode []slog.Attr, code protocol.ErrorCode, cause error) {
+	level := slog.LevelInfo
+	attrs := append([]slog.Attr{slog.String("route", route), slog.String("error", string(code))}, roomCode...)
+	if code == protocol.ErrInternal {
+		level = slog.LevelError
+		if cause != nil {
+			attrs = append(attrs, slog.String("cause", cause.Error()))
+		}
+	}
+	s.log(level, "registration rejected", attrs...)
+	writeRegistrationError(w, id, code)
+}
+
+// roomCodeAttr names a requested room only if it is shaped like a room code, so
+// arbitrary client text never reaches the log.
+func roomCodeAttr(requested string) []slog.Attr {
+	code := strings.ToUpper(strings.TrimSpace(requested))
+	if len(code) != 6 || strings.Trim(code, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789") != "" {
+		return nil
+	}
+	return []slog.Attr{slog.String("room_code", code)}
 }
 
 func registrationError(err error) protocol.ErrorCode {

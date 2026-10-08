@@ -108,12 +108,26 @@ func TestFailedStartRetryRetainsSanitizedResultUntilNewIntent(t *testing.T) {
 		return cards.NewDeck(), nil
 	}})
 	sessions := readySessions(t, m, 4)
-	p := connectCommands(t, m, sessions[:1], serve(t, m, live.Options{}))
+	logs := &logSink{}
+	p := connectCommands(t, m, sessions[:1], serve(t, m, live.Options{Logger: logs.logger()}))
 	raw, id := intent("start_game", roomFields(p.states[0].RoomRevision, ""))
 	send(t, p.clients[0], raw)
 	original := intentResult(t, p.clients[0], "rejected", protocol.ErrInternal, id, sessions)
 	if strings.Contains(original.Error.Message, "private") || calls.Load() != 1 {
 		t.Fatal("first failure unsanitized or provider repeated")
+	}
+	// The cause the client must not see is what the operator needs: one ERROR
+	// line with the command context and the provider failure.
+	var failures []record
+	waitForLog(t, logs, "the internal_error line", func(rs []record) bool {
+		failures = where(rs, func(r record) bool { return r["level"] == "ERROR" })
+		return len(failures) > 0
+	})
+	if f := failures[0]; len(failures) != 1 || f.msg() != "command rejected" || f.str(t, "error") != "internal_error" ||
+		f.str(t, "command") != "start_game" || f.str(t, "room_code") != sessions[0].Identity.RoomCode ||
+		f.str(t, "player_id") != sessions[0].Identity.PlayerID || f.str(t, "command_id") != *id ||
+		!strings.Contains(f.str(t, "cause"), "private-shuffle-credential") {
+		t.Fatalf("want one ERROR command rejected with the provider cause, got %v", failures)
 	}
 	fail.Store(false)
 	replayWire(t, p, 0, raw, id, original)

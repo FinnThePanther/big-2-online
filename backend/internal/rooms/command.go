@@ -2,6 +2,7 @@ package rooms
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 
 	"big2online/backend/internal/cards"
@@ -89,7 +90,7 @@ func (m *Manager) Execute(connection Connection, command Command) (CommandResult
 	if retained, ok := r.history[connection.playerID][key]; command.ID != "" && ok {
 		current, err := r.commandResult()
 		if err != nil {
-			return CommandResult{}, ErrInternal
+			return CommandResult{}, fmt.Errorf("%w: %v", ErrInternal, err)
 		}
 		if !sameCommand(retained.command, command) {
 			current.CommandID = command.ID
@@ -115,7 +116,7 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 	r := connection.room
 	current, err := r.commandResult()
 	if err != nil {
-		return CommandResult{}, ErrInternal
+		return CommandResult{}, fmt.Errorf("%w: %v", ErrInternal, err)
 	}
 	if err := r.commandPrecondition(connection.playerID, command, current); err != nil {
 		return current, err
@@ -147,14 +148,17 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 		if (command.Kind == Play || command.Kind == Pass) && (err == ErrInvalidPlay || err == ErrInvalidPass) {
 			return current, err
 		}
-		return current, ErrInternal
+		if err == ErrInternal {
+			return current, err
+		}
+		return current, fmt.Errorf("%w: %v", ErrInternal, err)
 	}
 	if candidate.revision == r.revision {
 		return current, nil
 	}
 	result, err := candidate.commandResult()
 	if err != nil {
-		return current, ErrInternal
+		return current, fmt.Errorf("%w: %v", ErrInternal, err)
 	}
 	result.Changed = true
 	result.Left = command.Kind == LeaveRoom

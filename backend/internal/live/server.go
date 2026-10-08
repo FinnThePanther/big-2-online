@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"sync"
@@ -22,7 +23,26 @@ type Options struct {
 	PongTimeout           time.Duration
 	WriteTimeout          time.Duration
 	CloseGrace            time.Duration
+	// Logger receives the operational event log. Nil discards it.
+	Logger *slog.Logger
 }
+
+// Reasons recorded on "connection closed". The first cause that ends a
+// connection wins.
+const (
+	reasonClientClosed       = "client_closed"
+	reasonReadError          = "read_error"
+	reasonHeartbeatTimeout   = "heartbeat_timeout"
+	reasonWriteError         = "write_error"
+	reasonQueueOverflow      = "queue_overflow"
+	reasonReplaced           = "replaced"
+	reasonInvalidSession     = "invalid_session"
+	reasonAuthTimeout        = "auth_timeout"
+	reasonLeft               = "left"
+	reasonUnsupportedData    = "unsupported_data"
+	reasonUnsupportedVersion = "unsupported_version"
+	reasonShutdown           = "shutdown"
+)
 
 type Server struct {
 	manager *rooms.Manager
@@ -40,6 +60,7 @@ type Server struct {
 	cleanupError error
 	scheduling   bool
 	batches      [][]delivery
+	lastConnID   int64
 }
 
 // Each batch captures one transaction's complete output before enqueue can
@@ -60,6 +81,9 @@ func New(manager *rooms.Manager, options Options) (*Server, error) {
 		}
 	}
 	options.AllowedOrigins = append([]string(nil), options.AllowedOrigins...)
+	if options.Logger == nil {
+		options.Logger = slog.New(slog.DiscardHandler)
+	}
 	for _, setting := range []struct {
 		value    *time.Duration
 		fallback time.Duration
@@ -102,14 +126,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c := newConnection(s, ws)
 	s.mu.Lock()
 	delete(s.pending, upgrade.socket)
+	s.lastConnID++
+	c.id = s.lastConnID
 	s.all[c] = true
 	if s.stopping {
-		s.endLocked(c, websocket.CloseGoingAway)
+		s.endLocked(c, websocket.CloseGoingAway, reasonShutdown)
 	}
 	s.mu.Unlock()
 	c.run()
 	s.mu.Lock()
 	delete(s.all, c)
+	s.log(slog.LevelInfo, "connection closed", append(c.attrs(),
+		slog.Bool("authenticated", c.authenticated), slog.Int("close_code", c.endCode),
+		slog.String("reason", c.endReason), slog.Int64("duration_ms", time.Since(c.opened).Milliseconds()))...)
 	s.mu.Unlock()
 }
 
@@ -138,7 +167,7 @@ func (w *upgradeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	}
 	w.server.mu.Unlock()
 	if stopping {
-		w.server.closeNetwork(conn)
+		w.server.closeNetwork(conn, nil)
 		return nil, nil, errors.New("WebSocket admission closed")
 	}
 	return conn, buffer, nil
@@ -151,7 +180,7 @@ func (s *Server) beginShutdown() {
 		s.mu.Lock()
 		s.stopping = true
 		for c := range s.all {
-			s.endLocked(c, websocket.CloseGoingAway)
+			s.endLocked(c, websocket.CloseGoingAway, reasonShutdown)
 		}
 		s.mu.Unlock()
 		handlersDone := make(chan struct{})
@@ -206,18 +235,29 @@ func (s *Server) forceClose() {
 		s.closeSocket(c)
 	}
 	for _, conn := range pending {
-		s.closeNetwork(conn)
+		s.closeNetwork(conn, nil)
 	}
 }
 
 func (s *Server) closeSocket(c *connection) {
-	s.closeNetwork(c.ws.UnderlyingConn())
+	s.closeNetwork(c.ws.UnderlyingConn(), c)
 }
 
-func (s *Server) closeNetwork(conn net.Conn) {
+// closeNetwork's connection is nil for a socket that was never upgraded.
+func (s *Server) closeNetwork(conn net.Conn, c *connection) {
 	if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		s.mu.Lock()
 		s.cleanupError = errors.New("WebSocket cleanup failed")
+		// OpError text names the peer address; log only its underlying cause.
+		var opErr *net.OpError
+		if errors.As(err, &opErr) {
+			err = opErr.Err
+		}
+		attrs := []slog.Attr{slog.String("error", err.Error())}
+		if c != nil {
+			attrs = append(c.attrs(), attrs...)
+		}
+		s.log(slog.LevelError, "connection cleanup failed", attrs...)
 		s.mu.Unlock()
 	}
 }
@@ -228,13 +268,15 @@ func (s *Server) cleanupResult() error {
 	return s.cleanupError
 }
 
-// endLocked is idempotent. Cleanup precedes network I/O and cannot detach a
+// endLocked is idempotent: the first call fixes the close code and reason that
+// "connection closed" reports. Cleanup precedes network I/O and cannot detach a
 // replacement because both registry identity and manager generation are checked.
-func (s *Server) endLocked(c *connection, code int) {
+func (s *Server) endLocked(c *connection, code int, reason string) {
 	if c.ending {
 		return
 	}
 	c.ending = true
+	c.endCode, c.endReason = code, reason
 	close(c.done)
 	c.closeCode <- code
 	if c.authenticated && s.active[c.claim.Identity()] == c {
@@ -242,6 +284,7 @@ func (s *Server) endLocked(c *connection, code int) {
 		changed, err := s.manager.DisconnectSession(c.claim)
 		if err != nil && !errors.Is(err, rooms.ErrInvalidSession) && !errors.Is(err, rooms.ErrInactiveConnection) {
 			s.cleanupError = errors.New("WebSocket membership cleanup failed")
+			s.log(slog.LevelError, "membership cleanup failed", append(c.attrs(), slog.String("error", err.Error()))...)
 		}
 		if changed && !s.stopping {
 			s.broadcastLocked(c.claim.Identity().RoomCode, c)
@@ -286,7 +329,7 @@ func (s *Server) scheduleLocked(batch []delivery) {
 		s.batches = s.batches[1:]
 		for _, item := range batch {
 			if len(item.messages) == 0 {
-				s.endLocked(item.peer, websocket.ClosePolicyViolation)
+				s.endLocked(item.peer, websocket.ClosePolicyViolation, reasonInvalidSession)
 				continue
 			}
 			s.enqueueLocked(item.peer, item.messages...)
