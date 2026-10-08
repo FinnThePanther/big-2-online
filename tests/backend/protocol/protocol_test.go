@@ -210,6 +210,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 			GameID string `json:"game_id"`
 		}{command(protocol.TypeRequestRematch), "game-opaque-a"}, nil},
 		{"commands", "sync_state", protocol.SyncStateCommand(command(protocol.TypeSyncState)), nil},
+		{"commands", "heartbeat", protocol.Heartbeat{Envelope: envelope(protocol.TypeHeartbeat), Payload: "7"}, nil},
 		{"registration_responses", "create_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: commandID, SessionToken: sessionToken, RoomCode: "ABCDEF", PlayerID: "player-a"}, nil},
 		{"registration_responses", "join_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: joinCommandID, SessionToken: joinToken, RoomCode: "ABCDEF", PlayerID: "player-b"}, nil},
 		{"events", "lobby", protocol.StateEvent{Envelope: envelope(protocol.TypeStateSnapshot), State: lobby}, nil},
@@ -223,6 +224,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 		{"events", "accepted_lobby", acceptedLobby, nil},
 		{"events", "rejected", rejected, nil},
 		{"events", "registration_rejected", protocol.CommandResult{Envelope: envelope(protocol.TypeCommandResult), CommandID: pointer(joinCommandID), Status: protocol.StatusRejected, Error: &protocol.Error{Code: protocol.ErrRoomFull, Message: "The room is full."}}, nil},
+		{"events", "heartbeat", protocol.Heartbeat{Envelope: envelope(protocol.TypeHeartbeat), Payload: "7"}, nil},
 		{"events", "uncorrelated_error", protocol.CommandResult{Envelope: envelope(protocol.TypeCommandResult), Status: protocol.StatusRejected, Error: &protocol.Error{Code: protocol.ErrInvalidMessage, Message: "The message is malformed."}}, nil},
 	}
 	for _, tc := range tests {

@@ -143,7 +143,7 @@ func register(t *testing.T, server *httptest.Server, path, body string) map[stri
 }
 
 func registrationBody(kind, extra string) string {
-	return `{"version":1,"type":"` + kind + `","command_id":"` + commandID + `"` + extra + `}`
+	return `{"version":2,"type":"` + kind + `","command_id":"` + commandID + `"` + extra + `}`
 }
 
 func closeCleanly(c *websocket.Conn) {

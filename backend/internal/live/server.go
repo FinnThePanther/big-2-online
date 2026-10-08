@@ -19,8 +19,8 @@ import (
 type Options struct {
 	AllowedOrigins        []string
 	AuthenticationTimeout time.Duration
-	PingInterval          time.Duration
-	PongTimeout           time.Duration
+	HeartbeatInterval     time.Duration
+	HeartbeatTimeout      time.Duration
 	WriteTimeout          time.Duration
 	CloseGrace            time.Duration
 	// Logger receives the operational event log. Nil discards it.
@@ -88,8 +88,8 @@ func New(manager *rooms.Manager, options Options) (*Server, error) {
 		value    *time.Duration
 		fallback time.Duration
 	}{
-		{&options.AuthenticationTimeout, 5 * time.Second}, {&options.PingInterval, 20 * time.Second},
-		{&options.PongTimeout, 10 * time.Second}, {&options.WriteTimeout, 5 * time.Second}, {&options.CloseGrace, time.Second},
+		{&options.AuthenticationTimeout, 5 * time.Second}, {&options.HeartbeatInterval, 20 * time.Second},
+		{&options.HeartbeatTimeout, 10 * time.Second}, {&options.WriteTimeout, 5 * time.Second}, {&options.CloseGrace, time.Second},
 	} {
 		if *setting.value < 0 {
 			return nil, errors.New("invalid WebSocket timing")

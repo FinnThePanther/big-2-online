@@ -21,6 +21,7 @@ type command struct {
 	kind      string
 	id        *string
 	token     string
+	payload   string
 	code      protocol.ErrorCode
 	closeCode int
 }
@@ -55,8 +56,17 @@ func decodeCommand(raw []byte, authenticated bool) command {
 	if !integerSyntax(version) {
 		return c
 	}
-	if !bytes.Equal(version, []byte("1")) {
+	if !bytes.Equal(version, []byte(strconv.Itoa(protocol.Version))) {
 		c.code, c.closeCode = protocol.ErrUnsupportedVersion, protocol.CloseUnsupportedVersion
+		return c
+	}
+	if c.kind == protocol.TypeHeartbeat {
+		// The echo carries exactly version, type and a non-empty string payload. A
+		// rejection is correlated only by a valid command_id, which is itself an
+		// extra key here.
+		if shape(fields, []string{"version", "type", "payload"}) && text(fields["payload"], &c.payload) && c.payload != "" {
+			c.code = ""
+		}
 		return c
 	}
 	if c.id == nil {
@@ -204,7 +214,7 @@ func decodeRegistration(raw []byte, route string) registration {
 	if !integerSyntax(version) {
 		return r
 	}
-	if !bytes.Equal(version, []byte("1")) {
+	if !bytes.Equal(version, []byte(strconv.Itoa(protocol.Version))) {
 		r.code = protocol.ErrUnsupportedVersion
 		return r
 	}

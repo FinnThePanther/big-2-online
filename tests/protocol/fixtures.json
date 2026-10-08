@@ -1,13 +1,13 @@
 {
   "registration_requests": {
     "create_room": {
-      "version": 1,
+      "version": 2,
       "type": "create_room",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "display_name": "Åda 🐾"
     },
     "join_room": {
-      "version": 1,
+      "version": 2,
       "type": "join_room",
       "command_id": "22222222-2222-4222-8222-222222222222",
       "room_code": "ABCDEF",
@@ -16,20 +16,20 @@
   },
   "commands": {
     "authenticate": {
-      "version": 1,
+      "version": 2,
       "type": "authenticate",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "session_token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     },
     "set_ready": {
-      "version": 1,
+      "version": 2,
       "type": "set_ready",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "expected_room_revision": 5,
       "ready": false
     },
     "set_rules": {
-      "version": 1,
+      "version": 2,
       "type": "set_rules",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "expected_room_revision": 5,
@@ -38,19 +38,19 @@
       }
     },
     "leave_room": {
-      "version": 1,
+      "version": 2,
       "type": "leave_room",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "expected_room_revision": 5
     },
     "start_game": {
-      "version": 1,
+      "version": 2,
       "type": "start_game",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "expected_room_revision": 5
     },
     "play": {
-      "version": 1,
+      "version": 2,
       "type": "play",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "game_id": "game-opaque-a",
@@ -63,27 +63,32 @@
       ]
     },
     "pass": {
-      "version": 1,
+      "version": 2,
       "type": "pass",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "game_id": "game-opaque-a",
       "expected_game_revision": 1
     },
     "request_rematch": {
-      "version": 1,
+      "version": 2,
       "type": "request_rematch",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "game_id": "game-opaque-a"
     },
     "sync_state": {
-      "version": 1,
+      "version": 2,
       "type": "sync_state",
       "command_id": "11111111-1111-4111-8111-111111111111"
+    },
+    "heartbeat": {
+      "version": 2,
+      "type": "heartbeat",
+      "payload": "7"
     }
   },
   "registration_responses": {
     "create_room": {
-      "version": 1,
+      "version": 2,
       "type": "session_created",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "session_token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
@@ -91,7 +96,7 @@
       "player_id": "player-a"
     },
     "join_room": {
-      "version": 1,
+      "version": 2,
       "type": "session_created",
       "command_id": "22222222-2222-4222-8222-222222222222",
       "session_token": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
@@ -101,7 +106,7 @@
   },
   "events": {
     "lobby": {
-      "version": 1,
+      "version": 2,
       "type": "state_snapshot",
       "state": {
         "room_code": "ABCDEF",
@@ -130,7 +135,7 @@
       }
     },
     "room_updated": {
-      "version": 1,
+      "version": 2,
       "type": "room_updated",
       "state": {
         "room_code": "ABCDEF",
@@ -159,7 +164,7 @@
       }
     },
     "game_started": {
-      "version": 1,
+      "version": 2,
       "type": "game_started",
       "state": {
         "room_code": "ABCDEF",
@@ -273,7 +278,7 @@
       }
     },
     "move": {
-      "version": 1,
+      "version": 2,
       "type": "state_updated",
       "state": {
         "room_code": "ABCDEF",
@@ -388,7 +393,7 @@
       }
     },
     "trick_reset": {
-      "version": 1,
+      "version": 2,
       "type": "state_updated",
       "state": {
         "room_code": "ABCDEF",
@@ -498,7 +503,7 @@
       }
     },
     "game_completed": {
-      "version": 1,
+      "version": 2,
       "type": "game_completed",
       "state": {
         "room_code": "ABCDEF",
@@ -564,7 +569,7 @@
       }
     },
     "recovery": {
-      "version": 1,
+      "version": 2,
       "type": "state_snapshot",
       "state": {
         "room_code": "ABCDEF",
@@ -674,7 +679,7 @@
       }
     },
     "accepted": {
-      "version": 1,
+      "version": 2,
       "type": "command_result",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "status": "accepted",
@@ -685,7 +690,7 @@
       "error": null
     },
     "accepted_lobby": {
-      "version": 1,
+      "version": 2,
       "type": "command_result",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "status": "accepted",
@@ -696,7 +701,7 @@
       "error": null
     },
     "rejected": {
-      "version": 1,
+      "version": 2,
       "type": "command_result",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "status": "rejected",
@@ -710,7 +715,7 @@
       }
     },
     "registration_rejected": {
-      "version": 1,
+      "version": 2,
       "type": "command_result",
       "command_id": "22222222-2222-4222-8222-222222222222",
       "status": "rejected",
@@ -724,7 +729,7 @@
       }
     },
     "uncorrelated_error": {
-      "version": 1,
+      "version": 2,
       "type": "command_result",
       "command_id": null,
       "status": "rejected",
@@ -736,6 +741,11 @@
         "code": "invalid_message",
         "message": "The message is malformed."
       }
+    },
+    "heartbeat": {
+      "version": 2,
+      "type": "heartbeat",
+      "payload": "7"
     }
   },
   "invalid": [
@@ -749,42 +759,42 @@
     {
       "name": "duplicate_key",
       "transport": "websocket",
-      "raw": "{\"version\":1,\"type\":\"sync_state\",\"type\":\"pass\",\"command_id\":\"11111111-1111-4111-8111-111111111111\"}",
+      "raw": "{\"version\":2,\"type\":\"sync_state\",\"type\":\"pass\",\"command_id\":\"11111111-1111-4111-8111-111111111111\"}",
       "error_code": "invalid_message",
       "close_code": null
     },
     {
       "name": "missing_command_id",
       "transport": "websocket",
-      "raw": "{\"version\":1,\"type\":\"sync_state\"}",
+      "raw": "{\"version\":2,\"type\":\"sync_state\"}",
       "error_code": "invalid_message",
       "close_code": null
     },
     {
       "name": "unknown_command_field",
       "transport": "websocket",
-      "raw": "{\"version\":1,\"type\":\"sync_state\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"player_id\":\"player-b\"}",
+      "raw": "{\"version\":2,\"type\":\"sync_state\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"player_id\":\"player-b\"}",
       "error_code": "invalid_message",
       "close_code": null
     },
     {
       "name": "unsupported_version",
       "transport": "websocket",
-      "raw": "{\"version\":2,\"type\":\"sync_state\",\"command_id\":\"11111111-1111-4111-8111-111111111111\"}",
+      "raw": "{\"version\":1,\"type\":\"sync_state\",\"command_id\":\"11111111-1111-4111-8111-111111111111\"}",
       "error_code": "unsupported_version",
       "close_code": 4002
     },
     {
       "name": "unknown_command",
       "transport": "websocket",
-      "raw": "{\"version\":1,\"type\":\"rematch\",\"command_id\":\"11111111-1111-4111-8111-111111111111\"}",
+      "raw": "{\"version\":2,\"type\":\"rematch\",\"command_id\":\"11111111-1111-4111-8111-111111111111\"}",
       "error_code": "unknown_command",
       "close_code": null
     },
     {
       "name": "invalid_session",
       "transport": "websocket",
-      "raw": "{\"version\":1,\"type\":\"authenticate\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"session_token\":\"\"}",
+      "raw": "{\"version\":2,\"type\":\"authenticate\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"session_token\":\"\"}",
       "error_code": "invalid_session",
       "close_code": 4003
     },
@@ -798,7 +808,7 @@
     {
       "name": "invalid_registration_name",
       "transport": "http",
-      "raw": "{\"version\":1,\"type\":\"create_room\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"display_name\":\"   \"}",
+      "raw": "{\"version\":2,\"type\":\"create_room\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"display_name\":\"   \"}",
       "error_code": "invalid_message",
       "close_code": null
     }

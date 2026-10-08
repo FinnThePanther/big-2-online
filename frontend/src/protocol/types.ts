@@ -1,5 +1,5 @@
 // V0 wire representations. These declarations do not validate runtime input.
-export const Version = 1
+export const Version = 2
 export const MaxMessageBytes = 16384
 export const MaxRevision = 9007199254740991
 export const AuthenticationTimeoutSeconds = 5
@@ -20,6 +20,7 @@ export const TypePlay = 'play'
 export const TypePass = 'pass'
 export const TypeRequestRematch = 'request_rematch'
 export const TypeSyncState = 'sync_state'
+export const TypeHeartbeat = 'heartbeat'
 export const TypeSessionCreated = 'session_created'
 export const TypeCommandResult = 'command_result'
 export const TypeStateSnapshot = 'state_snapshot'
@@ -219,4 +220,10 @@ export interface StateEvent extends Envelope {
     | typeof TypeGameCompleted
   state: RoomState
 }
-export type ServerEvent = CommandResult | StateEvent
+// Sent by the server and echoed unchanged by the client. It is not a command:
+// it has no command_id and gets no command_result.
+export interface HeartbeatMessage extends Envelope {
+  type: typeof TypeHeartbeat
+  payload: string
+}
+export type ServerEvent = CommandResult | StateEvent | HeartbeatMessage

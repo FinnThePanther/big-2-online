@@ -243,7 +243,7 @@ describe("lobby while reconnecting", () => {
     expect(disabled()).toEqual([true, true, true, true]);
 
     view.emit({
-      version: 1,
+      version: 2,
       type: "command_result",
       command_id: "cmd-1",
       status: "accepted",

@@ -224,7 +224,7 @@ describe("connecting and authenticating", () => {
     expect(h.client.getSnapshot().status).toBe("authenticating");
     expect(h.socket().sent).toHaveLength(1);
     expect(h.sentFrame(0)).toEqual({
-      version: 1,
+      version: 2,
       type: "authenticate",
       command_id: expect.stringMatching(UuidPattern),
       session_token: Token,
@@ -295,7 +295,7 @@ describe("sending commands", () => {
     expect(h.socket().sent).toHaveLength(1); // authenticate only
   });
 
-  it("sends a flat version-1 frame with a fresh id and returns that id when ready", () => {
+  it("sends a flat version-2 frame with a fresh id and returns that id when ready", () => {
     const h = setup();
     h.ready();
 
@@ -308,11 +308,11 @@ describe("sending commands", () => {
     expect(first).not.toBe(h.authId());
     expect(h.socket().sent).toHaveLength(3);
     expect(h.sentFrame(1)).toEqual({
-      version: 1,
+      version: 2,
       command_id: first,
       ...setReady,
     });
-    expect(h.sentFrame(2)).toEqual({ version: 1, command_id: second, ...play });
+    expect(h.sentFrame(2)).toEqual({ version: 2, command_id: second, ...play });
   });
 });
 
@@ -329,12 +329,12 @@ describe("incoming frame checks", () => {
     ["JSON null", "null"],
     [
       "an unsupported version",
-      JSON.stringify({ ...valid, version: 2, marker }),
+      JSON.stringify({ ...valid, version: 1, marker }),
     ],
-    ["a stringly version", JSON.stringify({ ...valid, version: "1", marker })],
+    ["a stringly version", JSON.stringify({ ...valid, version: "2", marker })],
     [
       "an unknown type",
-      JSON.stringify({ version: 1, type: "session_created", marker }),
+      JSON.stringify({ version: 2, type: "session_created", marker }),
     ],
     [
       "a command result with an unknown status",
@@ -555,7 +555,7 @@ describe("automatic reconnect", () => {
     expect(h.client.getSnapshot().status).toBe("reconnecting");
     expect(next.sent).toHaveLength(1);
     expect(JSON.parse(next.sent[0])).toEqual({
-      version: 1,
+      version: 2,
       type: "authenticate",
       command_id: expect.stringMatching(UuidPattern),
       session_token: Token,
@@ -815,7 +815,7 @@ describe("automatic reconnect", () => {
 
       expect(h.socket().sent).toHaveLength(2);
       expect(h.sentFrame(1)).toEqual({
-        version: 1,
+        version: 2,
         type: "sync_state",
         command_id: expect.stringMatching(UuidPattern),
       });
@@ -850,6 +850,54 @@ describe("automatic reconnect", () => {
     });
     h.recover();
     expect(h.client.getSnapshot().status).toBe("ready");
+  });
+
+  it("echoes the server heartbeat without notifying subscribers or changing the snapshot", () => {
+    const payload = "7";
+    const h = setup();
+    h.ready();
+    const before = h.client.getSnapshot();
+    const listener = vi.fn();
+    h.client.subscribe(listener);
+    listener.mockClear();
+
+    h.socket().receive({ ...fixtures.events.heartbeat, payload });
+
+    expect(h.socket().sent).toHaveLength(2);
+    expect(h.sentFrame(1)).toEqual({
+      version: 2,
+      type: "heartbeat",
+      payload,
+    });
+    expect(listener).not.toHaveBeenCalled();
+    expect(h.client.getSnapshot()).toBe(before);
+  });
+
+  it("probes after 30s without any frame while ready", () => {
+    const h = setup();
+    h.ready();
+
+    vi.advanceTimersByTime(29_999);
+    expect(h.socket().sent).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+
+    expect(h.socket().sent).toHaveLength(2);
+    expect(h.sentFrame(1)).toMatchObject({ type: "sync_state" });
+  });
+
+  it("restarts the 30s silence timer on every frame, heartbeats included", () => {
+    const h = setup();
+    h.ready();
+
+    vi.advanceTimersByTime(29_000);
+    h.socket().receive(fixtures.events.heartbeat);
+    expect(h.socket().sent).toHaveLength(2); // authenticate and the echo
+    vi.advanceTimersByTime(29_999);
+    expect(h.socket().sent).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+
+    expect(h.socket().sent).toHaveLength(3);
+    expect(h.sentFrame(2)).toMatchObject({ type: "sync_state" });
   });
 
   it("probes once a command has had no result for 5s, but not when it was answered", () => {
