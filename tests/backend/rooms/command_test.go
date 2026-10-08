@@ -245,8 +245,15 @@ func TestExecuteFailedStartPreservesLobbyAndCanRetry(t *testing.T) {
 			if !errors.Is(err, rooms.ErrInternal) {
 				t.Errorf("failed initialization error = %v, want %v", err, rooms.ErrInternal)
 			}
-			if err != nil && strings.Contains(err.Error(), privateMarker) {
-				t.Error("failed initialization disclosed private provider details")
+			// The cause is preserved for the operator log (client messages are fixed in
+			// the live layer) but flattened, so it can never be misclassified.
+			if failure.err != nil && (err == nil || !strings.Contains(err.Error(), privateMarker)) {
+				t.Errorf("failed initialization error = %v, want the provider cause preserved", err)
+			}
+			for _, semantic := range []error{rooms.ErrRoomNotReady, rooms.ErrInvalidPlay, rooms.ErrInvalidPass} {
+				if errors.Is(err, semantic) {
+					t.Errorf("provider failure was classified as %v", semantic)
+				}
 			}
 			if !reflect.DeepEqual(view(t, m), before) {
 				t.Fatal("failed initialization changed lobby state or revisions")

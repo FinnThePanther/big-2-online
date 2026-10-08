@@ -12,6 +12,7 @@
     "run_worker_first": ["/api/*"],
   },
   "vars": { "WS_ALLOWED_ORIGINS": "https://big-2.finnthepanther.com" },
+  "observability": { "enabled": true },
   "containers": [
     {
       "class_name": "Backend",

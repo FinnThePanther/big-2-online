@@ -3,6 +3,7 @@ package live
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strconv"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 type output struct {
 	value     any
 	closeCode int
+	reason    string
 	terminal  bool
 }
 
@@ -42,7 +44,10 @@ type connection struct {
 	departing     bool
 	rejecting     bool
 	ending        bool
+	endCode       int
+	endReason     string
 	opened        time.Time
+	id            int64
 }
 
 func newConnection(s *Server, ws *websocket.Conn) *connection {
@@ -76,11 +81,11 @@ func (c *connection) run() {
 		workers.Add(1)
 		go func() { defer workers.Done(); work() }()
 	}
-	c.readLoop()
+	reason := c.readLoop()
 	close(c.readFinished)
 	s := c.server
 	s.mu.Lock()
-	s.endLocked(c, websocket.CloseGoingAway)
+	s.endLocked(c, websocket.CloseGoingAway, reason)
 	s.mu.Unlock()
 	workers.Wait()
 }
@@ -92,7 +97,7 @@ func (s *Server) enqueueLocked(c *connection, messages ...output) bool {
 	// Reserve the whole result/event pair so no partial accepted result survives an
 	// overflowing queue. Only scheduling under this lock adds application output.
 	if len(c.queue)+len(messages) > cap(c.queue) {
-		s.endLocked(c, websocket.CloseTryAgainLater)
+		s.endLocked(c, websocket.CloseTryAgainLater, reasonQueueOverflow)
 		return false
 	}
 	for _, message := range messages {
@@ -101,11 +106,16 @@ func (s *Server) enqueueLocked(c *connection, messages ...output) bool {
 	return true
 }
 
-func (c *connection) readLoop() {
+// readLoop returns why reading ended: a close frame from the client, or a failure.
+func (c *connection) readLoop() string {
 	for {
 		kind, raw, err := c.ws.ReadMessage()
 		if err != nil {
-			return
+			var closeError *websocket.CloseError
+			if errors.As(err, &closeError) {
+				return reasonClientClosed
+			}
+			return reasonReadError
 		}
 		s := c.server
 		s.mu.Lock()
@@ -114,7 +124,7 @@ func (c *connection) readLoop() {
 			continue
 		}
 		if kind != websocket.TextMessage {
-			s.endLocked(c, protocol.CloseUnsupportedData)
+			s.endLocked(c, protocol.CloseUnsupportedData, reasonUnsupportedData)
 			s.mu.Unlock()
 			continue
 		}
@@ -124,15 +134,31 @@ func (c *connection) readLoop() {
 	}
 }
 
-func (c *connection) rejectLocked(id *string, view *rooms.PlayerView, code protocol.ErrorCode, closeCode int) {
+// rejectLocked replies with an error and, when closeCode is set, closes the
+// connection for reason once the reply is written.
+func (c *connection) rejectLocked(id *string, view *rooms.PlayerView, code protocol.ErrorCode, closeCode int, reason string) {
 	if closeCode != 0 {
 		c.rejecting = true
 	}
-	c.server.enqueueLocked(c, output{value: commandResult(id, view, code), closeCode: closeCode})
+	c.server.enqueueLocked(c, output{value: commandResult(id, view, code), closeCode: closeCode, reason: reason})
 }
 
-func (c *connection) recoverLocked(id *string, view rooms.PlayerView) bool {
-	return c.server.enqueueLocked(c, output{value: commandResult(id, &view, "")}, output{value: stateEvent(protocol.TypeStateSnapshot, view)})
+// rejectCommandLocked logs a command from an authenticated connection, then
+// rejects it. Anonymous traffic is not logged per frame.
+func (c *connection) rejectCommandLocked(cmd command, view *rooms.PlayerView, code protocol.ErrorCode, closeCode int, reason string) {
+	if c.authenticated {
+		var ctx []slog.Attr
+		if view != nil {
+			ctx = viewAttrs(*view)
+		}
+		c.logCommandLocked(cmd, code, nil, ctx)
+	}
+	c.rejectLocked(cmd.id, view, code, closeCode, reason)
+}
+
+func (c *connection) recoverLocked(cmd command, view rooms.PlayerView) bool {
+	c.logCommandLocked(cmd, "", nil, append(viewAttrs(view), slog.Bool("changed", false), slog.Bool("replay", false)))
+	return c.server.enqueueLocked(c, output{value: commandResult(cmd.id, &view, "")}, output{value: stateEvent(protocol.TypeStateSnapshot, view)})
 }
 
 // processLocked stores only an opaque claim; token bytes remain transient in the
@@ -141,11 +167,11 @@ func (c *connection) processLocked(cmd command) {
 	s := c.server
 	if c.authenticated {
 		if s.active[c.claim.Identity()] != c {
-			s.endLocked(c, protocol.CloseReplaced)
+			s.endLocked(c, protocol.CloseReplaced, reasonReplaced)
 			return
 		}
 		if _, err := s.manager.ViewConnection(c.claim); err != nil {
-			c.rejectLocked(cmd.id, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession)
+			c.rejectCommandLocked(cmd, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession, reasonInvalidSession)
 			return
 		}
 	}
@@ -157,31 +183,35 @@ func (c *connection) processLocked(cmd command) {
 				view = &current
 			}
 		}
-		c.rejectLocked(cmd.id, view, cmd.code, cmd.closeCode)
+		reason := reasonInvalidSession
+		if cmd.closeCode == protocol.CloseUnsupportedVersion {
+			reason = reasonUnsupportedVersion
+		}
+		c.rejectCommandLocked(cmd, view, cmd.code, cmd.closeCode, reason)
 		return
 	}
 	if cmd.kind == protocol.TypeAuthenticate {
 		if c.authenticated {
 			identity, err := s.manager.RestoreSession(cmd.token)
 			if err != nil || identity != c.claim.Identity() {
-				c.rejectLocked(cmd.id, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession)
+				c.rejectCommandLocked(cmd, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession, reasonInvalidSession)
 				return
 			}
 			view, err := s.manager.ViewConnection(c.claim)
 			if err != nil {
-				c.rejectLocked(cmd.id, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession)
+				c.rejectCommandLocked(cmd, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession, reasonInvalidSession)
 				return
 			}
-			c.recoverLocked(cmd.id, view)
+			c.recoverLocked(cmd, view)
 			return
 		}
 		if time.Since(c.opened) >= s.options.AuthenticationTimeout {
-			c.rejectLocked(cmd.id, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession)
+			c.rejectLocked(cmd.id, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession, reasonAuthTimeout)
 			return
 		}
 		identity, err := s.manager.RestoreSession(cmd.token)
 		if err != nil {
-			c.rejectLocked(cmd.id, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession)
+			c.rejectLocked(cmd.id, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession, reasonInvalidSession)
 			return
 		}
 		old := s.active[identity]
@@ -192,15 +222,16 @@ func (c *connection) processLocked(cmd command) {
 		}
 		claim, view, err := s.manager.ConnectSession(cmd.token)
 		if err != nil {
-			c.rejectLocked(cmd.id, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession)
+			c.rejectLocked(cmd.id, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession, reasonInvalidSession)
 			return
 		}
 		c.claim, c.authenticated = claim, true
 		s.active[claim.Identity()] = c
 		close(c.authReady)
 		if old != nil {
-			s.endLocked(old, protocol.CloseReplaced)
+			s.endLocked(old, protocol.CloseReplaced, reasonReplaced)
 		}
+		s.log(slog.LevelInfo, "player connected", append(c.attrs(), slog.Bool("replaced", replacing))...)
 		batch := []delivery{{c, []output{{value: commandResult(cmd.id, &view, "")}, {value: stateEvent(protocol.TypeStateSnapshot, view)}}}}
 		if !replacing {
 			batch = append(batch, s.presenceLocked(view.Code, c)...)
@@ -210,11 +241,11 @@ func (c *connection) processLocked(cmd command) {
 	}
 	view, err := s.manager.ViewConnection(c.claim)
 	if err != nil {
-		c.rejectLocked(cmd.id, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession)
+		c.rejectCommandLocked(cmd, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession, reasonInvalidSession)
 		return
 	}
 	if cmd.kind == protocol.TypeSyncState {
-		c.recoverLocked(cmd.id, view)
+		c.recoverLocked(cmd, view)
 		return
 	}
 	c.mutateLocked(cmd)
@@ -225,9 +256,18 @@ func (c *connection) mutateLocked(cmd command) {
 	result, err := s.manager.Execute(c.claim, cmd.mutation)
 	code := mutationError(err)
 	if code == protocol.ErrInvalidSession {
-		c.rejectLocked(cmd.id, nil, code, protocol.CloseInvalidSession)
+		c.rejectCommandLocked(cmd, nil, code, protocol.CloseInvalidSession, reasonInvalidSession)
 		return
 	}
+	ctx := []slog.Attr{slog.Int64("room_revision", result.RoomRevision)}
+	if result.GameID != "" {
+		ctx = append(ctx, slog.String("game_id", result.GameID), slog.Int64("game_revision", result.GameRevision))
+	}
+	var cause error
+	if code == protocol.ErrInternal {
+		cause = err
+	}
+	c.logCommandLocked(cmd, code, cause, append(ctx, slog.Bool("changed", result.Changed), slog.Bool("replay", result.Replay)))
 	private := output{value: mutationResult(cmd.id, result, code)}
 	batch := []delivery{{c, []output{private}}}
 	if result.Left {
@@ -237,6 +277,7 @@ func (c *connection) mutateLocked(cmd command) {
 		c.departing, c.rejecting = true, true
 		batch[0].messages[0].terminal = true
 		batch[0].messages[0].closeCode = websocket.CloseNormalClosure
+		batch[0].messages[0].reason = reasonLeft
 	}
 	kind := protocol.TypeRoomUpdated
 	if cmd.mutation.Kind == rooms.StartGame {
@@ -252,6 +293,9 @@ func (c *connection) mutateLocked(cmd command) {
 		kind = protocol.TypeGameStarted
 	}
 	recover := result.Replay || code == protocol.ErrStaleRoomRevision || code == protocol.ErrStaleGameRevision || code == protocol.ErrGameMismatch
+	if code == "" && result.Changed && !result.Replay && len(result.Views) > 0 && result.Views[0].Game != nil {
+		c.logGameLocked(kind, result)
+	}
 	for _, view := range result.Views {
 		peer := s.active[rooms.Identity{RoomCode: view.Code, PlayerID: view.SelfPlayerID}]
 		if peer == nil || peer.ending || peer.rejecting {
@@ -314,7 +358,7 @@ func (c *connection) writeLoop() {
 			valid := !c.ending && !s.stopping && (terminal || (!c.departing && (!c.authenticated || s.active[c.claim.Identity()] == c)))
 			if valid && !terminal && c.authenticated && message.closeCode != protocol.CloseInvalidSession {
 				if _, err := s.manager.ViewConnection(c.claim); err != nil {
-					c.rejectLocked(nil, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession)
+					c.rejectLocked(nil, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession, reasonInvalidSession)
 					valid = false
 				}
 			}
@@ -330,12 +374,15 @@ func (c *connection) writeLoop() {
 				err = c.ws.WriteMessage(websocket.TextMessage, raw)
 			}
 			if err != nil || message.closeCode != 0 {
-				code := message.closeCode
+				code, reason := message.closeCode, message.reason
+				if err != nil {
+					reason = reasonWriteError
+				}
 				if code == 0 {
 					code = websocket.CloseGoingAway
 				}
 				s.mu.Lock()
-				s.endLocked(c, code)
+				s.endLocked(c, code, reason)
 				s.mu.Unlock()
 				return
 			}
@@ -373,7 +420,7 @@ func (c *connection) heartbeat() {
 		s.mu.Lock()
 		if !c.authenticated {
 			if !c.ending && !c.rejecting {
-				c.rejectLocked(nil, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession)
+				c.rejectLocked(nil, nil, protocol.ErrInvalidSession, protocol.CloseInvalidSession, reasonAuthTimeout)
 			}
 			s.mu.Unlock()
 			return
@@ -409,7 +456,7 @@ func (c *connection) heartbeat() {
 			}
 		case <-deadline:
 			s.mu.Lock()
-			s.endLocked(c, websocket.CloseGoingAway)
+			s.endLocked(c, websocket.CloseGoingAway, reasonHeartbeatTimeout)
 			s.mu.Unlock()
 			return
 		case <-ticker.C:
@@ -425,7 +472,7 @@ func (c *connection) heartbeat() {
 			c.healthMu.Unlock()
 			if err := c.ws.WriteControl(websocket.PingMessage, []byte(pending), time.Now().Add(s.options.WriteTimeout)); err != nil {
 				s.mu.Lock()
-				s.endLocked(c, websocket.CloseGoingAway)
+				s.endLocked(c, websocket.CloseGoingAway, reasonWriteError)
 				s.mu.Unlock()
 				return
 			}

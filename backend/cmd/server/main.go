@@ -28,7 +28,7 @@ func run() int {
 	}
 
 	manager := rooms.New(rooms.Options{})
-	sockets, err := live.New(manager, live.Options{AllowedOrigins: config.AllowedOrigins})
+	sockets, err := live.New(manager, live.Options{AllowedOrigins: config.AllowedOrigins, Logger: logger})
 	if err != nil {
 		logger.Error("server socket configuration failed")
 		return 1

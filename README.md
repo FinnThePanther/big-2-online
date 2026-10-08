@@ -76,3 +76,17 @@ pnpm install --frozen-lockfile && make deploy
 Room state lives only in the backend process. A deploy that changes the backend image rolls out a new container and ends all rooms, and so does every platform restart of the container; clients holding an older session see the restore-failure screen (Try again / Start over). A deploy that changes only the frontend or the Worker keeps the running container and its rooms. The container sleeps 2h30m after its last traffic. That is longer than the longest room retention window (2 hours), so sleep does not remove a room that is still retained.
 
 The container starts on the `lite` instance type, the smallest. If testing shows it is too small, change `instance_type` in `deploy/wrangler.jsonc` (for example to `basic`) and deploy again. `make verify` does not build the Docker image or contact Cloudflare.
+
+## Production logs
+
+`observability` is enabled in `deploy/wrangler.jsonc`, so Cloudflare keeps the Worker's request logs and the container's stderr for 7 days. Find them in the dashboard under Workers & Pages, the `big-2-online` Worker, Observability, and under the Containers section for the backend container. Whether the container's JSON fields (such as `room_code`) are indexed and filterable, or need a text search, is confirmed on the first production deploy and recorded here.
+
+The backend writes one JSON line per event, with no player names, session tokens, hands, or client addresses:
+
+- Registration: `room created`, `room joined`, `registration rejected`.
+- Connections: `player connected` (with `replaced` when it took over a live socket) and `connection closed` (with `reason`, `close_code`, and `duration_ms`).
+- Commands: `command accepted` and `command rejected`, with the command type, revisions, and, for an accepted `play`, the cards. A rejected command logs a `play` as `card_count` only. Rejections are INFO, WARN for protocol-contract breaks, and ERROR for `internal_error` (with `cause`).
+- Game: `game started` and `game completed` (with the `winner`).
+- Existing: `room expired`, `server listening`, and shutdown events.
+
+To trace one game, filter on its `room_code`; the lines read in order from `room created` to `game completed`. Add `conn_id` to follow a single socket, including why it closed. `conn_id` is unique only within one container process, and a restart ends every room.
