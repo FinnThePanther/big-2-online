@@ -1,4 +1,4 @@
-.PHONY: backend-dev frontend-dev test lint format verify gofmt-check vet frontend-lint format-check typecheck build backend-build protocol-check
+.PHONY: backend-dev frontend-dev test lint format verify gofmt-check vet frontend-lint format-check typecheck build backend-build protocol-check deploy deploy-lint
 
 backend-dev:
 	cd backend && go run ./cmd/server
@@ -22,19 +22,26 @@ frontend-lint:
 	pnpm --dir frontend lint
 
 format-check: gofmt-check
-	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --check . ../README.md ../docs/ ../tests/protocol/ ../tests/frontend/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json
+	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --check . ../README.md ../docs/ ../tests/protocol/ ../tests/frontend/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json ../deploy/
 
-lint: vet frontend-lint format-check
+deploy-lint:
+	pnpm --dir deploy lint
+
+lint: vet frontend-lint deploy-lint format-check
 
 format:
 	gofmt -w backend tests
-	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --write . ../README.md ../docs/ ../tests/protocol/ ../tests/frontend/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json
+	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --write . ../README.md ../docs/ ../tests/protocol/ ../tests/frontend/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json ../deploy/
 
 typecheck:
 	pnpm --dir frontend typecheck
+	pnpm --dir deploy typecheck
 
 build:
 	pnpm --dir frontend build
+
+deploy: build
+	pnpm --dir deploy exec wrangler deploy
 
 backend-build:
 	cd backend && CGO_ENABLED=0 go build -trimpath -o bin/server ./cmd/server

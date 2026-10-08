@@ -24,3 +24,6 @@ node_modules/
 
 # Local refinement files
 .refinement/
+
+# Wrangler local state
+.wrangler/

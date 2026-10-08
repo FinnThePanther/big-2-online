@@ -55,3 +55,24 @@ make test
 ```
 
 The backend Go module command only tests packages under `backend/`; `make test` also runs the tests in `tests/`, including the frontend tests. Go tests run with the race detector (`-race`), which needs cgo and a C compiler.
+
+## Production deployment
+
+Production is one Cloudflare Worker at <https://big-2.finnthepanther.com>. The Worker serves the built PWA with Workers Static Assets and forwards `/api/*`, with the `/api` prefix removed, to a single Cloudflare Container that runs the Go backend (`backend/Dockerfile`). Every request goes to one named container instance (`max_instances: 1`). The Worker, the container class, and the production configuration live in `deploy/`; production settings such as `WS_ALLOWED_ORIGINS` are in `deploy/wrangler.jsonc`, not in `backend/.env.example`.
+
+Prerequisites:
+
+- A Cloudflare account on the Workers Paid plan (Containers requires it).
+- The zone `finnthepanther.com` active on Cloudflare, so the Worker can attach the Custom Domain.
+- Docker running locally; Wrangler builds and pushes the `linux/amd64` image.
+- A logged-in Wrangler: `pnpm --dir deploy exec wrangler login`.
+
+Deploy from the repository root. This builds the frontend, then builds and pushes the image and deploys the Worker; it can be run again for later deploys:
+
+```sh
+pnpm install --frozen-lockfile && make deploy
+```
+
+Room state lives only in the backend process. A deploy that changes the backend image rolls out a new container and ends all rooms, and so does every platform restart of the container; clients holding an older session see the restore-failure screen (Try again / Start over). A deploy that changes only the frontend or the Worker keeps the running container and its rooms. The container sleeps 2h30m after its last traffic. That is longer than the longest room retention window (2 hours), so sleep does not remove a room that is still retained.
+
+The container starts on the `lite` instance type, the smallest. If testing shows it is too small, change `instance_type` in `deploy/wrangler.jsonc` (for example to `basic`) and deploy again. `make verify` does not build the Docker image or contact Cloudflare.
