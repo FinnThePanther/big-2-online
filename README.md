@@ -58,7 +58,7 @@ The backend Go module command only tests packages under `backend/`; `make test` 
 
 ## Production deployment
 
-Production is one Cloudflare Worker at <https://big-2.finnthepanther.com>. The Worker serves the built PWA with Workers Static Assets and forwards `/api/*`, with the `/api` prefix removed, to a single Cloudflare Container that runs the Go backend (`backend/Dockerfile`). Every request goes to one named container instance (`max_instances: 1`). The Worker, the container class, and the production configuration live in `deploy/`; production settings such as `WS_ALLOWED_ORIGINS` are in `deploy/wrangler.jsonc`, not in `backend/.env.example`.
+Production is one Cloudflare Worker at <https://big-2.finnthepanther.com>. The Worker serves the built PWA with Workers Static Assets and forwards `/api/*`, with the `/api` prefix removed, to a single Cloudflare Container that runs the Go backend (`backend/Dockerfile`). Every request goes to one named container instance (`max_instances: 1`). Each request and WebSocket frame passes through the container's Durable Object, so the object and the container are both kept in western North America: the Worker creates the object with `locationHint: 'wnam'`, and the container has `constraints.regions: ["WNAM"]`. A Durable Object never moves after it is created, so moving the backend to another region means changing both settings and the object's name in `deploy/src/index.ts`. The Worker, the container class, and the production configuration live in `deploy/`; production settings such as `WS_ALLOWED_ORIGINS` are in `deploy/wrangler.jsonc`, not in `backend/.env.example`.
 
 Prerequisites:
 

@@ -1,4 +1,4 @@
-import { Container, getContainer } from '@cloudflare/containers'
+import { Container } from '@cloudflare/containers'
 
 interface Env {
   ASSETS: Fetcher
@@ -20,7 +20,14 @@ export default {
       const forwarded = new Request(url, request)
       // The Container class treats this header as a port override; clients must not choose it.
       forwarded.headers.delete('cf-container-target-port')
-      return getContainer(env.BACKEND, 'singleton').fetch(forwarded)
+      // Every WebSocket frame passes through this object, so it must run near
+      // the container. An object stays where it is first created and the hint
+      // only applies then; the original `singleton` object was created in London.
+      const backend = env.BACKEND.get(
+        env.BACKEND.idFromName('singleton-wnam'),
+        { locationHint: 'wnam' },
+      )
+      return backend.fetch(forwarded)
     }
     return env.ASSETS.fetch(request)
   },

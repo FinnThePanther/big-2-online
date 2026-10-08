@@ -20,6 +20,8 @@
       "image": "../backend/Dockerfile",
       "instance_type": "lite",
       "max_instances": 1,
+      // Keep the container in the same region as the Durable Object in front of it.
+      "constraints": { "regions": ["WNAM"] },
     },
   ],
   "durable_objects": {
