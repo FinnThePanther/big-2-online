@@ -79,7 +79,7 @@ The container starts on the `lite` instance type, the smallest. If testing shows
 
 ## Production logs
 
-`observability` is enabled in `deploy/wrangler.jsonc`, so Cloudflare keeps the Worker's request logs and the container's stderr for 7 days. Find them in the dashboard under Workers & Pages, the `big-2-online` Worker, Observability, and under the Containers section for the backend container. Whether the container's JSON fields (such as `room_code`) are indexed and filterable, or need a text search, is confirmed on the first production deploy and recorded here.
+`observability` is enabled in `deploy/wrangler.jsonc`, so Cloudflare keeps the backend container's stderr for 7 days. Worker invocation logs are turned off, because they would store request headers, including client IP addresses; requests rejected before reaching the backend, such as Origin 403s, are therefore not logged. Find the backend logs in the dashboard under Workers & Pages, the `big-2-online` Worker, Observability (or the Containers section). The JSON fields are indexed, so filter on `room_code`, `conn_id`, `player_id`, `command`, `error` or `level` directly. Cloudflare adds a coarse location tag (`$cf`: data center, country, region) to each line.
 
 The backend writes one JSON line per event, with no player names, session tokens, hands, or client addresses:
 
