@@ -55,6 +55,8 @@ const everyone: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, i) => ({
   display_name: name,
   ready: false,
   connected: true,
+  kind: "human",
+  difficulty: null,
 }));
 const gameState = (complete: boolean): GameState => ({
   game_id: "game-1",

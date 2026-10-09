@@ -21,6 +21,8 @@ function member(index: number, overrides: Partial<Member> = {}): Member {
     display_name: "Åda 🐾",
     ready: false,
     connected: true,
+    kind: "human",
+    difficulty: null,
     ...overrides,
   };
 }

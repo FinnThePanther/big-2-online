@@ -19,6 +19,8 @@ export const TypeStartGame = 'start_game'
 export const TypePlay = 'play'
 export const TypePass = 'pass'
 export const TypeRequestRematch = 'request_rematch'
+export const TypeAddBot = 'add_bot'
+export const TypeRemoveBot = 'remove_bot'
 export const TypeSyncState = 'sync_state'
 export const TypeHeartbeat = 'heartbeat'
 export const TypeSessionCreated = 'session_created'
@@ -88,11 +90,15 @@ export interface Combination {
   type: CombinationType
   cards: readonly Card[]
 }
+export type MemberKind = 'human' | 'bot'
+export type Difficulty = 'easy'
 export interface Member {
   player_id: string
   display_name: string
   ready: boolean
   connected: boolean
+  kind: MemberKind
+  difficulty: Difficulty | null
 }
 export interface GameState {
   game_id: string
@@ -174,6 +180,14 @@ export interface RequestRematchCommand extends Command {
   type: typeof TypeRequestRematch
   game_id: string
 }
+export interface AddBotCommand extends RoomMutationCommand {
+  type: typeof TypeAddBot
+  difficulty: Difficulty
+}
+export interface RemoveBotCommand extends RoomMutationCommand {
+  type: typeof TypeRemoveBot
+  player_id: string
+}
 export interface SyncStateCommand extends Command {
   type: typeof TypeSyncState
 }
@@ -186,6 +200,8 @@ export type ClientCommand =
   | PlayCommand
   | PassCommand
   | RequestRematchCommand
+  | AddBotCommand
+  | RemoveBotCommand
   | SyncStateCommand
 
 export interface RegistrationResponse extends Envelope {

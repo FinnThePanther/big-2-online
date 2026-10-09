@@ -53,12 +53,35 @@ type Expired struct {
 	Idle    time.Duration
 }
 
-// Member identifies a trusted caller and their explicit lobby readiness.
+// MemberKind distinguishes people from server-controlled bots. The zero value
+// is a human, so code that builds members without a kind builds humans.
+type MemberKind uint8
+
+const (
+	HumanMember MemberKind = iota
+	BotMember
+)
+
+// Difficulty is a bot's strength. Humans have NoDifficulty.
+type Difficulty uint8
+
+const (
+	NoDifficulty Difficulty = iota
+	Easy
+)
+
+// botNames is the ordered pool a new bot draws its name from.
+var botNames = [...]string{"Bot Ace", "Bot King", "Bot Queen", "Bot Jack"}
+
+// Member identifies a trusted caller and their explicit lobby readiness. A bot
+// is always ready and never connected.
 type Member struct {
 	ID          string
 	DisplayName string
 	Ready       bool
 	Connected   bool
+	Kind        MemberKind
+	Difficulty  Difficulty
 }
 
 // Snapshot is detached from authoritative room state. Members' array positions
@@ -232,7 +255,7 @@ func (r *room) setReady(playerID string, ready bool) error {
 }
 
 // SetRules allows only the current host to change lobby rules. Actual changes
-// clear everyone's readiness; setting the existing value preserves it.
+// clear every human's readiness; setting the existing value preserves it.
 func (m *Manager) SetRules(code, playerID string, rules combinations.Rules) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -259,9 +282,10 @@ func (r *room) setRules(playerID string, rules combinations.Rules) error {
 	return nil
 }
 
-// Leave removes a member, preserving survivor order and clearing their
-// readiness. The earliest remaining member becomes host; empty lobbies remain.
+// Leave removes a member, preserving survivor order and clearing human
+// readiness. The earliest remaining human becomes host; empty lobbies remain.
 // Leaving a started room also discards its game and returns it to the lobby.
+// A room left with bots but no humans is deleted.
 func (m *Manager) Leave(code, playerID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -280,9 +304,21 @@ func (m *Manager) leave(code, playerID string) error {
 	if wasConnected && !r.anyConnected() {
 		r.idleSince = m.options.Now()
 	}
+	m.release(r, r, playerID)
+	return nil
+}
+
+// release requires m.mu and runs once a departure commits. after is the room as
+// it stands without the leaver: r itself, or the candidate about to replace it.
+// It deletes a room that only bots remain in, and otherwise revokes the leaver.
+func (m *Manager) release(r, after *room, playerID string) {
+	if after.botsOnly() {
+		m.revokeSessions(r, "")
+		delete(m.rooms, r.code)
+		return
+	}
 	m.revokeSessions(r, playerID)
 	delete(r.connections, playerID)
-	return nil
 }
 
 // leave updates room state; the caller revokes ownership after success. A
@@ -298,11 +334,43 @@ func (r *room) leave(playerID string) error {
 	r.revision++
 	r.members = slices.Delete(r.members, index, index+1)
 	r.hostID = ""
-	if len(r.members) > 0 {
-		r.hostID = r.members[0].ID
+	for _, member := range r.members {
+		if member.Kind == HumanMember {
+			r.hostID = member.ID
+			break
+		}
 	}
 	r.clearReady()
 	r.state, r.gameID, r.gameRevision = nil, "", 0
+	return nil
+}
+
+// addBot appends a ready bot named from the pool. The caller supplies a unique ID.
+func (r *room) addBot(id string, difficulty Difficulty) error {
+	if err := r.canChange(); err != nil {
+		return err
+	}
+	for _, name := range botNames {
+		taken := slices.ContainsFunc(r.members, func(member Member) bool { return member.Kind == BotMember && member.DisplayName == name })
+		if !taken {
+			r.members = append(r.members, Member{ID: id, DisplayName: name, Ready: true, Kind: BotMember, Difficulty: difficulty})
+			r.revision++
+			return nil
+		}
+	}
+	return fmt.Errorf("no free bot name")
+}
+
+// removeBot removes a bot, preserving survivor order and clearing human
+// readiness. The caller has checked that playerID names a bot.
+func (r *room) removeBot(playerID string) error {
+	if err := r.canChange(); err != nil {
+		return err
+	}
+	index := r.memberIndex(playerID)
+	r.members = slices.Delete(r.members, index, index+1)
+	r.revision++
+	r.clearReady()
 	return nil
 }
 
@@ -327,8 +395,8 @@ func (m *Manager) Start(code, playerID string) error {
 
 // start prepares a game under m.mu; callers own any actor authorization. The
 // caller advances nextGameID only on commit, allowing Execute to project its
-// candidate before changing authority. Every start clears readiness, which
-// afterwards means only readiness for a rematch.
+// candidate before changing authority. Every start clears human readiness,
+// which afterwards means only readiness for a rematch.
 func (m *Manager) start(r *room) error {
 	if err := r.requireReady(); err != nil {
 		return err
@@ -356,8 +424,9 @@ func (m *Manager) start(r *room) error {
 }
 
 // requestRematch requires m.mu and a completed current game. Readiness is
-// one-way until the fourth ready member starts the next game in the same
-// transaction, regardless of presence; that start advances the revision once.
+// one-way until the last unready member, bots being always ready, starts the
+// next game in the same transaction, regardless of presence; that start
+// advances the revision once.
 func (m *Manager) requestRematch(r *room, playerID string) error {
 	index := r.memberIndex(playerID)
 	if index < 0 {
@@ -503,10 +572,18 @@ func (r *room) memberIndex(playerID string) int {
 	return -1
 }
 
+// clearReady clears humans only; bots stay ready.
 func (r *room) clearReady() {
 	for index := range r.members {
-		r.members[index].Ready = false
+		if r.members[index].Kind == HumanMember {
+			r.members[index].Ready = false
+		}
 	}
+}
+
+// botsOnly reports a room that has bots but no humans, which cannot be played.
+func (r *room) botsOnly() bool {
+	return len(r.members) > 0 && !slices.ContainsFunc(r.members, func(member Member) bool { return member.Kind == HumanMember })
 }
 
 func (r *room) snapshot() (Snapshot, error) {

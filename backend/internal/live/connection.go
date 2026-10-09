@@ -312,6 +312,7 @@ func mutationError(err error) protocol.ErrorCode {
 	}{
 		{rooms.ErrInvalidSession, protocol.ErrInvalidSession},
 		{rooms.ErrInactiveConnection, protocol.ErrInvalidSession},
+		{rooms.ErrRoomFull, protocol.ErrRoomFull},
 		{rooms.ErrRoomStarted, protocol.ErrRoomStarted},
 		{rooms.ErrForbidden, protocol.ErrForbidden},
 		{rooms.ErrRoomNotReady, protocol.ErrRoomNotReady},

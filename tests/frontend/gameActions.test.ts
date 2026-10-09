@@ -27,6 +27,8 @@ const members: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, seat) => ({
   display_name: name,
   ready: true,
   connected: true,
+  kind: "human",
+  difficulty: null,
 }));
 
 const gameId = "11111111-1111-4111-8111-111111111111";

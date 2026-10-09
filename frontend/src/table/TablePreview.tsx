@@ -258,6 +258,8 @@ export default function TablePreview() {
     display_name: name,
     ready: ready?.includes(seat) ?? false,
     connected: seat !== offline,
+    kind: 'human',
+    difficulty: null,
   }))
 
   useEffect(() => {

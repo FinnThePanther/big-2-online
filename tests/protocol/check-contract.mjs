@@ -26,6 +26,8 @@ const commandTypes = {
   play: "PlayCommand",
   pass: "PassCommand",
   request_rematch: "RequestRematchCommand",
+  add_bot: "AddBotCommand",
+  remove_bot: "RemoveBotCommand",
   sync_state: "SyncStateCommand",
   heartbeat: "HeartbeatMessage",
 };
@@ -52,6 +54,7 @@ const importedTypes = [
   "StateEvent",
   "ServerEvent",
   "Card",
+  "Member",
   "GameState",
   "Rank",
   "Suit",
@@ -129,6 +132,22 @@ const negativeCases = [
     "card rank outside the domain enum is rejected",
     { rank: 14, suit: 1 },
     "Card",
+  ],
+  [
+    "a bot can only be added at a difficulty the server supports",
+    { ...fixtures.commands.add_bot, difficulty: "medium" },
+    "AddBotCommand",
+  ],
+  [
+    "a member must state its difficulty, null for a human",
+    {
+      player_id: "player-a",
+      display_name: "Ada",
+      ready: false,
+      connected: true,
+      kind: "human",
+    },
+    "Member",
   ],
   [
     "seat counts require exactly four entries",
