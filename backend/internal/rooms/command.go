@@ -107,7 +107,7 @@ func (m *Manager) Execute(connection Connection, command Command) (CommandResult
 		result.Views = current.Views
 		return result, retained.err
 	}
-	result, err := m.execute(connection, command)
+	result, err := m.execute(r, connection.playerID, command)
 	result.CommandID = command.ID
 	// Successful departure ends membership and its retention immediately.
 	if command.ID != "" && command.Kind >= SetReady && command.Kind <= RemoveBot && !result.Left {
@@ -116,15 +116,33 @@ func (m *Manager) Execute(connection Connection, command Command) (CommandResult
 	return result, err
 }
 
-// execute requires m.mu and a resolved active claim. It is the single mutation
-// path for both retained wire commands and trusted commands without IDs.
-func (m *Manager) execute(connection Connection, command Command) (CommandResult, error) {
-	r := connection.room
+// ExecuteBot applies a trusted play or pass for a bot member. Server code calls
+// it; it needs no session, connection, or command ID, and it retains no outcome.
+// It shares the preconditions and transition of a human's play or pass.
+func (m *Manager) ExecuteBot(code, botID string, command Command) (CommandResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.find(code)
+	if err != nil {
+		return CommandResult{}, err
+	}
+	if command.Kind != Play && command.Kind != Pass {
+		return CommandResult{}, ErrInvalidCommand
+	}
+	if index := r.memberIndex(botID); index < 0 || r.members[index].Kind != BotMember {
+		return CommandResult{}, ErrInvalidCommand
+	}
+	return m.execute(r, botID, command)
+}
+
+// execute requires m.mu and a member of r. It is the single mutation path for
+// retained wire commands and for trusted commands without IDs.
+func (m *Manager) execute(r *room, actorID string, command Command) (CommandResult, error) {
 	current, err := r.commandResult()
 	if err != nil {
 		return CommandResult{}, fmt.Errorf("%w: %v", ErrInternal, err)
 	}
-	if err := r.commandPrecondition(connection.playerID, command, current); err != nil {
+	if err := r.commandPrecondition(actorID, command, current); err != nil {
 		return current, err
 	}
 
@@ -136,15 +154,15 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 	candidate.members = slices.Clone(r.members)
 	switch command.Kind {
 	case SetReady:
-		err = candidate.setReady(connection.playerID, command.Ready)
+		err = candidate.setReady(actorID, command.Ready)
 	case SetRules:
-		err = candidate.setRules(connection.playerID, command.Rules)
+		err = candidate.setRules(actorID, command.Rules)
 	case LeaveRoom:
-		err = candidate.leave(connection.playerID)
+		err = candidate.leave(actorID)
 	case StartGame:
 		err = m.start(&candidate)
 	case RequestRematch:
-		err = m.requestRematch(&candidate, connection.playerID)
+		err = m.requestRematch(&candidate, actorID)
 	case AddBot:
 		if botID, nextPlayerID, err = m.playerID(); err == nil {
 			err = candidate.addBot(botID, command.Difficulty)
@@ -152,7 +170,7 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 	case RemoveBot:
 		err = candidate.removeBot(command.TargetID)
 	case Play, Pass:
-		err = candidate.apply(connection.playerID, command)
+		err = candidate.apply(actorID, command)
 	}
 	if err != nil {
 		// Only the pure game-action helper produces semantic errors here.
@@ -179,7 +197,7 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 		if wasConnected && !candidate.anyConnected() {
 			candidate.idleSince = m.options.Now()
 		}
-		m.release(r, &candidate, connection.playerID)
+		m.release(r, &candidate, actorID)
 	}
 	if candidate.gameID != "" && candidate.gameID != r.gameID {
 		m.nextGameID++

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	mathrand "math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- Only the type of Options.BotRand; the default source is seeded from crypto/rand in bots.go.
 	"net"
 	"net/http"
 	"sync"
@@ -25,6 +26,16 @@ type Options struct {
 	CloseGrace            time.Duration
 	// Logger receives the operational event log. Nil discards it.
 	Logger *slog.Logger
+	// BotDelay returns one bot move's thinking delay. Nil draws uniformly from
+	// [800ms, 1600ms] using BotRand. The delay does not depend on difficulty.
+	BotDelay func() time.Duration
+	// AfterFunc runs f after d on its own goroutine and returns stop, which
+	// reports whether it stopped f before f started (time.Timer.Stop semantics).
+	// Nil uses time.AfterFunc.
+	AfterFunc func(d time.Duration, f func()) (stop func() bool)
+	// BotRand is the bots' random source. It is used only under the server lock.
+	// Nil uses ChaCha8 seeded from crypto/rand.
+	BotRand *mathrand.Rand
 }
 
 // Reasons recorded on "connection closed". The first cause that ends a
@@ -61,6 +72,10 @@ type Server struct {
 	scheduling   bool
 	batches      [][]delivery
 	lastConnID   int64
+	// moves holds at most one pending bot move per room code. moveCalls counts
+	// scheduled callbacks that have not been stopped or returned.
+	moves     map[string]*botMove
+	moveCalls sync.WaitGroup
 }
 
 // Each batch captures one transaction's complete output before enqueue can
@@ -98,7 +113,10 @@ func New(manager *rooms.Manager, options Options) (*Server, error) {
 			*setting.value = setting.fallback
 		}
 	}
-	s := &Server{manager: manager, options: options, all: map[*connection]bool{}, pending: map[net.Conn]bool{}, active: map[rooms.Identity]*connection{}, finished: make(chan struct{})}
+	if err := defaultBotOptions(&options); err != nil {
+		return nil, err
+	}
+	s := &Server{manager: manager, options: options, all: map[*connection]bool{}, pending: map[net.Conn]bool{}, active: map[rooms.Identity]*connection{}, moves: map[string]*botMove{}, finished: make(chan struct{})}
 	return s, nil
 }
 
@@ -182,9 +200,14 @@ func (s *Server) beginShutdown() {
 		for c := range s.all {
 			s.endLocked(c, websocket.CloseGoingAway, reasonShutdown)
 		}
+		for code := range s.moves {
+			s.cancelMoveLocked(code)
+		}
 		s.mu.Unlock()
 		handlersDone := make(chan struct{})
 		go func() { s.handlers.Wait(); close(handlersDone) }()
+		movesDone := make(chan struct{})
+		go func() { s.moveCalls.Wait(); close(movesDone) }()
 		go func() {
 			timer := time.NewTimer(s.options.CloseGrace)
 			defer timer.Stop()
@@ -194,6 +217,7 @@ func (s *Server) beginShutdown() {
 			case <-handlersDone:
 			}
 			<-handlersDone
+			<-movesDone
 			// The grace/force worker finishes before completion becomes visible.
 			close(s.finished)
 		}()

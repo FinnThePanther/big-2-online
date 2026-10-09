@@ -85,7 +85,7 @@ The backend writes one JSON line per event, with no player names, session tokens
 
 - Registration: `room created`, `room joined`, `registration rejected`.
 - Connections: `player connected` (with `replaced` when it took over a live socket) and `connection closed` (with `reason`, `close_code`, and `duration_ms`).
-- Commands: `command accepted` and `command rejected`, with the command type, revisions, and, for an accepted `play`, the cards. A rejected command logs a `play` as `card_count` only. Rejections are INFO, WARN for protocol-contract breaks, and ERROR for `internal_error` (with `cause`).
+- Commands: `command accepted` and `command rejected`, with the command type, revisions, and, for an accepted `play`, the cards. A rejected command logs a `play` as `card_count` only. Rejections are INFO, WARN for protocol-contract breaks, and ERROR for `internal_error` (with `cause`). A bot's move logs `command accepted` with `bot: true` and no `conn_id` or `command_id`; a bot move the server could not apply logs ERROR `bot move failed` with an error code only.
 - Game: `game started` and `game completed` (with the `winner`).
 - Existing: `room expired`, `server listening`, and shutdown events.
 
