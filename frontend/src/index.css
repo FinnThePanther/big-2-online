@@ -180,6 +180,51 @@ button:disabled {
   border-style: dashed;
 }
 
+.members li.has-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.members li button {
+  flex: none;
+}
+
+.member-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bot-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.bot-picker legend {
+  float: left;
+  padding: 0;
+  margin-right: 0.25rem;
+  font-weight: 600;
+}
+
+/* A pressed toggle is filled and carries a check, so state is not color alone. */
+button.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+button.toggle[aria-pressed='true'] {
+  color: #fff;
+  background: #0b4f49;
+}
+
 .member-name {
   font-weight: 600;
 }

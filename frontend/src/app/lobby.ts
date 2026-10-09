@@ -1,11 +1,17 @@
 import {
   ErrForbidden,
+  ErrRoomFull,
   ErrRoomNotReady,
   ErrRoomStarted,
   ErrStaleRoomRevision,
   StatusRejected,
 } from '../protocol/types'
-import type { CommandResult, ErrorCode, RoomState } from '../protocol/types'
+import type {
+  CommandResult,
+  Difficulty,
+  ErrorCode,
+  RoomState,
+} from '../protocol/types'
 
 const SeatCount = 4
 
@@ -18,6 +24,8 @@ export type LobbyRow =
       isHost: boolean
       ready: boolean
       connected: boolean
+      // The bot's difficulty; null for a human.
+      bot: Difficulty | null
     }
   | { kind: 'empty' }
 
@@ -29,6 +37,8 @@ export interface LobbyView {
   allowTriplets: boolean
   rulesText: string
   canStart: boolean
+  // Only the host adds bots, and only while a seat is open.
+  canAddBot: boolean
   startNote: string | null
 }
 
@@ -43,7 +53,7 @@ function startNote(
   }
   if (!full) {
     const missing = SeatCount - memberCount
-    return `Waiting for ${missing} more ${missing === 1 ? 'player' : 'players'}`
+    return `Add bots or wait for ${missing} more ${missing === 1 ? 'player' : 'players'}`
   }
   return allReady ? null : 'Waiting for everyone to be ready'
 }
@@ -63,6 +73,7 @@ export function lobbyView(room: RoomState): LobbyView {
     isHost: member.player_id === room.host_id,
     ready: member.ready,
     connected: member.connected,
+    bot: member.kind === 'bot' ? member.difficulty : null,
   }))
   while (rows.length < SeatCount) {
     rows.push({ kind: 'empty' })
@@ -78,6 +89,7 @@ export function lobbyView(room: RoomState): LobbyView {
     allowTriplets,
     rulesText: `Standalone triplets: ${allowTriplets ? 'Allowed' : 'Not allowed'}`,
     canStart,
+    canAddBot: isHost && members.length < SeatCount,
     startNote: startNote(isHost, members.length, allReady),
   }
 }
@@ -116,6 +128,8 @@ export function lobbyErrorMessage(code: ErrorCode): string {
       return 'Everyone must be ready before starting.'
     case ErrForbidden:
       return 'Only the host can do that.'
+    case ErrRoomFull:
+      return 'The room is full.'
     case ErrRoomStarted:
       return 'The game has already started.'
     default:

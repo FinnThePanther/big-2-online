@@ -24,6 +24,14 @@ const members: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, seat) => ({
 const withConnected = (connected: readonly boolean[]): Member[] =>
   members.map((member, seat) => ({ ...member, connected: connected[seat] }));
 
+// Cy is a bot: the server reports bots as never connected.
+const withBotCy = (): Member[] =>
+  members.map((member, seat) =>
+    seat === 2
+      ? { ...member, kind: "bot", difficulty: "easy", connected: false }
+      : member,
+  );
+
 const emptyPlay = { type: 0 as const, cards: [] };
 const pairOfEights = {
   type: 2 as const,
@@ -78,25 +86,28 @@ describe("tableModel opponents", () => {
     },
   );
 
-  // Seat 2 has the turn; seat 1 is passed and offline; seat 3 is passed.
+  // Seat 2 has the turn and is a disconnected bot (never offline); seat 1 is a
+  // passed, offline human; seat 3 is passed.
   it.each(rotations)(
-    "derives turn, passed and offline per seat for local seat $local",
+    "derives turn, passed, offline and bot per seat for local seat $local",
     ({ local, seats }) => {
       const model = tableModel(
         game(local, { turn: 2, passed: [false, true, false, true] }),
-        withConnected([true, false, true, true]),
+        withBotCy().map((member, seat) =>
+          seat === 1 ? { ...member, connected: false } : member,
+        ),
       );
 
       const bySeat = new Map(model.opponents.map((o) => [o.seat, o]));
       const state = (seat: number) => {
-        const { active, passed, offline } = bySeat.get(seat)!;
-        return { active, passed, offline };
+        const { active, passed, offline, bot } = bySeat.get(seat)!;
+        return { active, passed, offline, bot };
       };
       const expected = new Map([
-        [0, { active: false, passed: false, offline: false }],
-        [1, { active: false, passed: true, offline: true }],
-        [2, { active: true, passed: false, offline: false }],
-        [3, { active: false, passed: true, offline: false }],
+        [0, { active: false, passed: false, offline: false, bot: null }],
+        [1, { active: false, passed: true, offline: true, bot: null }],
+        [2, { active: true, passed: false, offline: false, bot: "easy" }],
+        [3, { active: false, passed: true, offline: false, bot: null }],
       ]);
       for (const seat of seats) expect(state(seat)).toEqual(expected.get(seat));
       expect(model.self).toEqual({
@@ -137,6 +148,12 @@ describe("tableModel caption", () => {
       state: { turn: 2 },
       members: cyOffline,
       caption: "Waiting for Cy to reconnect",
+    },
+    {
+      name: "a disconnected bot on turn gets the normal lead caption, not a reconnect wait",
+      state: { turn: 2 },
+      members: withBotCy(),
+      caption: "Cy to lead",
     },
     {
       name: "an offline player who is not on turn does not change the caption",
@@ -302,6 +319,7 @@ describe("seatLabel", () => {
     passed: false,
     offline: false,
     ready: false,
+    bot: null,
     ...overrides,
   });
 
@@ -325,6 +343,19 @@ describe("seatLabel", () => {
       name: "orders turn, passed, offline after the count",
       seat: seat({ active: true, passed: true, offline: true }),
       label: "Bob, 7 cards, their turn, passed, offline",
+    },
+    {
+      name: "puts the bot difficulty right after the count and never says offline",
+      seat: seat({
+        name: "Bot Ace",
+        count: 13,
+        bot: "easy",
+        active: true,
+        passed: true,
+        ready: true,
+      }),
+      label:
+        "Bot Ace, 13 cards, Easy bot, their turn, passed, ready for rematch",
     },
     {
       name: "appends ready for rematch after every other part",
