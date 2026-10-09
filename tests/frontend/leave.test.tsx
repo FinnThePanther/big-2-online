@@ -1,0 +1,271 @@
+// @vitest-environment jsdom
+import { act, render, screen, within } from "@testing-library/react";
+import AppShell from "../../frontend/src/app/AppShell";
+import RoomScreen from "../../frontend/src/app/RoomScreen";
+import { createGameClient } from "../../frontend/src/net/client";
+import type { WebSocketLike } from "../../frontend/src/net/client";
+import type {
+  GameState,
+  Member,
+  RoomState,
+} from "../../frontend/src/protocol/types";
+
+// The real client and RoomScreen run; only the transport is replaced, so the
+// revision a leave names, the pending state and the membership exit are real.
+const sockets = vi.hoisted(() => [] as unknown[]);
+vi.mock("../../frontend/src/net/client", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../frontend/src/net/client")>();
+  return {
+    ...actual,
+    createGameClient: vi.fn(
+      (options: Parameters<typeof actual.createGameClient>[0]) =>
+        actual.createGameClient({
+          ...options,
+          url: "wss://game.example/api/ws",
+          createSocket: () => {
+            const socket = new FakeSocket();
+            sockets.push(socket);
+            return socket;
+          },
+        }),
+    ),
+  };
+});
+
+class FakeSocket implements WebSocketLike {
+  onopen: ((event: unknown) => void) | null = null;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onclose: ((event: { code: number }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  readonly sent: Array<Record<string, unknown>> = [];
+  send(data: string) {
+    this.sent.push(JSON.parse(data));
+  }
+  close() {}
+}
+
+const session = {
+  session_token: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  room_code: "ABCDEF",
+  player_id: "player-0",
+};
+const everyone: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, i) => ({
+  player_id: `player-${i}`,
+  display_name: name,
+  ready: false,
+  connected: true,
+}));
+const gameState = (complete: boolean): GameState => ({
+  game_id: "game-1",
+  game_revision: 9,
+  seat: 0,
+  hand: [{ rank: 1, suit: 1 }],
+  hand_counts: [1, 5, 5, 5],
+  rules: { allow_triplets: false },
+  turn: complete ? -1 : 0,
+  current_play: { type: 0, cards: [] },
+  last_player: -1,
+  opening: false,
+  passed: [false, false, false, false],
+  pass_count: 0,
+  complete,
+  winner: complete ? 0 : -1,
+});
+// Ann is the viewer. Each call states the revision, which only ever grows.
+const room = (
+  revision: number,
+  game: GameState | null,
+  members: readonly Member[] = everyone,
+): RoomState => ({
+  room_code: "ABCDEF",
+  host_id: "player-0",
+  self_player_id: "player-0",
+  members,
+  rules: { allow_triplets: false },
+  started: game !== null,
+  room_revision: revision,
+  game,
+});
+const without = (...names: string[]) =>
+  everyone.filter((m) => !names.includes(m.display_name));
+
+function mount(initial: RoomState) {
+  const onMembershipEnded = vi.fn();
+  render(
+    <AppShell status="">
+      <RoomScreen
+        session={session}
+        onMembershipEnded={onMembershipEnded}
+        onStartOver={vi.fn()}
+      />
+    </AppShell>,
+  );
+  const socket = () => sockets[sockets.length - 1] as FakeSocket;
+  const deliver = (frame: Record<string, unknown>) =>
+    act(() =>
+      socket().onmessage?.({ data: JSON.stringify({ version: 2, ...frame }) }),
+    );
+  const state = (type: string, next: RoomState) =>
+    deliver({ type, state: next });
+  const result = (
+    commandId: unknown,
+    outcome: Record<string, unknown> = { status: "accepted", error: null },
+  ) =>
+    deliver({
+      type: "command_result",
+      command_id: commandId,
+      room_code: "ABCDEF",
+      room_revision: 5,
+      game_id: null,
+      game_revision: null,
+      ...outcome,
+    });
+  act(() => {
+    socket().onopen?.({});
+  });
+  deliver({
+    type: "command_result",
+    command_id: socket().sent[0].command_id,
+    status: "accepted",
+    error: null,
+    room_code: null,
+    room_revision: null,
+    game_id: null,
+    game_revision: null,
+  });
+  state("state_snapshot", initial);
+  const leaves = () => socket().sent.filter((f) => f.type === "leave_room");
+  return { socket, state, result, leaves, onMembershipEnded };
+}
+
+const headerLeave = () =>
+  within(screen.getByRole("banner")).getByRole("button", {
+    name: "Leave room ABCDEF",
+  }) as HTMLButtonElement;
+const click = (element: HTMLElement) => act(() => element.click());
+const button = (name: string) =>
+  screen.getByRole("button", { name }) as HTMLButtonElement;
+
+beforeEach(() => {
+  sockets.length = 0;
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.mocked(createGameClient).mockClear();
+});
+
+describe("leaving from the game board", () => {
+  it.each([
+    [
+      "during play",
+      false,
+      "state_updated",
+      "Leave room ABCDEF? The game will end for everyone.",
+      "Pass",
+    ],
+    [
+      "after completion",
+      true,
+      "game_completed",
+      "Leave room ABCDEF? The others will go back to the lobby.",
+      "Rematch",
+    ],
+  ])(
+    "%s: confirms inline, Stay sends nothing, Leave names the current revision, and the accepted leave ends membership",
+    (_when, complete, laterEvent, question, hiddenAction) => {
+      const t = mount(room(3, gameState(complete)));
+      expect(headerLeave().textContent).toBe("Leave");
+
+      click(headerLeave());
+      screen.getByText(question);
+      expect(screen.queryByRole("button", { name: hiddenAction })).toBeNull();
+      click(button("Stay"));
+      expect(screen.queryByText(question)).toBeNull();
+      button(hiddenAction);
+      expect(t.leaves()).toHaveLength(0);
+
+      // The revision is read when Leave is pressed, not when it was offered.
+      click(headerLeave());
+      t.state(laterEvent, room(4, gameState(complete)));
+      click(button("Leave"));
+      expect(t.leaves()).toEqual([
+        expect.objectContaining({ expected_room_revision: 4 }),
+      ]);
+
+      t.result(t.leaves()[0].command_id);
+      act(() => t.socket().onclose?.({ code: 1000 }));
+      expect(t.onMembershipEnded).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("is unavailable while reconnecting", () => {
+    const t = mount(room(3, gameState(false)));
+    expect(headerLeave().disabled).toBe(false);
+
+    act(() => t.socket().onclose?.({ code: 1006 }));
+
+    expect(headerLeave().disabled).toBe(true);
+  });
+
+  it("stays unavailable until a rejected leave is answered, then shows the stale-table text", () => {
+    const t = mount(room(3, gameState(false)));
+    click(headerLeave());
+    click(button("Leave"));
+    expect(headerLeave().disabled).toBe(true);
+
+    t.result(t.leaves()[0].command_id, {
+      status: "rejected",
+      error: { code: "stale_room_revision", message: "stale" },
+      game_id: "game-1",
+      game_revision: 9,
+    });
+
+    screen.getByText(
+      "The table changed before that went through. Check it and try again.",
+    );
+    expect(headerLeave().disabled).toBe(false);
+    expect(t.onMembershipEnded).not.toHaveBeenCalled();
+  });
+});
+
+describe("what remaining players see when someone leaves", () => {
+  const noticeLine = (text: string) =>
+    screen.getByText(text).closest('[role="status"]');
+
+  it("names the leaver in the lobby, keeps the line through lobby updates, and replaces it after the next game", () => {
+    const t = mount(room(3, gameState(false)));
+    expect(headerLeave()).toBeTruthy();
+
+    t.state("room_updated", room(4, null, without("Bob")));
+
+    const first =
+      "Bob left, so the game ended. Share the link to fill the seat.";
+    expect(noticeLine(first)).not.toBeNull();
+    // The header button belongs to the board only.
+    expect(within(screen.getByRole("banner")).queryByRole("button")).toBeNull();
+
+    // Eve takes the seat, the game restarts and finishes, then Cy leaves.
+    const refilled = [
+      ...without("Bob"),
+      { ...everyone[1], display_name: "Eve" },
+    ];
+    t.state("room_updated", room(5, null, refilled));
+    expect(noticeLine(first)).not.toBeNull();
+
+    t.state("game_started", room(6, gameState(false), refilled));
+    t.state("game_completed", room(7, gameState(true), refilled));
+    t.state(
+      "room_updated",
+      room(
+        8,
+        null,
+        refilled.filter((m) => m.display_name !== "Cy"),
+      ),
+    );
+
+    expect(noticeLine("Cy left the room.")).not.toBeNull();
+    expect(screen.queryByText(first)).toBeNull();
+  });
+});

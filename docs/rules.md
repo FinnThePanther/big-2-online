@@ -186,6 +186,8 @@ A player wins immediately after making a legal play that leaves no cards in that
 
 V0 does not calculate scores after the first player wins. DEV-73 defines no further placements after the game ends.
 
+If a player leaves a room after its game has started, that game ends with no winner and the room returns to the lobby with the remaining players.
+
 ## V0 rule settings
 
 ### Standalone triplets

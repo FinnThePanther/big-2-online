@@ -97,7 +97,7 @@ func (m *Manager) RestoreSession(token string) (Identity, error) {
 }
 
 // LeaveSession derives the departing member solely from its credential. A
-// rejected departure (including a started game) preserves the session.
+// rejected departure preserves the session.
 func (m *Manager) LeaveSession(token string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

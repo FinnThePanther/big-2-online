@@ -131,8 +131,9 @@ func TestExecuteLobbyRejectionPrecedence(t *testing.T) {
 	}
 	readyAll(t, m)
 	executeChanged(t, m, claims[0], rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision}, sessions, true, 1)
-	for _, kind := range []rooms.CommandKind{rooms.SetReady, rooms.SetRules, rooms.LeaveRoom, rooms.StartGame} {
+	for _, kind := range []rooms.CommandKind{rooms.SetReady, rooms.SetRules, rooms.StartGame} {
 		// Guest + stale deliberately overlap the phase, permission, and revision checks.
+		// Leaving is deliberately absent: it is allowed after start.
 		executeRejected(t, m, claims[1], rooms.Command{Kind: kind}, sessions, rooms.ErrRoomStarted)
 	}
 }
@@ -474,4 +475,86 @@ func TestExecuteRematchGatingReadinessAndAutomaticStart(t *testing.T) {
 	// A late tap for the finished game, or one for the live game, must not act.
 	executeRejected(t, m, claims[3], rematch(started.GameID), sessions, rooms.ErrGameMismatch)
 	executeRejected(t, m, claims[3], rematch(result.GameID), sessions, rooms.ErrGameNotComplete)
+}
+
+// Leaving a started room discards the game and reopens the lobby. The leaver
+// is seat 0 (the host) in the active case, so host succession is exercised;
+// in the completed case another seat leaves while rematch readiness is set.
+func TestExecuteLeaveAfterStartReturnsTheRoomToTheLobby(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		complete bool
+		leaver   int
+	}{
+		{"active game, host leaves", false, 0},
+		{"completed game with rematch readiness", true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := sessionManager()
+			sessions, claims := commandMembers(t, m, 4)
+			must(t, m.SetRules(code, sessions[0].Identity.PlayerID, combinations.Rules{AllowTriplets: true}))
+			started := startGame(t, m, sessions, claims)
+			if tc.complete {
+				playToCompletion(t, m, sessions, claims, started.GameID)
+				for _, seat := range []int{1, 2} {
+					executeChanged(t, m, claims[seat], rooms.Command{Kind: rooms.RequestRematch, GameID: started.GameID}, sessions, true, 0)
+				}
+			}
+			leave := func() rooms.Command {
+				return rooms.Command{Kind: rooms.LeaveRoom, ExpectedRoomRevision: view(t, m).RoomRevision}
+			}
+
+			stale := leave()
+			stale.ExpectedRoomRevision--
+			executeRejected(t, m, claims[tc.leaver], stale, sessions, rooms.ErrStaleRoomRevision)
+
+			before := view(t, m)
+			result := executeChanged(t, m, claims[tc.leaver], leave(), sessions, true, -before.GameRevision)
+			var survivors []rooms.Session
+			var survivorClaims []rooms.Connection
+			for seat := range sessions {
+				if seat != tc.leaver {
+					survivors = append(survivors, sessions[seat])
+					survivorClaims = append(survivorClaims, claims[seat])
+				}
+			}
+			got := view(t, m)
+			if got.Started || got.Game != nil || got.GameID != "" || got.GameRevision != 0 || result.GameID != "" || result.GameRevision != 0 {
+				t.Fatalf("leave kept the discarded game: %+v / %+v", got, result)
+			}
+			if got.HostID != survivors[0].Identity.PlayerID || !got.Rules.AllowTriplets || len(got.Members) != 3 {
+				t.Fatalf("leave lost host succession or rules: %+v", got)
+			}
+			for i, member := range got.Members {
+				if member.ID != survivors[i].Identity.PlayerID || member.Ready {
+					t.Fatalf("member %d = %+v, want survivor in join order with ready cleared", i, member)
+				}
+			}
+			for _, projection := range result.Views {
+				if projection.Started || projection.Game != nil || projection.GameID != "" || projection.GameRevision != 0 {
+					t.Fatalf("survivor view still shows the game: %+v", projection)
+				}
+			}
+			invalidSession(t, m, sessions[tc.leaver].Token)
+
+			// The discarded game is unreachable from the lobby.
+			for _, kind := range []rooms.CommandKind{rooms.Play, rooms.Pass, rooms.RequestRematch} {
+				executeRejected(t, m, survivorClaims[1], rooms.Command{Kind: kind, GameID: started.GameID, ExpectedGameRevision: before.GameRevision}, survivors, rooms.ErrGameNotStarted)
+			}
+
+			// The seat reopens, and the next game seats players in member order.
+			joiner := joinedSession(t, m)
+			joinerClaim, _ := connected(t, m, joiner)
+			survivors, survivorClaims = append(survivors, joiner), append(survivorClaims, joinerClaim)
+			next := startGame(t, m, survivors, survivorClaims)
+			if next.GameID == "" || next.GameID == started.GameID {
+				t.Fatalf("new game id = %q, old = %q", next.GameID, started.GameID)
+			}
+			for seat, projection := range next.Views {
+				if projection.Game == nil || projection.Game.Seat != seat || projection.SelfPlayerID != survivors[seat].Identity.PlayerID {
+					t.Fatalf("seat %d view = %+v, want member order", seat, projection)
+				}
+			}
+		})
+	}
 }

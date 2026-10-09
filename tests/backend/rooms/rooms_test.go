@@ -338,7 +338,6 @@ func TestStartCommitsOnlyValidGame(t *testing.T) {
 	}{
 		{"repeat start", func() error { return m.Start(normalizedCode, "host") }},
 		{"join", func() error { return m.Join(normalizedCode, "new", "new") }},
-		{"leave", func() error { return m.Leave(normalizedCode, "third") }},
 		{"ready", func() error { return m.SetReady(normalizedCode, "host", false) }},
 		{"rules", func() error { return m.SetRules(normalizedCode, "host", combinations.Rules{}) }},
 	} {

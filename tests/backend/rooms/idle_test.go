@@ -89,6 +89,15 @@ func TestExpireIdleRemovesAtExactStateTimeout(t *testing.T) {
 			executeChanged(t, m, claims[0], rooms.Command{Kind: rooms.LeaveRoom, ExpectedRoomRevision: view(t, m).RoomRevision}, sessions, true, 0)
 			return sessions
 		}},
+		{"lobby returned from a started game by the last connected member leaving", "lobby", 3, lobbyTimeout, func(t *testing.T, m *rooms.Manager, clock *fakeClock) []rooms.Session {
+			sessions, claims := commandMembers(t, m, 4)
+			startGame(t, m, sessions, claims)
+			clock.advance(time.Hour)
+			disconnectAll(t, m, claims[1:])
+			clock.advance(10 * time.Minute)
+			executeChanged(t, m, claims[0], rooms.Command{Kind: rooms.LeaveRoom, ExpectedRoomRevision: view(t, m).RoomRevision}, sessions, true, -view(t, m).GameRevision)
+			return sessions
+		}},
 		{"lobby whose members never connected", "lobby", 2, lobbyTimeout, func(t *testing.T, m *rooms.Manager, clock *fakeClock) []rooms.Session {
 			first := createdSession(t, m)
 			clock.advance(5 * time.Minute)

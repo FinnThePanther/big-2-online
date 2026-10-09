@@ -252,7 +252,7 @@ func TestLobbyMutationsUseActorTypedFieldsAndRevisionPolicy(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ kind, extra string }{
-		{"set_ready", `,"ready":false`}, {"set_rules", `,"rules":{"allow_triplets":false}`}, {"start_game", ""}, {"leave_room", ""},
+		{"set_ready", `,"ready":false`}, {"set_rules", `,"rules":{"allow_triplets":false}`}, {"start_game", ""},
 	} {
 		p.reject(t, 1, tc.kind, roomFields(1, tc.extra), protocol.ErrRoomStarted, false)
 	}
@@ -741,6 +741,75 @@ func TestDepartureResultPrecedesCloseAndRevokesWithoutCleanupRevision(t *testing
 	send(t, attempt, raw)
 	invalidSession(t, attempt, id, []string{sessions[0].Token, before.RoomCode})
 	p.unchanged(t)
+}
+
+// A member may leave a started room, mid-game or after completion. The leaver
+// gets the lobby-shaped result and close 1000; every survivor gets exactly one
+// room_updated showing the lobby again.
+func TestDepartureAfterStartReturnsSurvivorsToTheLobby(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		complete bool
+		leaver   int
+	}{
+		{"active game", false, 0},
+		{"completed game", true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deck, hands, plays := winningDeck()
+			m := rooms.New(rooms.Options{NewDeck: func() ([]cards.Card, error) { return deck, nil }})
+			sessions := readySessions(t, m, 4)
+			p := connectCommands(t, m, sessions, serve(t, m, live.Options{}))
+			p.hands = hands
+			p.mutate(t, 0, "start_game", roomFields(p.states[0].RoomRevision, ""), "game_started")
+			if tc.complete {
+				for n, play := range plays {
+					encoded, err := json.Marshal(play)
+					must(t, err)
+					p.public = slices.Clone(play)
+					p.hands[0] = p.hands[0][len(play):]
+					kind := "state_updated"
+					if n == len(plays)-1 {
+						kind = "game_completed"
+					}
+					p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), kind)
+					for actor := 1; actor <= 3 && n < len(plays)-1; actor++ {
+						if actor == 3 {
+							p.public = nil
+						}
+						p.mutate(t, actor, "pass", gameFields(p.states[actor], ""), "state_updated")
+					}
+				}
+			}
+			before := p.states[tc.leaver]
+			raw, id := intent("leave_room", roomFields(before.RoomRevision, ""))
+			send(t, p.clients[tc.leaver], raw)
+			r := intentResult(t, p.clients[tc.leaver], "accepted", "", id, sessions)
+			want := before
+			want.RoomRevision++
+			want.Game = nil
+			checkContext(t, r, want)
+			closed(t, p.clients[tc.leaver], 1000)
+			p.clients[tc.leaver] = nil
+			for i, c := range p.clients {
+				if c == nil {
+					continue
+				}
+				state, encoded := event(t, c, "room_updated")
+				p.inspect(t, i, state, encoded)
+				if state.Started || state.Game != nil || state.RoomRevision != before.RoomRevision+1 || len(state.Members) != 3 {
+					t.Fatalf("survivor %d did not return to the lobby once: %+v", i, state)
+				}
+				for _, member := range state.Members {
+					if member.PlayerID == sessions[tc.leaver].Identity.PlayerID || member.Ready {
+						t.Fatalf("lobby kept the leaver or readiness: %+v", state.Members)
+					}
+				}
+				p.states[i] = state
+			}
+			p.unchanged(t) // No second event for survivors; none at all for the leaver.
+		})
+	}
 }
 
 func TestFailedStartIsSanitizedAndPreservesLobby(t *testing.T) {

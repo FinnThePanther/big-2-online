@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from 'react'
 import { closedView, shareUrl } from './flow'
+import { departureNotice } from './lobby'
 import LobbyPanel from './LobbyPanel'
 import ReconnectStrip from './ReconnectStrip'
 import { preloadCardImages } from '../cards/cards'
@@ -73,6 +74,21 @@ interface RoomViewProps {
 
 function RoomView({ client, session, onRetry, onStartOver }: RoomViewProps) {
   const snapshot = useSyncExternalStore(client.subscribe, client.getSnapshot)
+
+  // A started game only falls back to the lobby when members leave. The notice
+  // naming them is kept through later lobby updates and cleared by the next
+  // game. Compared during render so the lobby never shows without it.
+  const [seen, setSeen] = useState<RoomState | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  if (snapshot.room !== null && snapshot.room !== seen) {
+    const next = seen === null ? null : departureNotice(seen, snapshot.room)
+    if (snapshot.room.started) {
+      setNotice(null)
+    } else if (next !== null) {
+      setNotice(next)
+    }
+    setSeen(snapshot.room)
+  }
 
   if (snapshot.status === 'closed' && snapshot.close !== null) {
     // A close caused by this app unmounting or switching clients is not shown.
@@ -170,6 +186,7 @@ function RoomView({ client, session, onRetry, onStartOver }: RoomViewProps) {
       room={snapshot.room}
       connected={connected}
       strip={strip}
+      notice={notice}
     />
   )
 }
@@ -179,11 +196,13 @@ function InRoom({
   room,
   connected,
   strip,
+  notice,
 }: {
   client: GameClient
   room: RoomState
   connected: boolean
   strip: ReactNode
+  notice: string | null
 }) {
   const roomCode = room.room_code
   const link = shareUrl(window.location.origin, roomCode)
@@ -206,6 +225,7 @@ function InRoom({
         Room <span className="room-code">{roomCode}</span>
       </h2>
       {connected ? <p role="status">Connection: Connected</p> : strip}
+      {notice !== null && <p role="status">{notice}</p>}
       <label className="field">
         Share link
         <input

@@ -6,7 +6,7 @@ import type {
   PlayRejectionReason,
 } from '../protocol/types'
 
-export type GameAction = 'play' | 'pass' | 'rematch'
+export type GameAction = 'play' | 'pass' | 'rematch' | 'leave'
 export type FeedbackGroup = 'not_allowed' | 'out_of_date' | 'not_sent'
 
 export interface Feedback {
@@ -116,6 +116,11 @@ function applyResult(
       // the wait ends when a state shows the member ready, or a new game.
       return state
     }
+    if (pending.action === 'leave') {
+      // Acceptance ends this membership: the connection closes next, so the
+      // board stays unavailable until then.
+      return state
+    }
     const revision = result.game_revision
     if (revision === null || game.game_revision >= revision) {
       return { ...state, pending: null, feedback: null }
@@ -194,6 +199,7 @@ function rejection(
     case 'game_not_complete':
       return { group: 'not_allowed', text: "The game isn't over yet." }
     case 'stale_game_revision':
+    case 'stale_room_revision':
     case 'game_mismatch':
       return { group: 'out_of_date', text: staleText }
     default:
