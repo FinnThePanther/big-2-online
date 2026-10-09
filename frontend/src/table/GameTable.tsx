@@ -14,6 +14,7 @@ import {
   useReducedMotion,
   type TargetAndTransition,
 } from 'motion/react'
+import { HeaderAction } from '../app/AppShell'
 import PlayingCard from '../cards/PlayingCard'
 import Hand from '../hand/Hand'
 import { useHandSelection } from '../hand/useHandSelection'
@@ -122,6 +123,16 @@ export default function GameTable({
   const { selectedKeys, selectedCards, toggle } = useHandSelection(game)
   const { pending, feedback, submit, handTap } = useGameActions(client, game)
   const model = tableModel(game, members, pending?.action === 'rematch')
+  // Leaving is confirmed inline, in place of the Play and Pass row.
+  const [confirmingLeave, setConfirmingLeave] = useState(false)
+  const stayButton = useRef<HTMLButtonElement>(null)
+  const leaveQuestionId = useId()
+  useEffect(() => {
+    if (confirmingLeave) {
+      stayButton.current?.focus()
+    }
+  }, [confirmingLeave])
+  const roomCode = client.getSnapshot().room?.room_code
   const { canPlay, canPass } = actionAvailability(
     game,
     selectedCards.length,
@@ -159,6 +170,19 @@ export default function GameTable({
     <MotionConfig reducedMotion="user">
       <LayoutGroup>
         <div className="game-table">
+          {roomCode !== undefined && (
+            <HeaderAction>
+              <button
+                type="button"
+                className="secondary header-leave"
+                aria-label={`Leave room ${roomCode}`}
+                disabled={!connected || pending !== null || confirmingLeave}
+                onClick={() => setConfirmingLeave(true)}
+              >
+                Leave
+              </button>
+            </HeaderAction>
+          )}
           <div className="table-surface" key={`surface-${epoch}`}>
             <Seat seat={seat('top')} {...seatProps} winner={winner} />
             <div className="table-middle">
@@ -223,6 +247,17 @@ export default function GameTable({
           <div className="table-actions" aria-busy={pending !== null}>
             {!connected && connectionNotice ? (
               connectionNotice
+            ) : confirmingLeave ? (
+              <p
+                id={leaveQuestionId}
+                className="action-feedback leave-question"
+              >
+                {`Leave room ${roomCode}? ${
+                  game.complete
+                    ? 'The others will go back to the lobby.'
+                    : 'The game will end for everyone.'
+                }`}
+              </p>
             ) : (
               <p
                 className="action-feedback"
@@ -240,7 +275,30 @@ export default function GameTable({
               </p>
             )}
             <div className="action-row">
-              {game.complete ? (
+              {confirmingLeave ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={!connected}
+                    aria-describedby={leaveQuestionId}
+                    onClick={() => {
+                      setConfirmingLeave(false)
+                      submit('leave', [])
+                    }}
+                  >
+                    Leave
+                  </button>
+                  <button
+                    ref={stayButton}
+                    type="button"
+                    aria-describedby={leaveQuestionId}
+                    className="secondary"
+                    onClick={() => setConfirmingLeave(false)}
+                  >
+                    Stay
+                  </button>
+                </>
+              ) : game.complete ? (
                 <ActionButton
                   label={model.self.ready ? 'Ready \u2713' : 'Rematch'}
                   busyLabel={'Waiting\u2026'}

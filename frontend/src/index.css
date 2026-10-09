@@ -39,6 +39,10 @@ body {
   font-size: 1rem;
 }
 
+.app-header-action:empty {
+  display: none;
+}
+
 main {
   flex: 1;
 }
@@ -231,15 +235,44 @@ button:disabled {
   outline-offset: -2px;
 }
 
-/* The game board owns the whole viewport, so the shell's chrome steps aside. */
+/* The game board owns the viewport, so the shell's chrome steps aside. Only the
+   header's action stays: one row above the board, which fills the rest. */
 .app-shell:has(.game-table) {
   gap: 0;
   width: 100%;
+  height: 100dvh;
+  min-height: 0;
   padding: 0;
 }
 
+.app-shell:has(.game-table) main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .app-shell:has(.game-table) .app-header {
+  justify-content: flex-end;
+  padding: max(0.25rem, env(safe-area-inset-top))
+    max(0.5rem, env(safe-area-inset-right)) 0
+    max(0.5rem, env(safe-area-inset-left));
+}
+
+.app-shell:has(.game-table) .app-header h1,
+.app-shell:has(.game-table) .app-status {
   display: none;
+}
+
+.app-shell:has(.game-table) .game-table {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  padding-top: 0.25rem;
+}
+
+button.header-leave {
+  padding: 0.25rem 1rem;
+  font-size: 0.875rem;
 }
 
 .reconnect-strip {

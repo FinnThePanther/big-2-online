@@ -82,6 +82,32 @@ export function lobbyView(room: RoomState): LobbyView {
   }
 }
 
+// What the lobby says after a started game falls back to the lobby: a started
+// room only returns to the lobby when members leave, so the notice names whoever
+// is missing from the new member list.
+export function departureNotice(
+  previous: RoomState,
+  next: RoomState,
+): string | null {
+  if (!previous.started || previous.game === null || next.started) {
+    return null
+  }
+  const remaining = new Set(next.members.map((member) => member.player_id))
+  const names = previous.members
+    .filter((member) => !remaining.has(member.player_id))
+    .map((member) => member.display_name)
+  if (names.length === 0) {
+    return null
+  }
+  const list =
+    names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return previous.game.complete
+    ? `${list} left the room.`
+    : `${list} left, so the game ended. Share the link to fill the seat.`
+}
+
 export function lobbyErrorMessage(code: ErrorCode): string {
   switch (code) {
     case ErrStaleRoomRevision:

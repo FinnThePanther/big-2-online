@@ -1,5 +1,6 @@
 import {
   commandReducer,
+  departureNotice,
   initialCommandState,
   lobbyErrorMessage,
   lobbyView,
@@ -8,6 +9,7 @@ import type { CommandState } from "../../frontend/src/app/lobby";
 import type {
   CommandResult,
   ErrorCode,
+  GameState,
   Member,
   RoomState,
 } from "../../frontend/src/protocol/types";
@@ -280,5 +282,74 @@ describe("commandReducer", () => {
     expect(
       commandReducer({ pending: "c1", error: "alert" }, { kind: "interact" }),
     ).toEqual({ pending: "c1", error: null });
+  });
+});
+
+describe("departureNotice", () => {
+  const game = (complete: boolean): GameState => ({
+    game_id: "game-1",
+    game_revision: 5,
+    seat: 0,
+    hand: [],
+    hand_counts: [0, 0, 0, 0],
+    rules: { allow_triplets: false },
+    turn: complete ? -1 : 0,
+    current_play: { type: 0, cards: [] },
+    last_player: -1,
+    opening: false,
+    passed: [false, false, false, false],
+    pass_count: 0,
+    complete,
+    winner: complete ? 0 : -1,
+  });
+  // Names are deliberately not alphabetical, and Ann is not unique: players are
+  // matched by id, and names come out in the previous member order.
+  const names = ["Zed", "Bob", "Ann", "Ann"];
+  const everyone = names.map((name, i) => member(i, { display_name: name }));
+  const started = (complete: boolean) =>
+    room(everyone, { started: true, game: game(complete) });
+  const lobbyWithout = (...gone: number[]) =>
+    room(
+      everyone.filter((_, i) => !gone.includes(i)),
+      { room_revision: 3 },
+    );
+  const duringPlay =
+    " left, so the game ended. Share the link to fill the seat.";
+
+  it.each([
+    ["before a game started", room(everyone), lobbyWithout(1), null],
+    ["the next state is still a game", started(false), started(false), null],
+    [
+      "one name, game in progress",
+      started(false),
+      lobbyWithout(1),
+      `Bob${duringPlay}`,
+    ],
+    [
+      "one name, game complete",
+      started(true),
+      lobbyWithout(1),
+      "Bob left the room.",
+    ],
+    [
+      "a duplicate display name",
+      started(false),
+      lobbyWithout(3),
+      `Ann${duringPlay}`,
+    ],
+    [
+      "two names in previous order",
+      started(false),
+      lobbyWithout(0, 2),
+      `Zed and Ann${duringPlay}`,
+    ],
+    [
+      "three names in previous order",
+      started(true),
+      lobbyWithout(0, 1, 3),
+      "Zed, Bob and Ann left the room.",
+    ],
+  ])("%s", (_case, previous, next, expected) => {
+    expect(departureNotice(previous, next)).toBe(expected);
   });
 });

@@ -169,7 +169,7 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 		m.revokeSessions(r, connection.playerID)
 		delete(r.connections, connection.playerID)
 	}
-	if candidate.gameID != r.gameID {
+	if candidate.gameID != "" && candidate.gameID != r.gameID {
 		m.nextGameID++
 	}
 	*r = candidate
@@ -181,7 +181,8 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 func (r *room) commandPrecondition(playerID string, command Command, current CommandResult) error {
 	switch command.Kind {
 	case SetReady, SetRules, LeaveRoom, StartGame:
-		if r.state != nil {
+		// Leaving is the one lobby command that remains valid after a start.
+		if r.state != nil && command.Kind != LeaveRoom {
 			return ErrRoomStarted
 		}
 		if command.Kind == SetRules || command.Kind == StartGame {

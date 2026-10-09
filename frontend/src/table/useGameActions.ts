@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef } from 'react'
-import type { GameClient } from '../net/client'
+import type { GameClient, OutgoingCommand } from '../net/client'
 import type { Card, GameState } from '../protocol/types'
 import {
   actionReducer,
@@ -8,7 +8,7 @@ import {
   type GameAction,
 } from './actions'
 
-// Sends Play, Pass and Rematch and follows the server's answer. The game and members an
+// Sends Play, Pass, Rematch and Leave and follows the server's answer. The game and members an
 // event carries come from the client snapshot, so they are never older than the
 // event itself.
 export function useGameActions(client: GameClient, game: GameState) {
@@ -70,13 +70,27 @@ export function useGameActions(client: GameClient, game: GameState) {
       game_id: live.game_id,
       expected_game_revision: live.game_revision,
     }
-    const id = client.send(
-      action === 'rematch'
-        ? { type: 'request_rematch', game_id: live.game_id }
-        : action === 'play'
-          ? { type: 'play', ...target, cards }
-          : { type: 'pass', ...target },
-    )
+    const room = client.getSnapshot().room
+    let command: OutgoingCommand | null
+    switch (action) {
+      case 'rematch':
+        command = { type: 'request_rematch', game_id: live.game_id }
+        break
+      case 'play':
+        command = { type: 'play', ...target, cards }
+        break
+      case 'pass':
+        command = { type: 'pass', ...target }
+        break
+      case 'leave':
+        // The room revision at send time, not when the confirmation opened.
+        command =
+          room === null
+            ? null
+            : { type: 'leave_room', expected_room_revision: room.room_revision }
+        break
+    }
+    const id = command === null ? null : client.send(command)
     if (id === null) {
       dispatch({ kind: 'send_failed', game: live })
       return

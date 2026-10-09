@@ -259,8 +259,9 @@ func (r *room) setRules(playerID string, rules combinations.Rules) error {
 	return nil
 }
 
-// Leave removes a lobby member, preserving survivor order and clearing their
+// Leave removes a member, preserving survivor order and clearing their
 // readiness. The earliest remaining member becomes host; empty lobbies remain.
+// Leaving a started room also discards its game and returns it to the lobby.
 func (m *Manager) Leave(code, playerID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -268,7 +269,7 @@ func (m *Manager) Leave(code, playerID string) error {
 }
 
 func (m *Manager) leave(code, playerID string) error {
-	r, err := m.lobby(code)
+	r, err := m.find(code)
 	if err != nil {
 		return err
 	}
@@ -284,7 +285,8 @@ func (m *Manager) leave(code, playerID string) error {
 	return nil
 }
 
-// leave updates lobby state; the caller revokes ownership after success.
+// leave updates room state; the caller revokes ownership after success. A
+// started room's game is discarded in the same revision as the departure.
 func (r *room) leave(playerID string) error {
 	index := r.memberIndex(playerID)
 	if index < 0 {
@@ -300,6 +302,7 @@ func (r *room) leave(playerID string) error {
 		r.hostID = r.members[0].ID
 	}
 	r.clearReady()
+	r.state, r.gameID, r.gameRevision = nil, "", 0
 	return nil
 }
 

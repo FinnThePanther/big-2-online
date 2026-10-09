@@ -155,14 +155,17 @@ func TestSessionRestorePreservesLobbyAndStartedState(t *testing.T) {
 	t.Run("full ready lobby", check)
 	must(t, m.Start(code, sessions[0].Identity.PlayerID))
 	t.Run("started game", check)
-	before := view(t, m)
-	descriptiveError(t, m.LeaveSession(sessions[1].Token))
-	descriptiveError(t, m.Leave(code, sessions[0].Identity.PlayerID))
-	for _, s := range sessions {
-		restored(t, m, s)
+	// Both trusted departure seams accept a leave after start: the game is
+	// discarded, the leavers are revoked, and the survivors stay restorable.
+	must(t, m.LeaveSession(sessions[1].Token))
+	must(t, m.Leave(code, sessions[0].Identity.PlayerID))
+	invalidSession(t, m, sessions[0].Token)
+	invalidSession(t, m, sessions[1].Token)
+	if got := view(t, m); got.Started || got.Game != nil || got.HostID != sessions[2].Identity.PlayerID || len(got.Members) != 2 {
+		t.Fatalf("trusted departures after start left %+v", got)
 	}
-	if !reflect.DeepEqual(view(t, m), before) {
-		t.Fatal("rejected started-room departures mutated the room")
+	for _, s := range sessions[2:] {
+		restored(t, m, s)
 	}
 	must(t, m.Expire(code))
 	for _, s := range sessions {
