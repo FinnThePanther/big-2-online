@@ -245,7 +245,8 @@ export function actionAvailability(
 ): { canPlay: boolean; canPass: boolean } {
   const mine = !pending && !game.complete && game.turn === game.seat
   return {
-    canPlay: mine && selectedCount > 0,
+    // A seat that passed cannot play again until the trick resets.
+    canPlay: mine && selectedCount > 0 && !game.passed[game.seat],
     canPass: mine && game.current_play.cards.length > 0,
   }
 }

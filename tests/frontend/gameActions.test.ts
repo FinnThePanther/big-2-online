@@ -481,14 +481,21 @@ describe("actionAvailability", () => {
     { canPlay: boolean; canPass: boolean },
   ][] = [
     [
-      "my turn, cards selected, a trick to answer",
-      {},
+      "my turn, cards selected, a trick to answer, others passed",
+      { passed: [true, false, true, false] },
       2,
       false,
       { canPlay: true, canPass: true },
     ],
     ["not my turn", { turn: 0 }, 2, false, { canPlay: false, canPass: false }],
     ["no selection", {}, 0, false, { canPlay: false, canPass: true }],
+    [
+      "my turn again after passing this trick",
+      { passed: [false, true, false, false] },
+      2,
+      false,
+      { canPlay: false, canPass: true },
+    ],
     [
       "leading an empty trick",
       { current_play: emptyTrick },
