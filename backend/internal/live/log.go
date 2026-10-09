@@ -70,14 +70,14 @@ func (c *connection) logCommandLocked(cmd command, code protocol.ErrorCode, caus
 }
 
 // logGameLocked records the game transition a just-committed command caused.
-func (c *connection) logGameLocked(kind string, result rooms.CommandResult) {
+func (s *Server) logGameLocked(kind string, result rooms.CommandResult) {
 	game := result.Views[0].Game
 	attrs := []slog.Attr{slog.String("room_code", result.RoomCode), slog.String("game_id", result.GameID), slog.Int64("game_revision", result.GameRevision)}
 	switch kind {
 	case protocol.TypeGameStarted:
-		c.server.log(slog.LevelInfo, "game started", append(attrs, slog.Bool("allow_triplets", game.Rules.AllowTriplets))...)
+		s.log(slog.LevelInfo, "game started", append(attrs, slog.Bool("allow_triplets", game.Rules.AllowTriplets))...)
 	case protocol.TypeGameCompleted:
-		c.server.log(slog.LevelInfo, "game completed", append(attrs, slog.String("winner", result.Views[0].Members[game.Winner].ID))...)
+		s.log(slog.LevelInfo, "game completed", append(attrs, slog.String("winner", result.Views[0].Members[game.Winner].ID))...)
 	}
 }
 

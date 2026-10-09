@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"big2online/backend/internal/cards"
 	"big2online/backend/internal/combinations"
 	"big2online/backend/internal/rooms"
 )
@@ -384,5 +385,144 @@ func TestBotsStayReadyThroughResetsAndTakeSeatsInMemberOrder(t *testing.T) {
 		if projection.SelfPlayerID != got.Members[seat].ID || projection.Game == nil || projection.Game.Seat != seat || len(projection.Game.Hand) != 13 {
 			t.Fatalf("seat %d view = %+v, want member order with a 13-card hand", seat, projection)
 		}
+	}
+}
+
+// botTurnRoom is one human followed by three bots, started or still in the
+// lobby. The fixed deck is rotated by one card, so the 3 of diamonds is dealt to
+// seat 1 (the first bot), who holds the opening turn.
+func botTurnRoom(t *testing.T, start bool) *rooms.Manager {
+	t.Helper()
+	deck := fixedDeck()
+	deck = slices.Concat(deck[len(deck)-1:], deck[:len(deck)-1])
+	m := manager(func() ([]cards.Card, error) { return slices.Clone(deck), nil })
+	host := createdSession(t, m)
+	hostClaim, _ := connected(t, m, host)
+	for range 3 {
+		addBot(t, m, hostClaim)
+	}
+	if start {
+		readyHumans(t, m)
+		_, err := m.Execute(hostClaim, rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision})
+		must(t, err)
+		if got := view(t, m).Game.Turn; got != 1 {
+			t.Fatalf("fixture error: seat %d has the opening turn, want the first bot at seat 1", got)
+		}
+	}
+	return m
+}
+
+var botOpening = []cards.Card{{Rank: cards.Three, Suit: cards.Diamonds}}
+
+// DEV-122 AC10: ExecuteBot is the server's trusted entry point, so every way a
+// caller could aim it at the wrong target, phase, or game must be rejected
+// without touching the room. Each case isolates one check; the legal move is the
+// opening single, so only the named check can reject it.
+func TestExecuteBotRejectsWithoutChangingState(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		started bool
+		build   func(s rooms.Snapshot) (roomCode, actor string, command rooms.Command)
+		want    error
+		context bool // rejections from the play/pass preconditions report the current context
+	}{
+		{"unknown room", true, func(s rooms.Snapshot) (string, string, rooms.Command) {
+			return "ZZZZZZ", s.Members[1].ID, openingPlay(s)
+		}, rooms.ErrRoomNotFound, false},
+		{"human target", true, func(s rooms.Snapshot) (string, string, rooms.Command) {
+			return code, s.Members[0].ID, openingPlay(s)
+		}, rooms.ErrInvalidCommand, false},
+		{"unknown target", true, func(s rooms.Snapshot) (string, string, rooms.Command) {
+			return code, "no-such-player", openingPlay(s)
+		}, rooms.ErrInvalidCommand, false},
+		{"lobby command kind", true, func(s rooms.Snapshot) (string, string, rooms.Command) {
+			return code, s.Members[1].ID, rooms.Command{Kind: rooms.LeaveRoom, ExpectedRoomRevision: s.RoomRevision}
+		}, rooms.ErrInvalidCommand, false},
+		{"unknown command kind", true, func(s rooms.Snapshot) (string, string, rooms.Command) {
+			return code, s.Members[1].ID, rooms.Command{}
+		}, rooms.ErrInvalidCommand, false},
+		{"game not started", false, func(s rooms.Snapshot) (string, string, rooms.Command) {
+			return code, s.Members[1].ID, openingPlay(s)
+		}, rooms.ErrGameNotStarted, true},
+		{"game mismatch", true, func(s rooms.Snapshot) (string, string, rooms.Command) {
+			c := openingPlay(s)
+			c.GameID = "game-other"
+			return code, s.Members[1].ID, c
+		}, rooms.ErrGameMismatch, true},
+		{"stale game revision", true, func(s rooms.Snapshot) (string, string, rooms.Command) {
+			c := openingPlay(s)
+			c.ExpectedGameRevision--
+			return code, s.Members[1].ID, c
+		}, rooms.ErrStaleGameRevision, true},
+		{"not the bot's turn", true, func(s rooms.Snapshot) (string, string, rooms.Command) {
+			return code, s.Members[2].ID, openingPlay(s)
+		}, rooms.ErrNotYourTurn, true},
+		{"illegal pass reaches the engine", true, func(s rooms.Snapshot) (string, string, rooms.Command) {
+			c := openingPlay(s)
+			c.Kind, c.Cards = rooms.Pass, nil
+			return code, s.Members[1].ID, c
+		}, rooms.ErrInvalidPass, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := botTurnRoom(t, tc.started)
+			before := view(t, m)
+			roomCode, actor, command := tc.build(before)
+
+			got, err := m.ExecuteBot(roomCode, actor, command)
+
+			if !errors.Is(err, tc.want) || got.Changed || got.Replay || got.Left {
+				t.Fatalf("result = %+v / %v, want unchanged %v", got, err, tc.want)
+			}
+			if tc.context && (got.RoomCode != code || got.RoomRevision != before.RoomRevision || got.GameID != before.GameID || got.GameRevision != before.GameRevision || len(got.Views) != len(before.Members)) {
+				t.Fatalf("rejection context = %+v, want the current room and game context", got)
+			}
+			if !reflect.DeepEqual(view(t, m), before) {
+				t.Fatal("rejected bot command changed the room")
+			}
+		})
+	}
+}
+
+func openingPlay(s rooms.Snapshot) rooms.Command {
+	return rooms.Command{Kind: rooms.Play, GameID: s.GameID, ExpectedGameRevision: s.GameRevision, Cards: botOpening}
+}
+
+// DEV-122 AC10: an accepted bot move is the same one-step transition a human's
+// play makes, reported to every member including the bots, and its command ID
+// is ignored: repeating the identical command is a stale rejection, never a
+// retained replay.
+func TestExecuteBotCommitsTheMoveForEveryMember(t *testing.T) {
+	m := botTurnRoom(t, true)
+	before := view(t, m)
+	command := openingPlay(before)
+	command.ID = "ignored-command-id"
+
+	got, err := m.ExecuteBot(normalizedCode, before.Members[1].ID, command)
+
+	must(t, err)
+	after := view(t, m)
+	if !got.Changed || got.Replay || got.Left || got.CommandID != "" || got.RoomCode != code ||
+		got.RoomRevision != before.RoomRevision+1 || got.GameRevision != before.GameRevision+1 ||
+		after.RoomRevision != got.RoomRevision || after.GameRevision != got.GameRevision || after.Game.Turn != 2 {
+		t.Fatalf("result = %+v, after = %+v; want one changed revision and the turn passed to seat 2", got, after)
+	}
+	if len(got.Views) != len(after.Members) {
+		t.Fatalf("%d views for %d members", len(got.Views), len(after.Members))
+	}
+	for seat, projection := range got.Views {
+		wantHand := 13
+		if seat == 1 {
+			wantHand = 12
+		}
+		g := projection.Game
+		if projection.SelfPlayerID != after.Members[seat].ID || g == nil || g.Seat != seat || len(g.Hand) != wantHand || slices.Contains(g.Hand, botOpening[0]) ||
+			g.Turn != 2 || g.LastPlayer != 1 || g.Opening || !slices.Equal(g.CurrentPlay.Cards, botOpening) {
+			t.Fatalf("seat %d view = %+v, want the bot's opening play applied", seat, projection)
+		}
+	}
+
+	again, err := m.ExecuteBot(code, before.Members[1].ID, command)
+	if !errors.Is(err, rooms.ErrStaleGameRevision) || again.Replay || again.Changed || !reflect.DeepEqual(view(t, m), after) {
+		t.Fatalf("repeat = %+v / %v, want an unchanged stale-revision rejection", again, err)
 	}
 }

@@ -267,29 +267,46 @@ func (c *connection) mutateLocked(cmd command) {
 		batch[0].messages[0].closeCode = websocket.CloseNormalClosure
 		batch[0].messages[0].reason = reasonLeft
 	}
+	kind := eventKind(cmd.mutation.Kind, result)
+	recover := result.Replay || code == protocol.ErrStaleRoomRevision || code == protocol.ErrStaleGameRevision || code == protocol.ErrGameMismatch
+	if code == "" && result.Changed && !result.Replay && len(result.Views) > 0 && result.Views[0].Game != nil {
+		s.logGameLocked(kind, result)
+	}
+	batch = s.fanOutLocked(batch, result, kind, c, recover)
+	s.scheduleLocked(batch)
+	if code == "" && result.Changed && !result.Replay {
+		s.botCommitLocked(result)
+	}
+}
+
+// eventKind is the state event that announces a committed command's result.
+func eventKind(command rooms.CommandKind, result rooms.CommandResult) string {
 	kind := protocol.TypeRoomUpdated
-	if cmd.mutation.Kind == rooms.StartGame {
+	if command == rooms.StartGame {
 		kind = protocol.TypeGameStarted
-	} else if cmd.mutation.Kind == rooms.Play || cmd.mutation.Kind == rooms.Pass {
+	} else if command == rooms.Play || command == rooms.Pass {
 		kind = protocol.TypeStateUpdated
 		if len(result.Views) > 0 && result.Views[0].Game != nil && result.Views[0].Game.Complete {
 			kind = protocol.TypeGameCompleted
 		}
 	}
-	if cmd.mutation.Kind == rooms.RequestRematch && result.Changed && result.GameRevision == 1 {
+	if command == rooms.RequestRematch && result.Changed && result.GameRevision == 1 {
 		// A completed game never has revision 1, so this readiness started the next game.
 		kind = protocol.TypeGameStarted
 	}
-	recover := result.Replay || code == protocol.ErrStaleRoomRevision || code == protocol.ErrStaleGameRevision || code == protocol.ErrGameMismatch
-	if code == "" && result.Changed && !result.Replay && len(result.Views) > 0 && result.Views[0].Game != nil {
-		c.logGameLocked(kind, result)
-	}
+	return kind
+}
+
+// fanOutLocked adds each connected member's state event to batch. The acting
+// connection, whose private result is batch[0], gets its event in that same
+// delivery; a nil actor (a bot move) has no private result.
+func (s *Server) fanOutLocked(batch []delivery, result rooms.CommandResult, kind string, actor *connection, recover bool) []delivery {
 	for _, view := range result.Views {
 		peer := s.active[rooms.Identity{RoomCode: view.Code, PlayerID: view.SelfPlayerID}]
 		if peer == nil || peer.ending || peer.rejecting {
 			continue
 		}
-		if peer == c {
+		if peer == actor {
 			if recover {
 				batch[0].messages = append(batch[0].messages, output{value: stateEvent(protocol.TypeStateSnapshot, view)})
 			} else if result.Changed {
@@ -299,7 +316,7 @@ func (c *connection) mutateLocked(cmd command) {
 			batch = append(batch, delivery{peer, []output{{value: stateEvent(kind, view)}}})
 		}
 	}
-	s.scheduleLocked(batch)
+	return batch
 }
 
 func mutationError(err error) protocol.ErrorCode {
