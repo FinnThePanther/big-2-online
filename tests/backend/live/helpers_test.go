@@ -116,6 +116,16 @@ func checkResult(t *testing.T, fields map[string]json.RawMessage, raw []byte, st
 	} else if r.Error == nil || r.Error.Code != code || r.Error.Message == "" {
 		t.Fatalf("want error %s, got %s", code, raw)
 	}
+	if r.Error != nil && code != protocol.ErrInvalidPlay {
+		// reason is always serialized and is null outside invalid_play.
+		var wire struct {
+			Error map[string]json.RawMessage `json:"error"`
+		}
+		must(t, json.Unmarshal(raw, &wire))
+		if reason, ok := wire.Error["reason"]; !ok || string(reason) != "null" {
+			t.Fatalf("%s error reason = %s (present %t), want null: %s", code, reason, ok, raw)
+		}
+	}
 	return r
 }
 

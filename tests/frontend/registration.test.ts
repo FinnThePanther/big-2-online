@@ -60,7 +60,7 @@ const created = (call: Call, patch: Record<string, unknown> = {}) => ({
 
 const rejected = (code: string) => ({
   ...fixtures.events.registration_rejected,
-  error: { code, message: "ignored" },
+  error: { code, message: "ignored", reason: null },
 });
 
 async function run(

@@ -5,6 +5,7 @@ import type {
   ErrorCode,
   GameState,
   Member,
+  PlayRejectionReason,
   Rank,
   RoomState,
   ServerEvent,
@@ -16,7 +17,7 @@ import type {
 // rejected and accepted states can be staged without a server.
 
 export type PreviewAnswer =
-  | { kind: 'rejected'; code: ErrorCode }
+  | { kind: 'rejected'; code: ErrorCode; reason?: PlayRejectionReason }
   | { kind: 'stale' }
   | { kind: 'accepted' }
 
@@ -70,6 +71,7 @@ export function createPreviewClient(
     commandId: string,
     revision: number,
     error: ErrorCode | null,
+    reason: PlayRejectionReason | null = null,
   ): CommandResult {
     const context = {
       version: 2 as const,
@@ -85,7 +87,7 @@ export function createPreviewClient(
           ...context,
           command_id: commandId,
           status: 'rejected',
-          error: { code: error, message: 'Preview rejection' },
+          error: { code: error, message: 'Preview rejection', reason },
         }
   }
 
@@ -188,7 +190,7 @@ export function createPreviewClient(
     const id = ids[ids.length - 1]
     const current = game()
     if (reply.kind === 'rejected') {
-      emit(resultEvent(id, current.game_revision, reply.code))
+      emit(resultEvent(id, current.game_revision, reply.code, reply.reason))
     } else if (reply.kind === 'stale') {
       // The rejection names the newer revision; its snapshot follows at once.
       const next = { ...current, game_revision: current.game_revision + 1 }

@@ -432,6 +432,82 @@ func TestGameMutationsResetCompleteAndRecoverWithoutPrivateLeaks(t *testing.T) {
 	p.unchanged(t) // Also proves winning play emitted only game_completed.
 }
 
+// DEV-107: every engine reason crosses the wire as its snake_case string, and a
+// retained rejection replays it. Cards are {rank, suit} with 3 = rank 1 and
+// diamonds = suit 1. Seat 0 holds 3D 3C 3H 4D 4C 5D 5C 5H 6D 6C 7D 7C 7H, seat 1
+// 3S 4H 4S 5S 6H 6S 7S 8D 8C 8H 8S 9D 9C, seat 2 starts 9H 9S, and seat 3 starts
+// QS. Triplets stay off, the room default.
+func TestInvalidPlayRejectionsCarryTheirReasonOnTheWire(t *testing.T) {
+	deck, hands, _ := winningDeck()
+	m := rooms.New(rooms.Options{NewDeck: func() ([]cards.Card, error) { return deck, nil }})
+	host, err := m.CreateSession("Host")
+	must(t, err)
+	sessions := []rooms.Session{host}
+	for range 3 {
+		s, err := m.JoinSession(host.Identity.RoomCode, "Guest")
+		must(t, err)
+		sessions = append(sessions, s)
+	}
+	for _, s := range sessions {
+		must(t, m.SetReady(s.Identity.RoomCode, s.Identity.PlayerID, true))
+	}
+	p := connectCommands(t, m, sessions, serve(t, m, live.Options{}))
+	p.hands = hands
+	p.mutate(t, 0, "start_game", roomFields(p.states[0].RoomRevision, ""), "game_started")
+
+	card := func(rank, suit int) string { return fmt.Sprintf(`{"rank":%d,"suit":%d}`, rank, suit) }
+	var firstRaw string
+	var firstID *string
+	var first protocol.CommandResult
+	expect := func(actor int, reason string, selected ...string) {
+		t.Helper()
+		raw, id := intent("play", gameFields(p.states[actor], `,"cards":[`+strings.Join(selected, ",")+`]`))
+		send(t, p.clients[actor], raw)
+		fields, encoded := read(t, p.clients[actor])
+		r := checkResult(t, fields, encoded, "rejected", protocol.ErrInvalidPlay, id)
+		var wire struct {
+			Error map[string]json.RawMessage `json:"error"`
+		}
+		must(t, json.Unmarshal(encoded, &wire))
+		if got := string(wire.Error["reason"]); got != `"`+reason+`"` {
+			t.Fatalf("invalid_play reason = %s, want %q: %s", got, reason, encoded)
+		}
+		p.unchanged(t)
+		if firstID == nil {
+			firstRaw, firstID, first = raw, id, r
+		}
+	}
+	accept := func(actor int, kind string, selected ...string) {
+		t.Helper()
+		fields := gameFields(p.states[actor], "")
+		if kind == "play" {
+			fields = gameFields(p.states[actor], `,"cards":[`+strings.Join(selected, ",")+`]`)
+		}
+		p.mutate(t, actor, kind, fields, "state_updated")
+	}
+
+	// Seat 0 opens; the first rejection is retained and replayed at the end.
+	expect(0, "triplets_disabled", card(1, 1), card(1, 2), card(1, 3))
+	expect(0, "invalid_card_count", card(2, 1), card(2, 2), card(3, 1), card(3, 2))
+	expect(0, "not_a_combination", card(1, 1), card(2, 1))
+	expect(0, "card_not_in_hand", card(1, 1), card(1, 4))
+	expect(0, "missing_three_of_diamonds", card(2, 1))
+	p.public, p.hands[0] = []protocol.Card{{Rank: 1, Suit: 1}}, p.hands[0][1:]
+	accept(0, "play", card(1, 1))
+	expect(1, "card_count_mismatch", card(6, 1), card(6, 2))
+	accept(1, "pass")
+	p.public, p.hands[2] = []protocol.Card{{Rank: 7, Suit: 3}}, p.hands[2][1:]
+	accept(2, "play", card(7, 3))
+	p.public, p.hands[3] = []protocol.Card{{Rank: 10, Suit: 4}}, p.hands[3][1:]
+	accept(3, "play", card(10, 4))
+	expect(0, "does_not_beat", card(2, 1))
+	accept(0, "pass")
+	expect(1, "already_passed", card(1, 4))
+
+	// The game has moved on, so only a retained result can still say why.
+	replayWire(t, p, 0, firstRaw, firstID, first)
+}
+
 // DEV-98: a disconnected turn player stalls the game. Presence is the only
 // thing that changes; nobody is skipped, and the player resumes on return.
 func TestDisconnectedTurnPlayerStallsTheGameUntilTheyReturnAndPlay(t *testing.T) {

@@ -68,6 +68,21 @@ const (
 	ErrInternal           ErrorCode = "internal_error"
 )
 
+// Reason says why an invalid_play was rejected. It is the first failing check
+// in the order listed.
+type Reason string
+
+const (
+	ReasonAlreadyPassed          Reason = "already_passed"
+	ReasonInvalidCardCount       Reason = "invalid_card_count"
+	ReasonTripletsDisabled       Reason = "triplets_disabled"
+	ReasonNotACombination        Reason = "not_a_combination"
+	ReasonCardNotInHand          Reason = "card_not_in_hand"
+	ReasonMissingThreeOfDiamonds Reason = "missing_three_of_diamonds"
+	ReasonCardCountMismatch      Reason = "card_count_mismatch"
+	ReasonDoesNotBeat            Reason = "does_not_beat"
+)
+
 // List preserves the wire convention that empty arrays are never null.
 type List[T any] []T
 
@@ -160,6 +175,7 @@ type RegistrationResponse struct {
 type Error struct {
 	Code    ErrorCode `json:"code"`
 	Message string    `json:"message"`
+	Reason  *Reason   `json:"reason"` // null unless Code is invalid_play
 }
 
 // CommandResult uses explicit nulls for context that is unavailable.

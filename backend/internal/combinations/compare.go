@@ -2,11 +2,15 @@ package combinations
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 
 	"big2online/backend/internal/cards"
 )
+
+// ErrCardCountMismatch reports that Compare was given plays of different sizes.
+var ErrCardCountMismatch = errors.New("plays have different card counts")
 
 // Compare orders two legal plays under rules, returning -1, 0, or 1.
 // It rejects invalid plays and plays with different card counts.
@@ -26,7 +30,7 @@ func Compare(a, b Combination, rules Rules) (int, error) {
 		return 0, fmt.Errorf("second play declares type %d, but its cards have type %d", b.Type, second.Type)
 	}
 	if len(first.Cards) != len(second.Cards) {
-		return 0, fmt.Errorf("plays have different card counts: %d and %d", len(first.Cards), len(second.Cards))
+		return 0, fmt.Errorf("%w: %d and %d", ErrCardCountMismatch, len(first.Cards), len(second.Cards))
 	}
 
 	if first.Type != second.Type {

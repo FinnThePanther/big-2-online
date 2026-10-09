@@ -195,9 +195,21 @@ export interface RegistrationResponse extends Envelope {
   room_code: string
   player_id: string
 }
+export type PlayRejectionReason =
+  | 'already_passed'
+  | 'invalid_card_count'
+  | 'triplets_disabled'
+  | 'not_a_combination'
+  | 'card_not_in_hand'
+  | 'missing_three_of_diamonds'
+  | 'card_count_mismatch'
+  | 'does_not_beat'
 export interface Error {
   code: ErrorCode
   message: string
+  // Set only for invalid_play. A client built against an older server, or a
+  // newer one, may see it missing or unknown.
+  reason: PlayRejectionReason | null
 }
 interface ResultContext extends Envelope {
   type: typeof TypeCommandResult

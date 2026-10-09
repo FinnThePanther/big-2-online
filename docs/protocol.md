@@ -115,7 +115,7 @@ Each `commands.<type>` entry in the [fixtures](../tests/protocol/fixtures.json) 
 | `game_revision` | revision or null             | Resulting applicable game revision; null before game start                            |
 | `error`         | Error or null                | Accepted requires null; rejected requires Error                                       |
 
-There is one Error shape across both transports: required `code` (one of the stable strings below) and `message` (human-readable string). Copy may vary; clients branch on `code`. Messages never disclose credentials, private cards, or raw internal errors. Invalid-session results expose no room/private view and use null room/game context. WebSocket results have no HTTP status.
+There is one Error shape across both transports: required `code` (one of the stable strings below), `message` (human-readable string), and `reason` (a string or `null`; see [Play rejection reasons](#play-rejection-reasons)). Copy may vary; clients branch on `code`. Messages never disclose credentials, private cards, or raw internal errors. Invalid-session results expose no room/private view and use null room/game context. WebSocket results have no HTTP status.
 
 | Code                  | Meaning                                                                                                                                       |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -152,9 +152,30 @@ The complete examples `events.accepted`, `.accepted_lobby`, `.rejected`, and `.u
   "room_revision": null,
   "game_id": null,
   "game_revision": null,
-  "error": { "code": "invalid_message", "message": "The message is malformed." }
+  "error": {
+    "code": "invalid_message",
+    "message": "The message is malformed.",
+    "reason": null
+  }
 }
 ```
+
+### Play rejection reasons
+
+`error.reason` is required and nullable. It is set only when `code` is `invalid_play`; every other Error, including `invalid_pass` and every registration error, sends `"reason": null`. `message` is the same generic text for every `invalid_play`; the reason carries the cause. When several checks would fail, the reason is the first failing check in this order:
+
+| Reason                      | Meaning                                                                                   |
+| --------------------------- | ----------------------------------------------------------------------------------------- |
+| `already_passed`            | The seat already passed in the current trick                                              |
+| `invalid_card_count`        | The selection is not 1, 2, 3, or 5 cards                                                  |
+| `triplets_disabled`         | The selection is a standalone triplet and the room's rules disable triplets               |
+| `not_a_combination`         | The cards form no legal combination, including duplicate cards and invalid ranks or suits |
+| `card_not_in_hand`          | A selected card is not in the actor's hand                                                |
+| `missing_three_of_diamonds` | The opening play does not include the 3 of Diamonds                                       |
+| `card_count_mismatch`       | The play has a different card count from the current play                                 |
+| `does_not_beat`             | The play has the right card count but does not beat the current play                      |
+
+Reasons may be added without a version bump. Clients must tolerate a missing or unknown `reason` on `invalid_play` and fall back to generic copy. A retained rejection replays with its original `reason`.
 
 For structurally valid authenticated lobby mutations, errors take precedence in this order: `room_started`, `forbidden` for host-only rules/start, `stale_room_revision`, then `room_not_ready` for start. Play/pass check `game_not_started`, `game_mismatch`, `stale_game_revision`, `game_complete`, `not_your_turn`, then `invalid_play` or `invalid_pass`. `request_rematch` checks `game_not_started`, `game_mismatch`, then `game_not_complete`. Internal failures use sanitized `internal_error`. A revision or game-ID mismatch sends the private rejected result followed by a current player-specific `state_snapshot`, without mutation.
 

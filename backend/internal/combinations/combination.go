@@ -1,6 +1,7 @@
 package combinations
 
 import (
+	"errors"
 	"fmt"
 
 	"big2online/backend/internal/cards"
@@ -21,6 +22,13 @@ const (
 	StraightFlush
 )
 
+// Classify failures wrap exactly one of these so callers can tell causes apart.
+var (
+	ErrInvalidCardCount = errors.New("invalid card count")
+	ErrTripletsDisabled = errors.New("standalone triplets are disabled")
+	ErrNotACombination  = errors.New("selected cards do not form a legal combination")
+)
+
 // Rules supplies the rule settings for one classification call.
 type Rules struct {
 	AllowTriplets bool
@@ -38,7 +46,7 @@ func Classify(selected []cards.Card, rules Rules) (Combination, error) {
 	switch len(selected) {
 	case 1, 2, 3, 5:
 	default:
-		return Combination{}, fmt.Errorf("selection has %d cards; want 1, 2, 3, or 5", len(selected))
+		return Combination{}, fmt.Errorf("%w: selection has %d cards; want 1, 2, 3, or 5", ErrInvalidCardCount, len(selected))
 	}
 
 	var rankCounts [cards.Two + 1]int
@@ -46,13 +54,13 @@ func Classify(selected []cards.Card, rules Rules) (Combination, error) {
 	oneSuit := true
 	for i, card := range selected {
 		if card.Rank < cards.Three || card.Rank > cards.Two {
-			return Combination{}, fmt.Errorf("card at index %d has invalid rank %d", i, card.Rank)
+			return Combination{}, fmt.Errorf("%w: card at index %d has invalid rank %d", ErrNotACombination, i, card.Rank)
 		}
 		if card.Suit < cards.Diamonds || card.Suit > cards.Spades {
-			return Combination{}, fmt.Errorf("card at index %d has invalid suit %d", i, card.Suit)
+			return Combination{}, fmt.Errorf("%w: card at index %d has invalid suit %d", ErrNotACombination, i, card.Suit)
 		}
 		if seen[card] {
-			return Combination{}, fmt.Errorf("duplicate card at index %d: rank %d, suit %d", i, card.Rank, card.Suit)
+			return Combination{}, fmt.Errorf("%w: duplicate card at index %d: rank %d, suit %d", ErrNotACombination, i, card.Rank, card.Suit)
 		}
 		seen[card] = true
 		rankCounts[card.Rank]++
@@ -72,7 +80,7 @@ func Classify(selected []cards.Card, rules Rules) (Combination, error) {
 	case 3:
 		if selected[0].Rank == selected[1].Rank && selected[1].Rank == selected[2].Rank {
 			if !rules.AllowTriplets {
-				return Combination{}, fmt.Errorf("standalone triplets are disabled")
+				return Combination{}, ErrTripletsDisabled
 			}
 			kind = Triplet
 		}
@@ -102,7 +110,7 @@ func Classify(selected []cards.Card, rules Rules) (Combination, error) {
 		}
 	}
 	if kind == Invalid {
-		return Combination{}, fmt.Errorf("selected cards do not form a legal combination")
+		return Combination{}, ErrNotACombination
 	}
 	return Combination{Type: kind, Cards: append([]cards.Card(nil), selected...)}, nil
 }

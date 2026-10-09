@@ -15,6 +15,7 @@ import type {
   ErrorCode,
   GameState,
   Member,
+  PlayRejectionReason,
   Rank,
   Suit,
 } from "../../frontend/src/protocol/types";
@@ -74,12 +75,13 @@ function rejected(
   commandId: string | null,
   code: ErrorCode,
   gameRevision: number | null = null,
+  reason: PlayRejectionReason | null = null,
 ): CommandResult {
   return {
     ...accepted("", gameRevision),
     command_id: commandId,
     status: "rejected",
-    error: { code, message: "server text, never shown" },
+    error: { code, message: "server text, never shown", reason },
   };
 }
 
@@ -228,27 +230,6 @@ describe("actionReducer rematch", () => {
 describe("actionReducer feedback copy", () => {
   const cases: [string, ErrorCode, GameState, FeedbackGroup, string][] = [
     [
-      "invalid_play on the opening lead",
-      "invalid_play",
-      makeGame({ opening: true, current_play: emptyTrick, last_player: -1 }),
-      "not_allowed",
-      "Not allowed. The first play must include the 3♦.",
-    ],
-    [
-      "invalid_play leading an empty trick",
-      "invalid_play",
-      makeGame({ current_play: emptyTrick }),
-      "not_allowed",
-      "Not allowed. Choose a valid combination.",
-    ],
-    [
-      "invalid_play responding to a play",
-      "invalid_play",
-      makeGame(),
-      "not_allowed",
-      "Not allowed. Play the same number of cards and beat Dee's play.",
-    ],
-    [
       "invalid_pass",
       "invalid_pass",
       game,
@@ -284,13 +265,6 @@ describe("actionReducer feedback copy", () => {
       "The table changed before that went through. Check it and try again.",
     ],
     [
-      "internal_error",
-      "internal_error",
-      game,
-      "not_sent",
-      "Couldn't send that. Try again.",
-    ],
-    [
       "an unlisted code",
       "room_not_found",
       game,
@@ -319,6 +293,97 @@ describe("actionReducer feedback copy", () => {
       anchor: 9,
     });
   });
+});
+
+describe("actionReducer invalid_play reason copy", () => {
+  // The copy follows the server's reason alone: each row deliberately uses a
+  // table state that the old state-derived copy would have described differently.
+  const opening = makeGame({
+    opening: true,
+    current_play: emptyTrick,
+    last_player: -1,
+  });
+  const single = makeGame({ current_play: { type: 1, cards: [c(6, 1)] } });
+  const cases: [PlayRejectionReason, GameState, string][] = [
+    ["already_passed", opening, "Not allowed. You already passed this trick."],
+    ["invalid_card_count", game, "Not allowed. Play 1, 2, 3 or 5 cards."],
+    [
+      "triplets_disabled",
+      opening,
+      "Not allowed. Triplets are off in this game.",
+    ],
+    [
+      "not_a_combination",
+      opening,
+      "Not allowed. Those cards aren't a valid combination.",
+    ],
+    ["card_not_in_hand", game, "Not allowed. Those cards aren't in your hand."],
+    [
+      "missing_three_of_diamonds",
+      game,
+      "Not allowed. The first play must include the 3♦.",
+    ],
+    [
+      "card_count_mismatch",
+      game,
+      "Not allowed. Play 2 cards to match Dee's play.",
+    ],
+    [
+      "card_count_mismatch",
+      single,
+      "Not allowed. Play 1 card to match Dee's play.",
+    ],
+    [
+      "does_not_beat",
+      makeGame({ last_player: 0 }),
+      "Not allowed. That doesn't beat Ann's play.",
+    ],
+  ];
+
+  it.each(cases)("%s shows its own copy (%#)", (reason, atRejection, text) => {
+    const next = run(
+      start,
+      sent(),
+      result(rejected("cmd-1", "invalid_play", null, reason), atRejection),
+    );
+
+    expect(next.feedback).toMatchObject({ group: "not_allowed", text });
+  });
+
+  // Older or newer servers may omit the field or send a reason this client lacks.
+  it.each([
+    ["missing", {}],
+    ["null", { reason: null }],
+    ["unknown", { reason: "wrong_phase" }],
+  ])("falls back when the reason is %s", (_name, extra) => {
+    const withReason = {
+      ...rejected("cmd-1", "invalid_play"),
+      error: { code: "invalid_play", message: "server text", ...extra },
+    } as CommandResult;
+
+    const next = run(start, sent(), result(withReason));
+
+    expect(next.feedback).toMatchObject({
+      group: "not_allowed",
+      text: "Not allowed. That play isn't legal right now.",
+    });
+  });
+
+  it.each<["play" | "pass" | "rematch"]>([["play"], ["pass"], ["rematch"]])(
+    "says the server failed, not that the send failed, for internal_error on %s",
+    (action) => {
+      const next = run(
+        start,
+        { kind: "sent", action, commandId: "cmd-1" },
+        result(rejected("cmd-1", "internal_error")),
+      );
+
+      expect(next.pending).toBeNull();
+      expect(next.feedback?.text).toBe(
+        "The server couldn't process that. Try again.",
+      );
+    },
+  );
 });
 
 describe("actionReducer timeout", () => {

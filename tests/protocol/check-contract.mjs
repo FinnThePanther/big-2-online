@@ -139,9 +139,14 @@ const negativeCases = [
     "an accepted result cannot carry an error",
     {
       ...fixtures.events.accepted,
-      error: { code: "invalid_play", message: "Rejected." },
+      error: { code: "invalid_play", message: "Rejected.", reason: null },
     },
     "CommandResult",
+  ],
+  [
+    "an error must state its reason, null when there is none",
+    { code: "invalid_play", message: "Rejected." },
+    "NonNullable<CommandResult['error']>",
   ],
 ];
 for (const [index, [reason, message, type]] of negativeCases.entries()) {

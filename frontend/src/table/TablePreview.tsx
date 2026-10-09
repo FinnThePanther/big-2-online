@@ -224,8 +224,12 @@ const panelBody: CSSProperties = {
 
 const answers: readonly { label: string; answer: PreviewAnswer }[] = [
   {
-    label: 'invalid_play',
-    answer: { kind: 'rejected', code: 'invalid_play' },
+    label: 'invalid_play (count mismatch)',
+    answer: {
+      kind: 'rejected',
+      code: 'invalid_play',
+      reason: 'card_count_mismatch',
+    },
   },
   {
     label: 'invalid_pass',

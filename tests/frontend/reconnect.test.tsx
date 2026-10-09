@@ -2,7 +2,7 @@
 import { act, render, screen } from "@testing-library/react";
 import RoomScreen from "../../frontend/src/app/RoomScreen";
 import { cardLabel } from "../../frontend/src/cards/cards";
-import { createGameClient } from "../../frontend/src/net/client";
+import { classifyClose, createGameClient } from "../../frontend/src/net/client";
 import type {
   ClientSnapshot,
   GameClient,
@@ -297,6 +297,25 @@ describe("terminal close panels", () => {
       }
     },
   );
+});
+
+describe("closed panel for a connection that is gone", () => {
+  // Before the connection was ever ready a retryable close is a failed attempt;
+  // a 1003 or 1009 close is a lost connection. Only the heading differs.
+  it.each([
+    [1006, "Couldn't connect to room ABCDEF"],
+    [1003, "Disconnected from room ABCDEF"],
+  ])("close %d reads %j and keeps both actions", (code, heading) => {
+    const view = renderRoom(gameRoom, {
+      status: "closed",
+      close: { code, ...classifyClose(code) },
+    });
+
+    expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    click("Start over");
+    expect(view.onStartOver).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("default page lifecycle", () => {

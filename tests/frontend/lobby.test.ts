@@ -218,7 +218,7 @@ describe("commandReducer", () => {
     ...context,
     command_id: commandId,
     status: "rejected",
-    error: { code, message: "server text" },
+    error: { code, message: "server text", reason: null },
   });
 
   it("starts with nothing pending and no error", () => {

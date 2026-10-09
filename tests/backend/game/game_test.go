@@ -1,6 +1,7 @@
 package game_test
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -251,6 +252,55 @@ func TestPlayValidationAndStatePreservation(t *testing.T) {
 	second := played(t, first, 1, []cards.Card{card(cards.Four, cards.Clubs)}, combinations.Single, 2)
 	rejected(t, second, game.Action{Kind: game.Play, Seat: 2, Cards: []cards.Card{card(cards.Three, cards.Hearts)}})
 	played(t, second, 2, []cards.Card{card(cards.Five, cards.Hearts)}, combinations.Single, 3)
+}
+
+// Each rejected play must name the first failing check, in the engine's order.
+// Seats hold: 0 = 3D 3C 3H 4D 4C 5D 6D, 1 = 8D 8C 9D, 2 = 4H, 3 = 3S 5C.
+func TestPlayRejectionReasons(t *testing.T) {
+	threeD, threeC, threeH, threeS := card(cards.Three, cards.Diamonds), card(cards.Three, cards.Clubs), card(cards.Three, cards.Hearts), card(cards.Three, cards.Spades)
+	fourD, fourC, fourH := card(cards.Four, cards.Diamonds), card(cards.Four, cards.Clubs), card(cards.Four, cards.Hearts)
+	fiveD, fiveC, sixD := card(cards.Five, cards.Diamonds), card(cards.Five, cards.Clubs), card(cards.Six, cards.Diamonds)
+	eightD, eightC, nineD := card(cards.Eight, cards.Diamonds), card(cards.Eight, cards.Clubs), card(cards.Nine, cards.Diamonds)
+	deck := deckWithHands(t, [4][]cards.Card{
+		{threeD, threeC, threeH, fourD, fourC, fiveD, sixD},
+		{eightD, eightC, nineD},
+		{fourH},
+		{threeS, fiveC},
+	})
+	play := func(seat int, selected ...cards.Card) game.Action {
+		return game.Action{Kind: game.Play, Seat: seat, Cards: selected}
+	}
+	pass := func(seat int) game.Action { return game.Action{Kind: game.Pass, Seat: seat} }
+	lead := play(0, threeD)
+	for _, tc := range []struct {
+		name   string
+		setup  []game.Action
+		action game.Action
+		want   game.Reason
+	}{
+		{"opening triplet with triplets off", nil, play(0, threeD, threeC, threeH), game.ReasonTripletsDisabled},
+		{"four-card opening without 3D reports the count first", nil, play(0, fourD, fourC, fiveD, sixD), game.ReasonInvalidCardCount},
+		{"pair that is not a combination", nil, play(0, threeD, fourD), game.ReasonNotACombination},
+		{"duplicate cards", nil, play(0, threeD, threeD), game.ReasonNotACombination},
+		{"invalid rank", nil, play(0, card(0, cards.Diamonds)), game.ReasonNotACombination},
+		{"card held by another seat", nil, play(0, threeD, threeS), game.ReasonCardNotInHand},
+		{"opening without 3D", nil, play(0, fourD), game.ReasonMissingThreeOfDiamonds},
+		{"pair against a single", []game.Action{lead}, play(1, eightD, eightC), game.ReasonCardCountMismatch},
+		{"lower single", []game.Action{lead, pass(1), play(2, fourH)}, play(3, threeS), game.ReasonDoesNotBeat},
+		{"play after passing", []game.Action{lead, pass(1), play(2, fourH), play(3, fiveC), play(0, sixD)}, play(1, nineD), game.ReasonAlreadyPassed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := newGame(t, deck, combinations.Rules{})
+			for _, step := range tc.setup {
+				state = apply(t, state, step)
+			}
+			_, err := state.Apply(tc.action)
+			var rejection *game.Rejection
+			if !errors.As(err, &rejection) || rejection.Reason != tc.want {
+				t.Fatalf("Apply(%+v) error = %v, want a rejection with reason %v", tc.action, err, tc.want)
+			}
+		})
+	}
 }
 
 func TestPassLockoutAndTrickReset(t *testing.T) {

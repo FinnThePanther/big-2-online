@@ -271,7 +271,11 @@ describe("GameTable", () => {
         type: "command_result",
         command_id: "cmd-1",
         status: "rejected",
-        error: { code: "invalid_play", message: "server text" },
+        error: {
+          code: "invalid_play",
+          message: "server text",
+          reason: "does_not_beat",
+        },
         room_code: "ABCDEF",
         room_revision: 3,
         game_id: game.game_id,
@@ -281,7 +285,7 @@ describe("GameTable", () => {
       expect(sent).toHaveLength(1);
       expect(pressed(c(10, 3))).toBe("true");
       expect(screen.getByRole("alert").textContent).toContain(
-        "Not allowed. Play the same number of cards and beat Dee's play.",
+        "Not allowed. That doesn't beat Dee's play.",
       );
       expect(button("Play").disabled).toBe(false);
 
@@ -493,7 +497,7 @@ describe("GameTable rematch", () => {
       type: "command_result",
       command_id: "cmd-1",
       status: "rejected",
-      error: { code: "game_mismatch", message: "server text" },
+      error: { code: "game_mismatch", message: "server text", reason: null },
       room_code: "ABCDEF",
       room_revision: 3,
       game_id: done.game_id,

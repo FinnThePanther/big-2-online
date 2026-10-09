@@ -1,6 +1,7 @@
 package game
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -21,6 +22,35 @@ type Action struct {
 	Kind  ActionKind
 	Seat  int
 	Cards []cards.Card
+}
+
+// Reason identifies why a play was illegal. The zero value is not a reason.
+// Reasons are listed in the order Apply checks them; the first failure wins.
+type Reason int
+
+const (
+	ReasonAlreadyPassed Reason = iota + 1
+	ReasonInvalidCardCount
+	ReasonTripletsDisabled
+	ReasonNotACombination
+	ReasonCardNotInHand
+	ReasonMissingThreeOfDiamonds
+	ReasonCardCountMismatch
+	ReasonDoesNotBeat
+)
+
+// Rejection is the error Apply returns for every illegal play.
+type Rejection struct {
+	Reason Reason
+	detail error
+}
+
+func (r *Rejection) Error() string { return r.detail.Error() }
+
+func (r *Rejection) Unwrap() error { return r.detail }
+
+func reject(reason Reason, format string, args ...any) *Rejection {
+	return &Rejection{Reason: reason, detail: fmt.Errorf(format, args...)}
 }
 
 // State owns the authoritative state of one game.
@@ -101,27 +131,38 @@ func (s State) Apply(action Action) (State, error) {
 	}
 
 	if s.data.Passed[action.Seat] {
-		return State{}, fmt.Errorf("seat %d already passed in this trick", action.Seat)
+		return State{}, reject(ReasonAlreadyPassed, "seat %d already passed in this trick", action.Seat)
 	}
 	combination, err := combinations.Classify(action.Cards, s.data.Rules)
 	if err != nil {
+		switch {
+		case errors.Is(err, combinations.ErrInvalidCardCount):
+			return State{}, reject(ReasonInvalidCardCount, "invalid play: %w", err)
+		case errors.Is(err, combinations.ErrTripletsDisabled):
+			return State{}, reject(ReasonTripletsDisabled, "invalid play: %w", err)
+		case errors.Is(err, combinations.ErrNotACombination):
+			return State{}, reject(ReasonNotACombination, "invalid play: %w", err)
+		}
 		return State{}, fmt.Errorf("invalid play: %w", err)
 	}
 	for _, card := range combination.Cards {
 		if !slices.Contains(s.data.Hands[action.Seat], card) {
-			return State{}, fmt.Errorf("seat %d does not own card %v", action.Seat, card)
+			return State{}, reject(ReasonCardNotInHand, "seat %d does not own card %v", action.Seat, card)
 		}
 	}
 	if s.data.Opening && !slices.Contains(combination.Cards, cards.Card{Rank: cards.Three, Suit: cards.Diamonds}) {
-		return State{}, fmt.Errorf("opening play must contain 3 of Diamonds")
+		return State{}, reject(ReasonMissingThreeOfDiamonds, "opening play must contain 3 of Diamonds")
 	}
 	if s.data.CurrentPlay.Type != combinations.Invalid {
 		strength, err := combinations.Compare(combination, s.data.CurrentPlay, s.data.Rules)
+		if errors.Is(err, combinations.ErrCardCountMismatch) {
+			return State{}, reject(ReasonCardCountMismatch, "invalid response: %w", err)
+		}
 		if err != nil {
 			return State{}, fmt.Errorf("invalid response: %w", err)
 		}
 		if strength != 1 {
-			return State{}, fmt.Errorf("response does not beat current play")
+			return State{}, reject(ReasonDoesNotBeat, "response does not beat current play")
 		}
 	}
 

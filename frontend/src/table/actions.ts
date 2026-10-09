@@ -1,4 +1,10 @@
-import type { CommandResult, GameState, Member } from '../protocol/types'
+import type {
+  CommandResult,
+  Error as ProtocolError,
+  GameState,
+  Member,
+  PlayRejectionReason,
+} from '../protocol/types'
 
 export type GameAction = 'play' | 'pass' | 'rematch'
 export type FeedbackGroup = 'not_allowed' | 'out_of_date' | 'not_sent'
@@ -28,6 +34,7 @@ export const PendingNoticeMs = 10_000
 const notSentText = "Couldn't send that. Try again."
 const staleText =
   'The table changed before that went through. Check it and try again.'
+const serverFailedText = "The server couldn't process that. Try again."
 const waitingText = 'Still waiting for the server. Check your connection.'
 
 export function initialActionState(gameId: string): ActionState {
@@ -115,7 +122,7 @@ function applyResult(
     }
     return { ...state, pending: { ...pending, acceptedRevision: revision } }
   }
-  const { group, text } = rejection(result.error.code, game, members)
+  const { group, text } = rejection(result.error, game, members)
   return {
     ...state,
     pending: null,
@@ -163,13 +170,18 @@ function applyState(
 }
 
 function rejection(
-  code: string,
+  error: ProtocolError,
   game: GameState,
   members: readonly Member[],
 ): Pick<Feedback, 'group' | 'text'> {
-  switch (code) {
+  switch (error.code) {
     case 'invalid_play':
-      return { group: 'not_allowed', text: invalidPlayText(game, members) }
+      return {
+        group: 'not_allowed',
+        text: invalidPlayText(error.reason, game, members),
+      }
+    case 'internal_error':
+      return { group: 'not_sent', text: serverFailedText }
     case 'invalid_pass':
       return {
         group: 'not_allowed',
@@ -189,16 +201,35 @@ function rejection(
   }
 }
 
-// Chosen from public state only; the wire carries no reason for a rejection.
-function invalidPlayText(game: GameState, members: readonly Member[]): string {
-  if (game.opening) {
-    return 'Not allowed. The first play must include the 3♦.'
-  }
-  if (game.current_play.cards.length === 0) {
-    return 'Not allowed. Choose a valid combination.'
-  }
+// The server names the failed check; a missing or unknown reason (an older or
+// newer server) gets the generic line.
+function invalidPlayText(
+  reason: PlayRejectionReason | null | undefined,
+  game: GameState,
+  members: readonly Member[],
+): string {
   const name = members[game.last_player]?.display_name ?? 'the last player'
-  return `Not allowed. Play the same number of cards and beat ${name}'s play.`
+  const count = game.current_play.cards.length
+  switch (reason) {
+    case 'already_passed':
+      return 'Not allowed. You already passed this trick.'
+    case 'invalid_card_count':
+      return 'Not allowed. Play 1, 2, 3 or 5 cards.'
+    case 'triplets_disabled':
+      return 'Not allowed. Triplets are off in this game.'
+    case 'not_a_combination':
+      return "Not allowed. Those cards aren't a valid combination."
+    case 'card_not_in_hand':
+      return "Not allowed. Those cards aren't in your hand."
+    case 'missing_three_of_diamonds':
+      return 'Not allowed. The first play must include the 3♦.'
+    case 'card_count_mismatch':
+      return `Not allowed. Play ${count === 1 ? '1 card' : `${count} cards`} to match ${name}'s play.`
+    case 'does_not_beat':
+      return `Not allowed. That doesn't beat ${name}'s play.`
+    default:
+      return "Not allowed. That play isn't legal right now."
+  }
 }
 
 export function actionAvailability(
