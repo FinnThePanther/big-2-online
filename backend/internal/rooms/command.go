@@ -21,6 +21,8 @@ const (
 	Play
 	Pass
 	RequestRematch
+	AddBot
+	RemoveBot
 )
 
 // Command carries typed inputs. Actor identity comes exclusively from Connection.
@@ -38,6 +40,10 @@ type Command struct {
 	Ready                bool
 	Rules                combinations.Rules
 	Cards                []cards.Card
+	// Difficulty is the new bot's strength for AddBot.
+	Difficulty Difficulty
+	// TargetID is the bot's player ID for RemoveBot.
+	TargetID string
 }
 
 // CommandResult captures current or committed context and detached recipient
@@ -104,7 +110,7 @@ func (m *Manager) Execute(connection Connection, command Command) (CommandResult
 	result, err := m.execute(connection, command)
 	result.CommandID = command.ID
 	// Successful departure ends membership and its retention immediately.
-	if command.ID != "" && command.Kind >= SetReady && command.Kind <= RequestRematch && !result.Left {
+	if command.ID != "" && command.Kind >= SetReady && command.Kind <= RemoveBot && !result.Left {
 		r.retain(connection.playerID, key, command, result, err)
 	}
 	return result, err
@@ -125,6 +131,7 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 	// Lobby slices must not alias authority while preparing a candidate. Game
 	// transitions are pure; connection ownership changes only at final commit.
 	wasConnected := r.anyConnected()
+	botID, nextPlayerID := "", m.nextPlayerID
 	candidate := *r
 	candidate.members = slices.Clone(r.members)
 	switch command.Kind {
@@ -138,6 +145,12 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 		err = m.start(&candidate)
 	case RequestRematch:
 		err = m.requestRematch(&candidate, connection.playerID)
+	case AddBot:
+		if botID, nextPlayerID, err = m.playerID(); err == nil {
+			err = candidate.addBot(botID, command.Difficulty)
+		}
+	case RemoveBot:
+		err = candidate.removeBot(command.TargetID)
 	case Play, Pass:
 		err = candidate.apply(connection.playerID, command)
 	}
@@ -166,12 +179,12 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 		if wasConnected && !candidate.anyConnected() {
 			candidate.idleSince = m.options.Now()
 		}
-		m.revokeSessions(r, connection.playerID)
-		delete(r.connections, connection.playerID)
+		m.release(r, &candidate, connection.playerID)
 	}
 	if candidate.gameID != "" && candidate.gameID != r.gameID {
 		m.nextGameID++
 	}
+	m.nextPlayerID = nextPlayerID
 	*r = candidate
 	return result, nil
 }
@@ -180,12 +193,12 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 // legality remains in the existing helpers and pure game engine.
 func (r *room) commandPrecondition(playerID string, command Command, current CommandResult) error {
 	switch command.Kind {
-	case SetReady, SetRules, LeaveRoom, StartGame:
+	case SetReady, SetRules, LeaveRoom, StartGame, AddBot, RemoveBot:
 		// Leaving is the one lobby command that remains valid after a start.
 		if r.state != nil && command.Kind != LeaveRoom {
 			return ErrRoomStarted
 		}
-		if command.Kind == SetRules || command.Kind == StartGame {
+		if command.Kind == SetRules || command.Kind == StartGame || command.Kind == AddBot || command.Kind == RemoveBot {
 			if err := r.requireHost(playerID); err != nil {
 				return err
 			}
@@ -196,6 +209,19 @@ func (r *room) commandPrecondition(playerID string, command Command, current Com
 		if command.Kind == StartGame {
 			if err := r.requireReady(); err != nil {
 				return ErrRoomNotReady
+			}
+		}
+		if command.Kind == AddBot {
+			if len(r.members) == 4 {
+				return ErrRoomFull
+			}
+			if command.Difficulty != Easy {
+				return ErrInvalidCommand
+			}
+		}
+		if command.Kind == RemoveBot {
+			if index := r.memberIndex(command.TargetID); index < 0 || r.members[index].Kind != BotMember {
+				return ErrInvalidCommand
 			}
 		}
 	case Play, Pass:

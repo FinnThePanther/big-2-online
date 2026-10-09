@@ -84,7 +84,7 @@ func (c *connection) logGameLocked(kind string, result rooms.CommandResult) {
 func knownCommand(kind string) bool {
 	switch kind {
 	case protocol.TypeAuthenticate, protocol.TypeSyncState, protocol.TypeSetReady, protocol.TypeSetRules, protocol.TypeLeaveRoom,
-		protocol.TypeStartGame, protocol.TypePlay, protocol.TypePass, protocol.TypeRequestRematch:
+		protocol.TypeStartGame, protocol.TypePlay, protocol.TypePass, protocol.TypeRequestRematch, protocol.TypeAddBot, protocol.TypeRemoveBot:
 		return true
 	}
 	return false

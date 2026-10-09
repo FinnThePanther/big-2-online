@@ -18,6 +18,8 @@ const members: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, seat) => ({
   display_name: name,
   ready: true,
   connected: true,
+  kind: "human",
+  difficulty: null,
 }));
 const withConnected = (connected: readonly boolean[]): Member[] =>
   members.map((member, seat) => ({ ...member, connected: connected[seat] }));

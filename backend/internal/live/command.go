@@ -90,6 +90,18 @@ func decodeCommand(raw []byte, authenticated bool) command {
 			var rules map[string]json.RawMessage
 			valid = valid && json.Unmarshal(fields["rules"], &rules) == nil && shape(rules, []string{"allow_triplets"}) && boolean(rules["allow_triplets"])
 		}
+	case protocol.TypeAddBot, protocol.TypeRemoveBot:
+		keys = append(keys, "expected_room_revision")
+		_, valid = integer(fields["expected_room_revision"], 1, protocol.MaxRevision)
+		if c.kind == protocol.TypeAddBot {
+			keys = append(keys, "difficulty")
+			var difficulty string
+			valid = valid && text(fields["difficulty"], &difficulty) && difficulty == string(protocol.DifficultyEasy)
+		} else {
+			keys = append(keys, "player_id")
+			var target string
+			valid = valid && text(fields["player_id"], &target) && target != ""
+		}
 	case protocol.TypePlay, protocol.TypePass:
 		keys = append(keys, "game_id", "expected_game_revision")
 		var gameID string
@@ -128,6 +140,7 @@ func decodeCommand(raw []byte, authenticated bool) command {
 			Ready        bool            `json:"ready"`
 			Rules        protocol.Rules  `json:"rules"`
 			Cards        []protocol.Card `json:"cards"`
+			PlayerID     string          `json:"player_id"`
 		}
 		if json.Unmarshal(raw, &payload) != nil {
 			c.code = protocol.ErrInvalidMessage
@@ -154,6 +167,10 @@ func decodeCommand(raw []byte, authenticated bool) command {
 			c.mutation.Kind = rooms.Pass
 		case protocol.TypeRequestRematch:
 			c.mutation.Kind = rooms.RequestRematch
+		case protocol.TypeAddBot:
+			c.mutation.Kind, c.mutation.Difficulty = rooms.AddBot, rooms.Easy
+		case protocol.TypeRemoveBot:
+			c.mutation.Kind, c.mutation.TargetID = rooms.RemoveBot, payload.PlayerID
 		}
 		if c.mutation.Kind != 0 {
 			c.mutation.ID = *c.id

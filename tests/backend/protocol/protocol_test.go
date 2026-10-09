@@ -38,6 +38,10 @@ func gameCommand(kind string) protocol.GameCommand {
 
 func pointer[T any](value T) *T { return &value }
 
+func human(id, name string, ready, connected bool) protocol.Member {
+	return protocol.Member{PlayerID: id, DisplayName: name, Ready: ready, Connected: connected, Kind: protocol.KindHuman}
+}
+
 func decodeJSON(t *testing.T, encoded []byte) any {
 	t.Helper()
 	var value any
@@ -145,9 +149,13 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 
 	lobby := protocol.RoomState{RoomCode: "ABCDEF", HostID: "player-a", SelfPlayerID: "player-a",
 		Members: protocol.List[protocol.Member]{
-			{PlayerID: "player-a", DisplayName: "Åda 🐾", Connected: true},
-			{PlayerID: "player-b", DisplayName: "Åda 🐾"},
+			human("player-a", "Åda 🐾", false, true),
+			human("player-b", "Åda 🐾", false, false),
 		}, RoomRevision: 2}
+	withBot := lobby
+	withBot.Members = append(append(protocol.List[protocol.Member](nil), lobby.Members...),
+		protocol.Member{PlayerID: "player-c", DisplayName: "Bot Ace", Ready: true, Kind: protocol.KindBot, Difficulty: pointer(protocol.DifficultyEasy)})
+	withBot.RoomRevision = 3
 	// An intentionally unsorted 13-card own hand protects preservation of order.
 	own := protocol.List[protocol.Card]{
 		{Rank: cards.Two, Suit: cards.Diamonds}, {Rank: cards.Three, Suit: cards.Diamonds},
@@ -172,10 +180,10 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 	complete.Turn, complete.Complete, complete.Winner = -1, true, 0
 	complete.CurrentPlay = protocol.Combination{Type: combinations.Single, Cards: protocol.List[protocol.Card]{{Rank: cards.Two, Suit: cards.Diamonds}}}
 	members := protocol.List[protocol.Member]{
-		{PlayerID: "player-a", DisplayName: "Åda 🐾", Ready: true, Connected: true},
-		{PlayerID: "player-b", DisplayName: "Åda 🐾", Ready: true, Connected: true},
-		{PlayerID: "player-c", DisplayName: "Cy", Ready: true, Connected: true},
-		{PlayerID: "player-d", DisplayName: "Dee", Ready: true, Connected: true},
+		human("player-a", "Åda 🐾", true, true),
+		human("player-b", "Åda 🐾", true, true),
+		human("player-c", "Cy", true, true),
+		human("player-d", "Dee", true, true),
 	}
 	state := func(game protocol.GameState, revision int64) protocol.RoomState {
 		return protocol.RoomState{RoomCode: "ABCDEF", HostID: "player-a", SelfPlayerID: "player-a", Members: members, Started: true, RoomRevision: revision, Game: &game}
@@ -211,12 +219,14 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 			protocol.Command
 			GameID string `json:"game_id"`
 		}{command(protocol.TypeRequestRematch), "game-opaque-a"}, nil},
+		{"commands", "add_bot", protocol.AddBotCommand{RoomMutationCommand: roomCommand(protocol.TypeAddBot), Difficulty: protocol.DifficultyEasy}, nil},
+		{"commands", "remove_bot", protocol.RemoveBotCommand{RoomMutationCommand: roomCommand(protocol.TypeRemoveBot), PlayerID: "player-c"}, nil},
 		{"commands", "sync_state", protocol.SyncStateCommand(command(protocol.TypeSyncState)), nil},
 		{"commands", "heartbeat", protocol.Heartbeat{Envelope: envelope(protocol.TypeHeartbeat), Payload: "7"}, nil},
 		{"registration_responses", "create_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: commandID, SessionToken: sessionToken, RoomCode: "ABCDEF", PlayerID: "player-a"}, nil},
 		{"registration_responses", "join_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: joinCommandID, SessionToken: joinToken, RoomCode: "ABCDEF", PlayerID: "player-b"}, nil},
 		{"events", "lobby", protocol.StateEvent{Envelope: envelope(protocol.TypeStateSnapshot), State: lobby}, nil},
-		{"events", "room_updated", protocol.StateEvent{Envelope: envelope(protocol.TypeRoomUpdated), State: lobby}, nil},
+		{"events", "room_updated", protocol.StateEvent{Envelope: envelope(protocol.TypeRoomUpdated), State: withBot}, nil},
 		{"events", "game_started", protocol.StateEvent{Envelope: envelope(protocol.TypeGameStarted), State: state(opening, 9)}, own},
 		{"events", "move", protocol.StateEvent{Envelope: envelope(protocol.TypeStateUpdated), State: state(move, 10)}, append(append([]protocol.Card{}, move.Hand...), protocol.Card{Rank: cards.Three, Suit: cards.Diamonds})},
 		{"events", "trick_reset", protocol.StateEvent{Envelope: envelope(protocol.TypeStateUpdated), State: state(reset, 13)}, move.Hand},

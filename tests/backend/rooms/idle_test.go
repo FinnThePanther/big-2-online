@@ -103,6 +103,15 @@ func TestExpireIdleRemovesAtExactStateTimeout(t *testing.T) {
 			clock.advance(5 * time.Minute)
 			return []rooms.Session{first, joinedSession(t, m)}
 		}},
+		// Bots are never connected, so they cannot keep a room of absent humans alive;
+		// the reported member count still includes them.
+		{"lobby of disconnected humans and a bot", "lobby", 3, lobbyTimeout, func(t *testing.T, m *rooms.Manager, clock *fakeClock) []rooms.Session {
+			sessions, claims := commandMembers(t, m, 2)
+			addBot(t, m, claims[0])
+			clock.advance(10 * time.Minute)
+			disconnectAll(t, m, claims)
+			return sessions
+		}},
 		{"playing with every member disconnected", "playing", 4, playingTimeout, func(t *testing.T, m *rooms.Manager, clock *fakeClock) []rooms.Session {
 			sessions, claims := commandMembers(t, m, 4)
 			startGame(t, m, sessions, claims)

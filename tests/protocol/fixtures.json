@@ -84,6 +84,20 @@
       "version": 2,
       "type": "heartbeat",
       "payload": "7"
+    },
+    "add_bot": {
+      "version": 2,
+      "type": "add_bot",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "expected_room_revision": 5,
+      "difficulty": "easy"
+    },
+    "remove_bot": {
+      "version": 2,
+      "type": "remove_bot",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "expected_room_revision": 5,
+      "player_id": "player-c"
     }
   },
   "registration_responses": {
@@ -117,13 +131,17 @@
             "player_id": "player-a",
             "display_name": "Åda 🐾",
             "ready": false,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-b",
             "display_name": "Åda 🐾",
             "ready": false,
-            "connected": false
+            "connected": false,
+            "kind": "human",
+            "difficulty": null
           }
         ],
         "rules": {
@@ -146,20 +164,32 @@
             "player_id": "player-a",
             "display_name": "Åda 🐾",
             "ready": false,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-b",
             "display_name": "Åda 🐾",
             "ready": false,
-            "connected": false
+            "connected": false,
+            "kind": "human",
+            "difficulty": null
+          },
+          {
+            "player_id": "player-c",
+            "display_name": "Bot Ace",
+            "ready": true,
+            "connected": false,
+            "kind": "bot",
+            "difficulty": "easy"
           }
         ],
         "rules": {
           "allow_triplets": false
         },
         "started": false,
-        "room_revision": 2,
+        "room_revision": 3,
         "game": null
       }
     },
@@ -175,25 +205,33 @@
             "player_id": "player-a",
             "display_name": "Åda 🐾",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-b",
             "display_name": "Åda 🐾",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-c",
             "display_name": "Cy",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-d",
             "display_name": "Dee",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           }
         ],
         "rules": {
@@ -289,25 +327,33 @@
             "player_id": "player-a",
             "display_name": "Åda 🐾",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-b",
             "display_name": "Åda 🐾",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-c",
             "display_name": "Cy",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-d",
             "display_name": "Dee",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           }
         ],
         "rules": {
@@ -404,25 +450,33 @@
             "player_id": "player-a",
             "display_name": "Åda 🐾",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-b",
             "display_name": "Åda 🐾",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-c",
             "display_name": "Cy",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-d",
             "display_name": "Dee",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           }
         ],
         "rules": {
@@ -514,25 +568,33 @@
             "player_id": "player-a",
             "display_name": "Åda 🐾",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-b",
             "display_name": "Åda 🐾",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-c",
             "display_name": "Cy",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-d",
             "display_name": "Dee",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           }
         ],
         "rules": {
@@ -580,25 +642,33 @@
             "player_id": "player-a",
             "display_name": "Åda 🐾",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-b",
             "display_name": "Åda 🐾",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-c",
             "display_name": "Cy",
             "ready": true,
-            "connected": true
+            "connected": true,
+            "kind": "human",
+            "difficulty": null
           },
           {
             "player_id": "player-d",
             "display_name": "Dee",
             "ready": true,
-            "connected": false
+            "connected": false,
+            "kind": "human",
+            "difficulty": null
           }
         ],
         "rules": {
@@ -827,6 +897,13 @@
       "name": "invalid_registration_name",
       "transport": "http",
       "raw": "{\"version\":2,\"type\":\"create_room\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"display_name\":\"   \"}",
+      "error_code": "invalid_message",
+      "close_code": null
+    },
+    {
+      "name": "add_bot_unsupported_difficulty",
+      "transport": "websocket",
+      "raw": "{\"version\":2,\"type\":\"add_bot\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"expected_room_revision\":5,\"difficulty\":\"medium\"}",
       "error_code": "invalid_message",
       "close_code": null
     }

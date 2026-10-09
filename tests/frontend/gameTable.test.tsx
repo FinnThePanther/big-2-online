@@ -21,6 +21,8 @@ const members: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, seat) => ({
   display_name: name,
   ready: true,
   connected: name !== "Cy",
+  kind: "human",
+  difficulty: null,
 }));
 
 const hand = [c(1, 1), c(10, 3), c(13, 4)];

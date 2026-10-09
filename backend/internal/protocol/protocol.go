@@ -29,6 +29,8 @@ const (
 	TypePlay           = "play"
 	TypePass           = "pass"
 	TypeRequestRematch = "request_rematch"
+	TypeAddBot         = "add_bot"
+	TypeRemoveBot      = "remove_bot"
 	TypeSyncState      = "sync_state"
 	TypeHeartbeat      = "heartbeat"
 	TypeSessionCreated = "session_created"
@@ -150,6 +152,16 @@ type PlayCommand struct {
 
 type PassCommand = GameCommand
 
+type AddBotCommand struct {
+	RoomMutationCommand
+	Difficulty Difficulty `json:"difficulty"`
+}
+
+type RemoveBotCommand struct {
+	RoomMutationCommand
+	PlayerID string `json:"player_id"`
+}
+
 type RequestRematchCommand struct {
 	Command
 	GameID string `json:"game_id"`
@@ -204,11 +216,24 @@ type Combination struct {
 	Cards List[Card]        `json:"cards"`
 }
 
+type MemberKind string
+
+const (
+	KindHuman MemberKind = "human"
+	KindBot   MemberKind = "bot"
+)
+
+type Difficulty string
+
+const DifficultyEasy Difficulty = "easy"
+
 type Member struct {
-	PlayerID    string `json:"player_id"`
-	DisplayName string `json:"display_name"`
-	Ready       bool   `json:"ready"`
-	Connected   bool   `json:"connected"`
+	PlayerID    string      `json:"player_id"`
+	DisplayName string      `json:"display_name"`
+	Ready       bool        `json:"ready"`
+	Connected   bool        `json:"connected"`
+	Kind        MemberKind  `json:"kind"`
+	Difficulty  *Difficulty `json:"difficulty"` // null for humans
 }
 
 type GameState struct {
