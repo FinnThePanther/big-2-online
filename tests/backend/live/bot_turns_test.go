@@ -194,7 +194,9 @@ func (b *botRoom) start(t *testing.T) (string, *string) {
 			b.p.states[i], _ = event(t, c, "game_started")
 		}
 	}
-	if turn := lookup(t, b.m, b.p.states[0].RoomCode).Game.Turn; turn != b.opener {
+	// Check the dealt state the host received, not the live room: with a real
+	// timer the opening bot may already have moved.
+	if turn := b.p.states[0].Game.Turn; turn != b.opener {
 		t.Fatalf("fixture error: seat %d has the opening turn, want %d", turn, b.opener)
 	}
 	return raw, id
