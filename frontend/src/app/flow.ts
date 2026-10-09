@@ -45,7 +45,12 @@ export function decideStartup(
 }
 
 export type ClosedView =
-  'ended' | 'replaced' | 'outdated' | 'unavailable' | 'reconnect'
+  | 'ended'
+  | 'replaced'
+  | 'outdated'
+  | 'unavailable'
+  | 'disconnected'
+  | 'reconnect'
 
 export function closedView(close: CloseInfo): ClosedView {
   switch (close.reason) {
@@ -57,6 +62,8 @@ export function closedView(close: CloseInfo): ClosedView {
       return 'outdated'
     case 'session_rejected':
       return 'unavailable'
+    case 'protocol_error':
+      return 'disconnected'
     default:
       return 'reconnect'
   }

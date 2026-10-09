@@ -145,7 +145,7 @@ func (m *Manager) execute(connection Connection, command Command) (CommandResult
 		// Only the pure game-action helper produces semantic errors here.
 		// Start/provider failures are always internal, even if they wrap a
 		// command sentinel. Readiness was checked before provider invocation.
-		if (command.Kind == Play || command.Kind == Pass) && (err == ErrInvalidPlay || err == ErrInvalidPass) {
+		if (command.Kind == Play || command.Kind == Pass) && (errors.Is(err, ErrInvalidPlay) || errors.Is(err, ErrInvalidPass)) {
 			return current, err
 		}
 		if err == ErrInternal {
@@ -239,6 +239,10 @@ func (r *room) apply(playerID string, command Command) error {
 	}
 	state, err := r.state.Apply(game.Action{Kind: kind, Seat: r.memberIndex(playerID), Cards: command.Cards})
 	if err != nil {
+		var rejection *game.Rejection
+		if errors.As(err, &rejection) {
+			return fmt.Errorf("%w: %w", invalid, rejection)
+		}
 		return invalid
 	}
 	if err := r.canChange(); err != nil {

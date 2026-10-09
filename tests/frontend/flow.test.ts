@@ -102,6 +102,8 @@ describe("closedView", () => {
     [4001, "replaced"],
     [4002, "outdated"],
     [4003, "unavailable"],
+    [1003, "disconnected"],
+    [1009, "disconnected"],
     [1001, "reconnect"],
     [1013, "reconnect"],
     [1006, "reconnect"],

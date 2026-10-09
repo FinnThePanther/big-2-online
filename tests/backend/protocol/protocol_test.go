@@ -189,6 +189,8 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 	rejected := protocol.CommandResult{Envelope: envelope(protocol.TypeCommandResult), CommandID: pointer(commandID), Status: protocol.StatusRejected,
 		RoomCode: pointer("ABCDEF"), RoomRevision: pointer(int64(13)), GameID: pointer("game-opaque-a"), GameRevision: pointer(int64(5)),
 		Error: &protocol.Error{Code: protocol.ErrStaleGameRevision, Message: "Recover current state before retrying."}}
+	rejectedPlay := rejected
+	rejectedPlay.Error = &protocol.Error{Code: protocol.ErrInvalidPlay, Message: "The play is invalid.", Reason: pointer(protocol.ReasonTripletsDisabled)}
 
 	tests := []struct {
 		section, name string
@@ -223,6 +225,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 		{"events", "accepted", accepted, nil},
 		{"events", "accepted_lobby", acceptedLobby, nil},
 		{"events", "rejected", rejected, nil},
+		{"events", "rejected_invalid_play", rejectedPlay, nil},
 		{"events", "registration_rejected", protocol.CommandResult{Envelope: envelope(protocol.TypeCommandResult), CommandID: pointer(joinCommandID), Status: protocol.StatusRejected, Error: &protocol.Error{Code: protocol.ErrRoomFull, Message: "The room is full."}}, nil},
 		{"events", "heartbeat", protocol.Heartbeat{Envelope: envelope(protocol.TypeHeartbeat), Payload: "7"}, nil},
 		{"events", "uncorrelated_error", protocol.CommandResult{Envelope: envelope(protocol.TypeCommandResult), Status: protocol.StatusRejected, Error: &protocol.Error{Code: protocol.ErrInvalidMessage, Message: "The message is malformed."}}, nil},

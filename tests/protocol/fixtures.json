@@ -711,7 +711,23 @@
       "game_revision": 5,
       "error": {
         "code": "stale_game_revision",
-        "message": "Recover current state before retrying."
+        "message": "Recover current state before retrying.",
+        "reason": null
+      }
+    },
+    "rejected_invalid_play": {
+      "version": 2,
+      "type": "command_result",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "status": "rejected",
+      "room_code": "ABCDEF",
+      "room_revision": 13,
+      "game_id": "game-opaque-a",
+      "game_revision": 5,
+      "error": {
+        "code": "invalid_play",
+        "message": "The play is invalid.",
+        "reason": "triplets_disabled"
       }
     },
     "registration_rejected": {
@@ -725,7 +741,8 @@
       "game_revision": null,
       "error": {
         "code": "room_full",
-        "message": "The room is full."
+        "message": "The room is full.",
+        "reason": null
       }
     },
     "uncorrelated_error": {
@@ -739,7 +756,8 @@
       "game_revision": null,
       "error": {
         "code": "invalid_message",
-        "message": "The message is malformed."
+        "message": "The message is malformed.",
+        "reason": null
       }
     },
     "heartbeat": {

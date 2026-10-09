@@ -161,6 +161,11 @@ func requireRejected(t *testing.T, response *http.Response, raw []byte, status i
 	if err := json.Unmarshal(fields["error"], &failure); err != nil || failure.Code != code || failure.Message == "" {
 		t.Errorf("error = %s, want code %s with a message", fields["error"], code)
 	}
+	// reason is a required field that registration errors always send as null.
+	var errorFields map[string]json.RawMessage
+	if err := json.Unmarshal(fields["error"], &errorFields); err != nil || string(errorFields["reason"]) != "null" {
+		t.Errorf("error = %s, want reason: null", fields["error"])
+	}
 }
 
 func lookup(t *testing.T, manager *rooms.Manager, code string) rooms.Snapshot {

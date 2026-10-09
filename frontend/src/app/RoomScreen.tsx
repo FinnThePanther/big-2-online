@@ -118,10 +118,14 @@ function RoomView({ client, session, onRetry, onStartOver }: RoomViewProps) {
         </section>
       )
     }
-    if (view === 'reconnect') {
+    if (view === 'reconnect' || view === 'disconnected') {
       return (
         <section className="panel">
-          <h2>Couldn&apos;t reconnect to room {session.room_code}</h2>
+          <h2>
+            {view === 'reconnect'
+              ? `Couldn't connect to room ${session.room_code}`
+              : `Disconnected from room ${session.room_code}`}
+          </h2>
           <div className="actions">
             <button type="button" onClick={onRetry}>
               Try again

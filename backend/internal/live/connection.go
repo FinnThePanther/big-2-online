@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"big2online/backend/internal/game"
 	"big2online/backend/internal/protocol"
 	"big2online/backend/internal/rooms"
 	"github.com/gorilla/websocket"
@@ -255,7 +256,7 @@ func (c *connection) mutateLocked(cmd command) {
 		cause = err
 	}
 	c.logCommandLocked(cmd, code, cause, append(ctx, slog.Bool("changed", result.Changed), slog.Bool("replay", result.Replay)))
-	private := output{value: mutationResult(cmd.id, result, code)}
+	private := output{value: mutationResult(cmd.id, result, code, mutationReason(code, err))}
 	batch := []delivery{{c, []output{private}}}
 	if result.Left {
 		// Membership is already revoked. Remove transport authority immediately,
@@ -331,6 +332,33 @@ func mutationError(err error) protocol.ErrorCode {
 		}
 	}
 	return protocol.ErrInternal
+}
+
+// mutationReason reports why an invalid_play was rejected. Every other code
+// has no reason.
+func mutationReason(code protocol.ErrorCode, err error) *protocol.Reason {
+	var rejection *game.Rejection
+	if code != protocol.ErrInvalidPlay || !errors.As(err, &rejection) {
+		return nil
+	}
+	for _, mapping := range []struct {
+		reason game.Reason
+		wire   protocol.Reason
+	}{
+		{game.ReasonAlreadyPassed, protocol.ReasonAlreadyPassed},
+		{game.ReasonInvalidCardCount, protocol.ReasonInvalidCardCount},
+		{game.ReasonTripletsDisabled, protocol.ReasonTripletsDisabled},
+		{game.ReasonNotACombination, protocol.ReasonNotACombination},
+		{game.ReasonCardNotInHand, protocol.ReasonCardNotInHand},
+		{game.ReasonMissingThreeOfDiamonds, protocol.ReasonMissingThreeOfDiamonds},
+		{game.ReasonCardCountMismatch, protocol.ReasonCardCountMismatch},
+		{game.ReasonDoesNotBeat, protocol.ReasonDoesNotBeat},
+	} {
+		if rejection.Reason == mapping.reason {
+			return &mapping.wire
+		}
+	}
+	return nil
 }
 
 func (c *connection) writeLoop() {
