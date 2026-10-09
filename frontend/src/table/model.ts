@@ -1,4 +1,5 @@
-import type { GameState, Member } from '../protocol/types'
+import { difficultyLabels } from '../protocol/types'
+import type { Difficulty, GameState, Member } from '../protocol/types'
 
 export type SeatPosition = 'right' | 'top' | 'left'
 
@@ -9,7 +10,10 @@ export interface OpponentSeat {
   count: number
   active: boolean
   passed: boolean
+  // Always false for a bot: bots have no connection to lose.
   offline: boolean
+  // The bot's difficulty; null for a human.
+  bot: Difficulty | null
   // Ready for a rematch; only ever set once the game is complete.
   ready: boolean
 }
@@ -42,7 +46,8 @@ export function tableModel(
       count: game.hand_counts[seat],
       active: game.turn === seat,
       passed: game.passed[seat],
-      offline: !members[seat].connected,
+      offline: members[seat].kind === 'human' && !members[seat].connected,
+      bot: members[seat].kind === 'bot' ? members[seat].difficulty : null,
       ready: isReady(game, members, seat),
     }
   })
@@ -85,7 +90,11 @@ function caption(
     return rematchCaption(game, members, rematchPending)
   }
   const { turn } = game
-  if (turn !== -1 && !members[turn].connected) {
+  if (
+    turn !== -1 &&
+    members[turn].kind === 'human' &&
+    !members[turn].connected
+  ) {
     return `Waiting for ${members[turn].display_name} to reconnect`
   }
   if (game.current_play.cards.length > 0) {
@@ -132,6 +141,7 @@ export function seatLabel(seat: OpponentSeat): string {
     seat.name,
     `${seat.count} ${seat.count === 1 ? 'card' : 'cards'}`,
   ]
+  if (seat.bot !== null) parts.push(`${difficultyLabels[seat.bot]} bot`)
   if (seat.active) parts.push('their turn')
   if (seat.passed) parts.push('passed')
   if (seat.offline) parts.push('offline')

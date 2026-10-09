@@ -2,13 +2,17 @@ import { useEffect, useReducer, useState } from 'react'
 import { commandReducer, initialCommandState, lobbyView } from './lobby'
 import type { GameClient, OutgoingCommand } from '../net/client'
 import {
+  TypeAddBot,
   TypeCommandResult,
   TypeLeaveRoom,
+  TypeRemoveBot,
   TypeSetReady,
   TypeSetRules,
   TypeStartGame,
+  difficultyLabels,
+  difficulties,
 } from '../protocol/types'
-import type { RoomState } from '../protocol/types'
+import type { Difficulty, RoomState } from '../protocol/types'
 
 // A lobby command with no result keeps the controls disabled. The client
 // re-sends it after a reconnect, and the controls stay disabled until its
@@ -25,6 +29,7 @@ export default function LobbyPanel({
 }) {
   const [state, dispatch] = useReducer(commandReducer, initialCommandState)
   const [confirmingLeave, setConfirmingLeave] = useState(false)
+  const [difficulty, setDifficulty] = useState<Difficulty>(difficulties[0])
   const view = lobbyView(room)
   const locked = state.pending !== null || !connected
 
@@ -56,11 +61,90 @@ export default function LobbyPanel({
   return (
     <div className="panel">
       <h3>{view.heading}</h3>
+      {view.canAddBot && (
+        <fieldset className="bot-picker">
+          <legend>Bot difficulty</legend>
+          {difficulties.map((option) => (
+            <button
+              key={option}
+              type="button"
+              className="secondary toggle"
+              aria-pressed={option === difficulty}
+              disabled={locked}
+              onClick={() => setDifficulty(option)}
+            >
+              {option === difficulty && (
+                <svg
+                  viewBox="0 0 12 12"
+                  width="12"
+                  height="12"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M2.5 6.5 5 9l4.5-6"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                  />
+                </svg>
+              )}
+              {difficultyLabels[option]}
+            </button>
+          ))}
+        </fieldset>
+      )}
       <ul className="members">
         {view.rows.map((row, index) =>
           row.kind === 'empty' ? (
-            <li key={`empty-${index}`} className="note">
-              Waiting for player…
+            <li
+              key={`empty-${index}`}
+              className={view.canAddBot ? 'note has-action' : 'note'}
+            >
+              <span>Waiting for player…</span>
+              {view.canAddBot && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={locked}
+                  onClick={() =>
+                    send((expected) => ({
+                      type: TypeAddBot,
+                      difficulty,
+                      expected_room_revision: expected,
+                    }))
+                  }
+                >
+                  Add bot
+                </button>
+              )}
+            </li>
+          ) : row.bot !== null ? (
+            <li key={row.playerId} className={view.isHost ? 'has-action' : ''}>
+              <div className="member-body">
+                <span className="member-name">{row.displayName}</span>
+                <span className="badge">
+                  {' '}
+                  Bot · {difficultyLabels[row.bot]}
+                </span>
+                <span className="member-state">Ready</span>
+              </div>
+              {view.isHost && (
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-label={`Remove ${row.displayName}`}
+                  disabled={locked}
+                  onClick={() =>
+                    send((expected) => ({
+                      type: TypeRemoveBot,
+                      player_id: row.playerId,
+                      expected_room_revision: expected,
+                    }))
+                  }
+                >
+                  Remove
+                </button>
+              )}
             </li>
           ) : (
             <li key={row.playerId}>

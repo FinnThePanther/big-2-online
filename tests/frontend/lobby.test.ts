@@ -48,8 +48,14 @@ describe("lobbyView rows", () => {
   it.each([1, 2, 3, 4])(
     "%d members keep order, pad to four, and fill the heading",
     (count) => {
+      // Member 2 is a bot: always ready and never connected, as the server
+      // reports them.
       const members = Array.from({ length: count }, (_, i) =>
-        member(i, { ready: i % 2 === 0, connected: i !== 1 }),
+        member(i, {
+          ready: i % 2 === 0,
+          connected: i !== 1 && i !== 2,
+          ...(i === 2 ? { kind: "bot", difficulty: "easy" } : {}),
+        }),
       );
       const view = lobbyView(room(members));
       expect(view.heading).toBe(`Players (${count}/4)`);
@@ -63,6 +69,7 @@ describe("lobbyView rows", () => {
           isHost: i === 0,
           ready: m.ready,
           connected: m.connected,
+          bot: m.difficulty,
         })),
         ...Array.from({ length: 4 - count }, () => ({ kind: "empty" })),
       ]);
@@ -133,23 +140,29 @@ describe("lobbyView start gating", () => {
       true,
       [ready, ready, ready],
       false,
-      "Waiting for 1 more player",
+      "Add bots or wait for 1 more player",
     ],
     [
       "host, three with an unready (member count wins)",
       true,
       [ready, unready, ready],
       false,
-      "Waiting for 1 more player",
+      "Add bots or wait for 1 more player",
     ],
     [
       "host, two members",
       true,
       [ready, ready],
       false,
-      "Waiting for 2 more players",
+      "Add bots or wait for 2 more players",
     ],
-    ["host, alone", true, [unready], false, "Waiting for 3 more players"],
+    [
+      "host, alone",
+      true,
+      [unready],
+      false,
+      "Add bots or wait for 3 more players",
+    ],
     [
       "non-host, four ready",
       false,
@@ -184,6 +197,20 @@ describe("lobbyView start gating", () => {
   });
 });
 
+describe("lobbyView canAddBot", () => {
+  it.each([
+    ["host, one member", "player-0", 1, true],
+    ["host, three members", "player-0", 3, true],
+    ["host, four members", "player-0", 4, false],
+    ["non-host, two members", "player-1", 2, false],
+  ])("%s", (_name, self, count, expected) => {
+    const members = Array.from({ length: count }, (_, i) => member(i));
+    expect(lobbyView(room(members, { self_player_id: self })).canAddBot).toBe(
+      expected,
+    );
+  });
+});
+
 describe("lobbyErrorMessage", () => {
   it.each<[ErrorCode, string]>([
     [
@@ -193,6 +220,7 @@ describe("lobbyErrorMessage", () => {
     ["room_not_ready", "Everyone must be ready before starting."],
     ["forbidden", "Only the host can do that."],
     ["room_started", "The game has already started."],
+    ["room_full", "The room is full."],
     ["invalid_play", "Something went wrong. Try again."],
   ])("%s", (code, text) => {
     expect(lobbyErrorMessage(code)).toBe(text);

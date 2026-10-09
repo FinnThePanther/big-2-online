@@ -92,6 +92,13 @@ export interface Combination {
 }
 export type MemberKind = 'human' | 'bot'
 export type Difficulty = 'easy'
+// The client and server deploy together, so the difficulties the lobby offers
+// are the ones compiled here. The record must name every Difficulty, and the
+// offered list is derived from it, so neither can drift from the type.
+export const difficultyLabels: Record<Difficulty, string> = { easy: 'Easy' }
+export const difficulties = Object.keys(
+  difficultyLabels,
+) as readonly Difficulty[]
 export interface Member {
   player_id: string
   display_name: string

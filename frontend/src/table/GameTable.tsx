@@ -498,6 +498,7 @@ function Seat({
         {seat.name}
       </span>
       <div className="seat-badges" aria-hidden="true">
+        {seat.bot !== null && <Badge kind="bot" />}
         {seat.active && <Badge kind="turn" enter={enter} />}
         <AnimatePresence>
           {seat.passed && <Badge key="passed" kind="passed" enter={enter} />}
@@ -549,6 +550,27 @@ function TrickResult({ text, enter }: { text: string; enter: boolean }) {
 }
 
 const badges = {
+  // Fixed identity, first in the stack, so it never animates or moves.
+  bot: {
+    text: 'Bot',
+    // Robot head: antenna, face, eyes.
+    icon: (
+      <>
+        <path d="M6 1v2" stroke="currentColor" />
+        <rect
+          x="1.5"
+          y="3"
+          width="9"
+          height="7"
+          rx="1.5"
+          fill="none"
+          stroke="currentColor"
+        />
+        <circle cx="4.25" cy="6.5" r="1" fill="currentColor" />
+        <circle cx="7.75" cy="6.5" r="1" fill="currentColor" />
+      </>
+    ),
+  },
   turn: {
     text: 'Turn',
     // Play triangle.
