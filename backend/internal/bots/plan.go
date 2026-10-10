@@ -3,7 +3,6 @@ package bots
 import (
 	"fmt"
 	"math/bits"
-	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- The Bot interface passes a caller-chosen source. Medium ignores it.
 	"slices"
 
 	"big2online/backend/internal/cards"
@@ -11,73 +10,21 @@ import (
 	"big2online/backend/internal/game"
 )
 
-// Medium splits its hand into the fewest legal combinations and plays them in
-// order, breaking one only when no intact combination can respond. It holds
-// its 2s until late and plays to block when an opponent is nearly out. It is
-// stateless and deterministic, so its zero value is ready to use.
-type Medium struct{}
-
 // dangerCount is the largest public hand size that puts an opponent in danger.
 const dangerCount = 2
 
-// holdTwosAbove is the plan size above which Medium holds back a response that
+// holdTwosAbove is the plan size above which Hard holds back a response that
 // contains a 2.
 const holdTwosAbove = 2
 
-// Choose ignores rng, so it may be nil. It errors only when the seat has no
-// legal move.
-//
-// Its plan P splits the hand into the fewest combinations legal under
-// view.Rules, then the fewest singles. It leads the combination of P that holds
-// its lowest card, and responds with the weakest combination of P that beats
-// the trick. With none, it plays the weakest legal play, which breaks a
-// combination. It passes only when nothing beats the trick, or instead of
-// playing a 2 while P has more than two combinations.
-//
-// When an opponent holds two cards or fewer (danger) it responds the same way
-// but never holds a 2, and it leads a multi-card combination of P or else its
-// highest card.
-func (Medium) Choose(view game.PlayerView, _ *rand.Rand) (game.Action, error) {
-	moves := LegalMoves(view)
-	if len(moves) == 0 {
-		return game.Action{}, fmt.Errorf("seat %d has no legal move", view.Seat)
-	}
-
-	danger := false
+// opponentInDanger reports whether any opponent holds dangerCount cards or fewer.
+func opponentInDanger(view game.PlayerView) bool {
 	for seat, count := range view.HandCounts {
 		if seat != view.Seat && count <= dangerCount {
-			danger = true
+			return true
 		}
 	}
-
-	responding := view.CurrentPlay.Type != combinations.Invalid
-	if responding && len(moves) == 1 {
-		return moves[0], nil // only a pass is legal
-	}
-
-	plan, err := newPlan(view)
-	if err != nil {
-		return game.Action{}, err
-	}
-	if !responding {
-		return plan.lead(view, danger), nil
-	}
-
-	candidate, intact, err := plan.weakestBeating(view)
-	if err != nil {
-		return game.Action{}, err
-	}
-	if !intact {
-		// Every legal play breaks a combination.
-		candidate, err = weakestAction(moves[1:], view.Rules)
-		if err != nil {
-			return game.Action{}, err
-		}
-	}
-	if !danger && len(plan.chosen) > holdTwosAbove && slices.ContainsFunc(candidate.Cards, isTwo) {
-		return moves[0], nil
-	}
-	return candidate, nil
+	return false
 }
 
 func isTwo(card cards.Card) bool { return card.Rank == cards.Two }
@@ -223,6 +170,20 @@ func (p plan) lead(view game.PlayerView, danger bool) game.Action {
 		return action(combinations.Combination{Cards: []cards.Card{p.hand[len(p.hand)-1]}})
 	}
 	return action(p.combos[p.chosen[0]].play)
+}
+
+// response returns the weakest combination of the plan that beats the current
+// play. With none, every legal play breaks a combination, so it returns the
+// weakest play among moves, which lists a pass first and then the legal plays.
+func (p plan) response(view game.PlayerView, moves []game.Action) (game.Action, error) {
+	candidate, intact, err := p.weakestBeating(view)
+	if err != nil {
+		return game.Action{}, err
+	}
+	if intact {
+		return candidate, nil
+	}
+	return weakestAction(moves[1:], view.Rules)
 }
 
 // weakestBeating returns the weakest combination of the plan that has the card

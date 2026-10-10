@@ -232,13 +232,13 @@ func (b *botRoom) next(t *testing.T, c *websocket.Conn, prev protocol.RoomState)
 	return e.State
 }
 
-// mediumOpenerDeck deals seat 1 a hand whose unique best plan (fewest
+// hardOpenerDeck deals seat 1 a hand whose unique best plan (fewest
 // combinations, then fewest singles) is the four pairs 3, 5, 8 and J plus the
 // five singles 6, 9, 10, K and 2 (no five-card hand exists in it: its ranks
 // contain no straight window, no suit has five cards, and nothing is tripled).
-// Medium therefore opens with the pair of 3s, where Easy opens with the single
+// Hard therefore opens with the pair of 3s, where Easy opens with the single
 // 3 of diamonds. The other 39 cards go round-robin to seats 0, 2 and 3.
-func mediumOpenerDeck() []cards.Card {
+func hardOpenerDeck() []cards.Card {
 	d, c, h, s := cards.Diamonds, cards.Clubs, cards.Hearts, cards.Spades
 	hand := []cards.Card{
 		{Rank: cards.Three, Suit: d}, {Rank: cards.Three, Suit: c},
@@ -260,41 +260,102 @@ func mediumOpenerDeck() []cards.Card {
 	return deck
 }
 
-// DEV-122 AC1, AC7, AC12 and DEV-125 AC14: one human and three bots of one
-// difficulty play a whole game over real sockets with the default timer, and
-// the winner's game_completed ends it. The bots are added over the wire at that
-// difficulty and show it on every member. The bot dealt the 3 of diamonds opens
-// with the play only its difficulty chooses: the single 3 of diamonds for Easy,
-// the pair of 3s for Medium (see mediumOpenerDeck). Every bot move reaches the
-// human as exactly one state event and never as a command_result. Each bot move
-// is logged once with the documented fields and no private data. The finished
-// game shows every bot ready, so the human's request_rematch alone starts the
-// next game, whose opener (a bot again, from the same deal) moves with no human
-// action.
+// humanRand is the generator behind the human's Easy moves, in both the wire
+// game and its replay.
+func humanRand() *rand.Rand { return rand.New(rand.NewPCG(7, 7)) }
+
+// replayGame plays the deal out in the domain with the human's Easy policy at
+// seat 0 and bot at the other three seats, and returns every action in order.
+func replayGame(t *testing.T, deck []cards.Card, bot bots.Bot) []game.Action {
+	t.Helper()
+	state, err := game.New(deck, combinations.Rules{})
+	must(t, err)
+	human := humanRand()
+	var actions []game.Action
+	for {
+		snapshot, err := state.Snapshot()
+		must(t, err)
+		if snapshot.Complete {
+			return actions
+		}
+		view, err := state.ViewFor(snapshot.Turn)
+		must(t, err)
+		chooser := bot
+		if snapshot.Turn == 0 {
+			chooser = bots.Easy{}
+		}
+		action, err := chooser.Choose(view, human)
+		must(t, err)
+		slices.SortFunc(action.Cards, cards.Compare)
+		actions = append(actions, action)
+		state, err = state.Apply(action)
+		must(t, err)
+	}
+}
+
+// DEV-122 AC1, AC7, AC12 and DEV-126 AC13, AC15: one human and three bots of
+// one difficulty play a whole game over real sockets with the default timer,
+// and the winner's game_completed ends it. The bots are added over the wire at
+// that difficulty and show it on every member. The bot dealt the 3 of diamonds
+// opens with the play only its difficulty chooses: the single 3 of diamonds
+// for Easy, the pair of 3s for Hard (see hardOpenerDeck). Easy plays from the
+// server's random source, so only Hard can be replayed: the whole game is
+// replayed in the domain from the same deal with bots.Hard in the bot seats and
+// must equal the wire game action for action. Together the pair opening (which
+// an Easy-dispatched bot cannot play) and the exact replay show Hard ran.
+// Every bot move reaches the human as exactly one state event and never as a
+// command_result. Each bot move is logged once with the documented fields and
+// no private data. The finished game shows every bot ready, so the human's
+// request_rematch alone starts the next game, whose opener (a bot again, from
+// the same deal) moves with no human action.
 func TestBotsPlayAFullGameThenRematchOverTheWire(t *testing.T) {
 	threeOfDiamonds := protocol.Card{Rank: cards.Three, Suit: cards.Diamonds}
 	for _, tc := range []struct {
 		difficulty string
 		deck       []cards.Card
 		opening    []protocol.Card
+		replay     bots.Bot // nil when the bot is not deterministic
 	}{
-		{"easy", deckOpenedBy(1), []protocol.Card{threeOfDiamonds}},
-		{"medium", mediumOpenerDeck(), []protocol.Card{threeOfDiamonds, {Rank: cards.Three, Suit: cards.Clubs}}},
+		{"easy", deckOpenedBy(1), []protocol.Card{threeOfDiamonds}, nil},
+		{"hard", hardOpenerDeck(), []protocol.Card{threeOfDiamonds, {Rank: cards.Three, Suit: cards.Clubs}}, bots.Hard{}},
 	} {
 		t.Run(tc.difficulty, func(t *testing.T) {
 			br := newBotRoomOf(t, 1, 3, 1, tc.difficulty, tc.deck, live.Options{BotDelay: func() time.Duration { return time.Millisecond }})
-			playBotGameThenRematch(t, br, tc.difficulty, tc.opening)
+			wire := playBotGameThenRematch(t, br, tc.difficulty, tc.opening)
+			if tc.replay == nil {
+				return
+			}
+			if want := replayGame(t, tc.deck, tc.replay); !slices.EqualFunc(wire, want, sameAction) {
+				t.Fatalf("the wire game's actions differ from the %s replay:\nwire   %v\nreplay %v", tc.difficulty, wire, want)
+			}
 		})
 	}
 }
 
-func playBotGameThenRematch(t *testing.T, br *botRoom, difficulty string, opening []protocol.Card) {
+func sameAction(a, b game.Action) bool {
+	return a.Kind == b.Kind && a.Seat == b.Seat && slices.Equal(a.Cards, b.Cards)
+}
+
+// wireAction is the move that took the human's view from before to after,
+// with its cards in ascending order.
+func wireAction(before, after protocol.RoomState) game.Action {
+	seat := before.Game.Turn
+	if after.Game.HandCounts[seat] == before.Game.HandCounts[seat] {
+		return game.Action{Kind: game.Pass, Seat: seat}
+	}
+	played := toCards(after.Game.CurrentPlay.Cards)
+	slices.SortFunc(played, cards.Compare)
+	return game.Action{Kind: game.Play, Seat: seat, Cards: played}
+}
+
+func playBotGameThenRematch(t *testing.T, br *botRoom, difficulty string, opening []protocol.Card) []game.Action {
 	t.Helper()
 	human := br.p.clients[0]
 	br.start(t)
 	state := br.p.states[0]
-	rng := rand.New(rand.NewPCG(7, 7))
+	rng := humanRand()
 
+	var actions []game.Action
 	var moves []botMove
 	for !state.Game.Complete {
 		before := state
@@ -304,10 +365,12 @@ func playBotGameThenRematch(t *testing.T, br *botRoom, difficulty string, openin
 			send(t, human, raw)
 			intentResult(t, human, "accepted", "", id, br.sessions)
 			state = br.next(t, human, before)
+			actions = append(actions, wireAction(before, state))
 			continue
 		}
 		state = br.next(t, human, before)
 		moves = append(moves, botMove{before, state})
+		actions = append(actions, wireAction(before, state))
 	}
 
 	if len(moves) == 0 || moves[0].before.Game.Turn != 1 || !sameCards(moves[0].after.Game.CurrentPlay.Cards, opening) {
@@ -339,6 +402,7 @@ func playBotGameThenRematch(t *testing.T, br *botRoom, difficulty string, openin
 	if opened.Game.Turn != 2 || !slices.Contains(opened.Game.CurrentPlay.Cards, protocol.Card{Rank: cards.Three, Suit: cards.Diamonds}) {
 		t.Fatalf("the rematch opener did not move on its own: %+v", opened.Game)
 	}
+	return actions
 }
 
 func sameCards(got, want []protocol.Card) bool {

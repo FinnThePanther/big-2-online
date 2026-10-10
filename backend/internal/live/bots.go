@@ -161,8 +161,8 @@ func chooseBotMove(move *botMove, rng *mathrand.Rand) (game.Action, error) {
 	switch move.difficulty {
 	case rooms.Easy:
 		return bots.Easy{}.Choose(move.view, rng)
-	case rooms.Medium:
-		return bots.Medium{}.Choose(move.view, rng)
+	case rooms.Hard:
+		return bots.Hard{}.Choose(move.view, rng)
 	}
 	return game.Action{}, fmt.Errorf("unsupported bot difficulty %d", move.difficulty)
 }

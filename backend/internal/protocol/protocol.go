@@ -233,8 +233,8 @@ const (
 type Difficulty string
 
 const (
-	DifficultyEasy   Difficulty = "easy"
-	DifficultyMedium Difficulty = "medium"
+	DifficultyEasy Difficulty = "easy"
+	DifficultyHard Difficulty = "hard"
 )
 
 type Member struct {

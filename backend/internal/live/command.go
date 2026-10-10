@@ -216,8 +216,8 @@ type registration struct {
 
 // roomDifficulties maps each difficulty the wire accepts to its room value.
 var roomDifficulties = map[protocol.Difficulty]rooms.Difficulty{
-	protocol.DifficultyEasy:   rooms.Easy,
-	protocol.DifficultyMedium: rooms.Medium,
+	protocol.DifficultyEasy: rooms.Easy,
+	protocol.DifficultyHard: rooms.Hard,
 }
 
 // decodeRegistration applies decodeCommand's strictness and precedence to an

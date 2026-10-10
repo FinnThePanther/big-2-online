@@ -162,20 +162,26 @@ describe("lobby bot controls", () => {
     ]);
   });
 
-  it("offers Easy then Medium and sends the chosen difficulty when adding a bot", () => {
+  it("offers Easy then Hard, defaulting to Easy, and sends the chosen difficulty when adding a bot", () => {
     const t = mount(lobby(3, [human(0, "Ann")]));
 
     const picker = screen.getByRole("group", { name: "Bot difficulty" });
     const buttons = within(picker).getAllByRole("button");
-    expect(buttons.map((b) => b.textContent)).toEqual(["Easy", "Medium"]);
+    expect(buttons.map((b) => b.textContent)).toEqual(["Easy", "Hard"]);
+    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual([
+      "true",
+      "false",
+    ]);
     click(buttons[1]);
-    expect(buttons[1].getAttribute("aria-pressed")).toBe("true");
-    expect(buttons[0].getAttribute("aria-pressed")).toBe("false");
+    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual([
+      "false",
+      "true",
+    ]);
 
     click(screen.getAllByRole("button", { name: "Add bot" })[0]);
     expect(t.sent("add_bot")).toEqual([
       expect.objectContaining({
-        difficulty: "medium",
+        difficulty: "hard",
         expected_room_revision: 3,
       }),
     ]);

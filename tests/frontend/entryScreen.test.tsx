@@ -74,7 +74,7 @@ describe("Practice group on the entry screen", () => {
     expect(entry.onRegistered).not.toHaveBeenCalled();
   });
 
-  it("offers Easy then Medium and sends the chosen difficulty with create_practice_room", async () => {
+  it("offers Easy then Hard, defaulting to Easy, and sends the chosen difficulty with create_practice_room", async () => {
     const calls = stubFetch(() => json({}, 500));
     const entry = mount();
     await userEvent.type(entry.name, "Ada");
@@ -83,10 +83,16 @@ describe("Practice group on the entry screen", () => {
       name: "Bot difficulty",
     });
     const buttons = within(picker).getAllByRole("button");
-    expect(buttons.map((b) => b.textContent)).toEqual(["Easy", "Medium"]);
+    expect(buttons.map((b) => b.textContent)).toEqual(["Easy", "Hard"]);
+    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual([
+      "true",
+      "false",
+    ]);
     await userEvent.click(buttons[1]);
-    expect(buttons[1].getAttribute("aria-pressed")).toBe("true");
-    expect(buttons[0].getAttribute("aria-pressed")).toBe("false");
+    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual([
+      "false",
+      "true",
+    ]);
 
     await userEvent.click(entry.playVsBots);
 
@@ -94,7 +100,7 @@ describe("Practice group on the entry screen", () => {
     expect(calls[0].body).toEqual(
       expect.objectContaining({
         type: "create_practice_room",
-        difficulty: "medium",
+        difficulty: "hard",
       }),
     );
   });
