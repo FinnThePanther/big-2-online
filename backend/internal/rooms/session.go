@@ -46,7 +46,7 @@ func (m *Manager) CreateSession(displayName string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	playerID, nextPlayerID, err := m.playerID()
+	playerID, nextPlayerID, err := m.playerID(m.nextPlayerID)
 	if err != nil {
 		return Session{}, err
 	}
@@ -58,6 +58,52 @@ func (m *Manager) CreateSession(displayName string) (Session, error) {
 	}
 	m.nextPlayerID = nextPlayerID
 	return m.bindSession(token, digest, m.rooms[view.Code], playerID), nil
+}
+
+// CreatePracticeSession atomically creates a started room: the caller hosts
+// seat 0 and three bots of the given difficulty fill the rest. Any failure
+// leaves no room, no session, and no consumed player or game identifier.
+func (m *Manager) CreatePracticeSession(displayName string, difficulty Difficulty) (Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	displayName, err := normalizeName(displayName)
+	if err != nil {
+		return Session{}, err
+	}
+	if difficulty != Easy {
+		return Session{}, ErrInvalidCommand
+	}
+	token, digest, err := m.availableToken()
+	if err != nil {
+		return Session{}, err
+	}
+	var ids [4]string
+	nextPlayerID := m.nextPlayerID
+	for i := range ids {
+		if ids[i], nextPlayerID, err = m.playerID(nextPlayerID); err != nil {
+			return Session{}, err
+		}
+	}
+	// Trusted callbacks may fail with secret-bearing details; the session
+	// boundary must not expose them.
+	failed := errors.New("practice session creation failed")
+	r, err := m.newRoom(ids[0], displayName)
+	if err != nil {
+		return Session{}, failed
+	}
+	for _, id := range ids[1:] {
+		if err := r.addBot(id, difficulty); err != nil {
+			return Session{}, failed
+		}
+	}
+	r.members[0].Ready = true // start requires it; start clears it again
+	if err := m.start(r); err != nil {
+		return Session{}, failed
+	}
+	m.rooms[r.code] = r
+	m.nextPlayerID = nextPlayerID
+	m.nextGameID++
+	return m.bindSession(token, digest, r, ids[0]), nil
 }
 
 // JoinSession atomically admits a new member and issues an independent token.
@@ -72,7 +118,7 @@ func (m *Manager) JoinSession(code, displayName string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	playerID, nextPlayerID, err := m.playerID()
+	playerID, nextPlayerID, err := m.playerID(m.nextPlayerID)
 	if err != nil {
 		return Session{}, err
 	}
@@ -126,8 +172,9 @@ func (m *Manager) availableToken() (string, [32]byte, error) {
 	return "", [32]byte{}, errors.New("session token collisions exhausted ten retries")
 }
 
-func (m *Manager) playerID() (string, uint64, error) {
-	for next := m.nextPlayerID; next < math.MaxUint64; {
+// playerID returns the first unused identifier after the counter value after.
+func (m *Manager) playerID(after uint64) (string, uint64, error) {
+	for next := after; next < math.MaxUint64; {
 		next++
 		id := fmt.Sprintf("player-%d", next)
 		used := false

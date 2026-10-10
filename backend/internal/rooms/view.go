@@ -33,6 +33,18 @@ func (m *Manager) ViewSession(token string) (PlayerView, error) {
 	return record.room.playerView(record.playerID)
 }
 
+// CurrentResult returns the room's current context and every member's view, as
+// a commit would, for trusted server code that acts for the room's bots.
+func (m *Manager) CurrentResult(code string) (CommandResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.find(code)
+	if err != nil {
+		return CommandResult{}, err
+	}
+	return r.commandResult()
+}
+
 // playerView requires the manager lock and a live membership.
 func (r *room) playerView(playerID string) (PlayerView, error) {
 	seat := r.memberIndex(playerID)

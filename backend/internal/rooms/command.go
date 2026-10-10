@@ -164,7 +164,7 @@ func (m *Manager) execute(r *room, actorID string, command Command) (CommandResu
 	case RequestRematch:
 		err = m.requestRematch(&candidate, actorID)
 	case AddBot:
-		if botID, nextPlayerID, err = m.playerID(); err == nil {
+		if botID, nextPlayerID, err = m.playerID(m.nextPlayerID); err == nil {
 			err = candidate.addBot(botID, command.Difficulty)
 		}
 	case RemoveBot:
@@ -221,7 +221,9 @@ func (r *room) commandPrecondition(playerID string, command Command, current Com
 				return err
 			}
 		}
-		if command.ExpectedRoomRevision != r.revision {
+		// Bot moves bump the revision under a leaver, so once a game has started
+		// the actor's session alone authorizes leaving and the revision is moot.
+		if command.ExpectedRoomRevision != r.revision && (command.Kind != LeaveRoom || r.state == nil) {
 			return ErrStaleRoomRevision
 		}
 		if command.Kind == StartGame {

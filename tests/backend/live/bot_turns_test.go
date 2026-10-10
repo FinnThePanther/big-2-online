@@ -619,3 +619,56 @@ func TestCloseLeavesNoBotGoroutinesBehind(t *testing.T) {
 	}
 	waitFor(t, "goroutines to return to baseline", func() bool { return runtime.NumGoroutine() <= baseline })
 }
+
+// DEV-124 AC5: a practice game is started over HTTP, where no WebSocket exists
+// to drive the bots, so the first human to authenticate starts them. A game
+// waiting on a bot gets exactly one scheduled move with the normal delay, which
+// is delivered as state_updated at game revision 2. A second authenticate that
+// replaces the connection while that move is pending neither adds nor cancels
+// one. When the human holds the 3 of diamonds, nothing is scheduled.
+func TestAuthenticatingIntoAPracticeGameSchedulesTheWaitingBotOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		opener int
+		timers int
+	}{
+		{"a bot holds the 3 of diamonds", 1, 1},
+		{"the human holds the 3 of diamonds", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deck := deckOpenedBy(tc.opener)
+			m := rooms.New(rooms.Options{NewDeck: func() ([]cards.Card, error) { return slices.Clone(deck), nil }})
+			session, err := m.CreatePracticeSession("Host", rooms.Easy)
+			must(t, err)
+			timers := &fakeTimers{}
+			url := serve(t, m, live.Options{AfterFunc: timers.AfterFunc, BotDelay: func() time.Duration { return 3 * time.Second }})
+			if timers.total() != 0 {
+				t.Fatalf("serving a started game scheduled %d bot moves", timers.total())
+			}
+
+			first := dial(t, url, nil)
+			state, _ := authenticate(t, first, session.Token)
+			if state.Game == nil || state.Game.GameRevision != 1 || state.Game.Turn != tc.opener {
+				t.Fatalf("authenticated state = %+v, want the dealt game with seat %d to move", state.Game, tc.opener)
+			}
+			if timers.total() != tc.timers || (tc.timers == 1 && timers.delay(0) != 3*time.Second) {
+				t.Fatalf("after authenticate: %d timers, want %d with the normal delay", timers.total(), tc.timers)
+			}
+
+			second := dial(t, url, nil)
+			authenticate(t, second, session.Token)
+			if timers.total() != tc.timers || timers.anyStopped() {
+				t.Fatalf("after a replacement authenticate: %d timers (stopped: %v), want the same %d pending", timers.total(), timers.anyStopped(), tc.timers)
+			}
+			if tc.timers == 0 {
+				return
+			}
+
+			timers.fire(0)
+			moved, _ := event(t, second, "state_updated")
+			if moved.Game.GameRevision != 2 || moved.Game.Turn != 2 {
+				t.Fatalf("after the bot moved: game %+v, want revision 2 with seat 2 to move", moved.Game)
+			}
+		})
+	}
+}

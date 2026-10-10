@@ -17,8 +17,10 @@ import (
 
 const commandID = "11111111-1111-4111-8111-111111111111"
 const joinCommandID = "22222222-2222-4222-8222-222222222222"
+const practiceCommandID = "33333333-3333-4333-8333-333333333333"
 const sessionToken = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 const joinToken = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
+const practiceToken = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA"
 
 func envelope(kind string) protocol.Envelope {
 	return protocol.Envelope{Version: protocol.Version, Type: kind}
@@ -135,7 +137,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 		}
 		fixtures[section] = entries
 	}
-	for _, operation := range []string{"create_room", "join_room"} {
+	for _, operation := range []string{"create_room", "join_room", "create_practice_room"} {
 		t.Run("registration_correlation/"+operation, func(t *testing.T) {
 			request := decodeJSON(t, fixtures["registration_requests"][operation]).(map[string]any)
 			response := decodeJSON(t, fixtures["registration_responses"][operation]).(map[string]any)
@@ -207,6 +209,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 	}{
 		{"registration_requests", "create_room", protocol.CreateRoomRequest{Command: command(protocol.TypeCreateRoom), DisplayName: "Åda 🐾"}, nil},
 		{"registration_requests", "join_room", protocol.JoinRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeJoinRoom), CommandID: joinCommandID}, RoomCode: "ABCDEF", DisplayName: "Åda 🐾"}, nil},
+		{"registration_requests", "create_practice_room", protocol.CreatePracticeRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeCreatePracticeRoom), CommandID: practiceCommandID}, DisplayName: "Åda 🐾", Difficulty: protocol.DifficultyEasy}, nil},
 		{"commands", "authenticate", protocol.AuthenticateCommand{Command: command(protocol.TypeAuthenticate), SessionToken: sessionToken}, nil},
 		{"commands", "set_ready", protocol.SetReadyCommand{RoomMutationCommand: roomCommand(protocol.TypeSetReady), Ready: false}, nil},
 		{"commands", "set_rules", protocol.SetRulesCommand{RoomMutationCommand: roomCommand(protocol.TypeSetRules), Rules: protocol.Rules{AllowTriplets: true}}, nil},
@@ -225,6 +228,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 		{"commands", "heartbeat", protocol.Heartbeat{Envelope: envelope(protocol.TypeHeartbeat), Payload: "7"}, nil},
 		{"registration_responses", "create_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: commandID, SessionToken: sessionToken, RoomCode: "ABCDEF", PlayerID: "player-a"}, nil},
 		{"registration_responses", "join_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: joinCommandID, SessionToken: joinToken, RoomCode: "ABCDEF", PlayerID: "player-b"}, nil},
+		{"registration_responses", "create_practice_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: practiceCommandID, SessionToken: practiceToken, RoomCode: "ABCDEF", PlayerID: "player-a"}, nil},
 		{"events", "lobby", protocol.StateEvent{Envelope: envelope(protocol.TypeStateSnapshot), State: lobby}, nil},
 		{"events", "room_updated", protocol.StateEvent{Envelope: envelope(protocol.TypeRoomUpdated), State: withBot}, nil},
 		{"events", "game_started", protocol.StateEvent{Envelope: envelope(protocol.TypeGameStarted), State: state(opening, 9)}, own},

@@ -477,9 +477,10 @@ func TestExecuteRematchGatingReadinessAndAutomaticStart(t *testing.T) {
 	executeRejected(t, m, claims[3], rematch(result.GameID), sessions, rooms.ErrGameNotComplete)
 }
 
-// Leaving a started room discards the game and reopens the lobby. The leaver
-// is seat 0 (the host) in the active case, so host succession is exercised;
-// in the completed case another seat leaves while rematch readiness is set.
+// Leaving a started room discards the game and reopens the lobby, whatever
+// room revision the leave names. The leaver is seat 0 (the host) in the active
+// case, so host succession is exercised; in the completed case another seat
+// leaves while rematch readiness is set.
 func TestExecuteLeaveAfterStartReturnsTheRoomToTheLobby(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -500,16 +501,13 @@ func TestExecuteLeaveAfterStartReturnsTheRoomToTheLobby(t *testing.T) {
 					executeChanged(t, m, claims[seat], rooms.Command{Kind: rooms.RequestRematch, GameID: started.GameID}, sessions, true, 0)
 				}
 			}
-			leave := func() rooms.Command {
-				return rooms.Command{Kind: rooms.LeaveRoom, ExpectedRoomRevision: view(t, m).RoomRevision}
-			}
 
-			stale := leave()
-			stale.ExpectedRoomRevision--
-			executeRejected(t, m, claims[tc.leaver], stale, sessions, rooms.ErrStaleRoomRevision)
+			// Once a game has started the revision no longer gates a leave: bot
+			// moves bump it under the leaver, and a retry would lose the race again.
+			stale := rooms.Command{Kind: rooms.LeaveRoom, ExpectedRoomRevision: view(t, m).RoomRevision - 1}
 
 			before := view(t, m)
-			result := executeChanged(t, m, claims[tc.leaver], leave(), sessions, true, -before.GameRevision)
+			result := executeChanged(t, m, claims[tc.leaver], stale, sessions, true, -before.GameRevision)
 			var survivors []rooms.Session
 			var survivorClaims []rooms.Connection
 			for seat := range sessions {

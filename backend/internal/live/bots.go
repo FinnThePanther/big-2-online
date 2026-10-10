@@ -58,6 +58,24 @@ func defaultBotOptions(options *Options) error {
 // requires s.mu.
 func (s *Server) botCommitLocked(result rooms.CommandResult) {
 	s.cancelMoveLocked(result.RoomCode)
+	s.scheduleBotLocked(result)
+}
+
+// botResumeLocked runs after an accepted authenticate. A game started over
+// HTTP has no commit to drive its bots, so a room waiting on a bot with no
+// pending move gets one here. A pending move is never replaced. It requires s.mu.
+func (s *Server) botResumeLocked(code string) {
+	if s.moves[code] != nil {
+		return
+	}
+	if result, err := s.manager.CurrentResult(code); err == nil {
+		s.scheduleBotLocked(result)
+	}
+}
+
+// scheduleBotLocked schedules the move of the bot the committed game waits on,
+// if any. It requires s.mu and no pending move for the room.
+func (s *Server) scheduleBotLocked(result rooms.CommandResult) {
 	if s.stopping || len(result.Views) == 0 {
 		return
 	}

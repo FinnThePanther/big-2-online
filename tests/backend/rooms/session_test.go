@@ -498,3 +498,107 @@ func TestSessionConcurrentTransitions(t *testing.T) {
 		wantMembers(t, m, host.Identity.PlayerID, []rooms.Member{{ID: host.Identity.PlayerID, DisplayName: "Player"}})
 	})
 }
+
+// DEV-124 AC2: one call yields a normal started room: the human hosts seat 0,
+// three ready Easy bots fill seats 1-3 in pool order, and the game is dealt
+// with default rules. The returned credential is an ordinary host session.
+func TestCreatePracticeSessionStartsAGameWithThreeBots(t *testing.T) {
+	m := sessionManager()
+
+	s, err := m.CreatePracticeSession("  Ada ", rooms.Easy)
+	must(t, err)
+
+	got := view(t, m)
+	if s.Identity.RoomCode != code || got.Code != code || got.HostID != s.Identity.PlayerID {
+		t.Fatalf("session %+v, room %q hosted by %q; want the human to host the new room", s.Identity, got.Code, got.HostID)
+	}
+	if !got.Started || got.Game == nil || got.GameID == "" || got.GameRevision != 1 || got.Rules != (combinations.Rules{}) || len(got.Members) != 4 {
+		t.Fatalf("room = %+v, want a started game at revision 1 with default rules and four members", got)
+	}
+	wantMembers := []rooms.Member{
+		{ID: s.Identity.PlayerID, DisplayName: "Ada", Kind: rooms.HumanMember},
+		{DisplayName: "Bot Ace", Ready: true, Kind: rooms.BotMember, Difficulty: rooms.Easy},
+		{DisplayName: "Bot King", Ready: true, Kind: rooms.BotMember, Difficulty: rooms.Easy},
+		{DisplayName: "Bot Queen", Ready: true, Kind: rooms.BotMember, Difficulty: rooms.Easy},
+	}
+	seen := map[string]bool{}
+	for seat, member := range got.Members {
+		if seat > 0 {
+			wantMembers[seat].ID = member.ID
+		}
+		if member != wantMembers[seat] || member.ID == "" || seen[member.ID] {
+			t.Fatalf("seat %d member = %+v, want %+v with a unique ID", seat, member, wantMembers[seat])
+		}
+		seen[member.ID] = true
+	}
+
+	restored(t, m, s)
+	_, player := connected(t, m, s)
+	if player.Game == nil || player.Game.Seat != 0 || len(player.Game.Hand) != 13 {
+		t.Fatalf("host view = %+v, want seat 0 with a dealt hand", player.Game)
+	}
+}
+
+// DEV-124 AC3: a rejected or failed practice start leaves no room behind and
+// consumes no player or game identifier. The reused room code makes a leaked
+// room fail the follow-up create; the follow-up's "player-1" and "game-1" show
+// that the failed attempt, which draws four players and a game, left the
+// counters alone.
+func TestCreatePracticeSessionFailureLeavesNothingBehind(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		displayName string
+		difficulty  rooms.Difficulty
+		failing     string // which injected generator fails: code, token, or deck
+		wantErr     error  // nil accepts any error
+	}{
+		{"invalid name", "  ", rooms.Easy, "", rooms.ErrInvalidName},
+		{"no difficulty", "Ada", rooms.NoDifficulty, "", nil},
+		{"unknown difficulty", "Ada", rooms.Difficulty(9), "", nil},
+		{"code generation fails", "Ada", rooms.Easy, "code", nil},
+		{"token generation fails", "Ada", rooms.Easy, "token", nil},
+		{"deck generation fails", "Ada", rooms.Easy, "deck", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			failing := tc.failing
+			fail := func(which string) error {
+				if failing == which {
+					return errors.New("injected " + which + " failure")
+				}
+				return nil
+			}
+			tokens := byte(0)
+			m := rooms.New(rooms.Options{
+				GenerateCode: func() (string, error) { return code, fail("code") },
+				GenerateToken: func() (string, error) {
+					tokens++
+					return tokenFixture(tokens), fail("token")
+				},
+				NewDeck: func() ([]cards.Card, error) { return fixedDeck(), fail("deck") },
+			})
+
+			s, err := m.CreatePracticeSession(tc.displayName, tc.difficulty)
+			failedIssuance(t, s, err)
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tc.wantErr)
+			}
+			if _, err := m.Lookup(code); !errors.Is(err, rooms.ErrRoomNotFound) {
+				t.Fatalf("lookup after the failed attempt error = %v, want ErrRoomNotFound", err)
+			}
+
+			failing = ""
+			host := createdSession(t, m)
+			if host.Identity.PlayerID != "player-1" {
+				t.Fatalf("first player after a failed attempt = %q, want player-1", host.Identity.PlayerID)
+			}
+			for range 3 {
+				joinedSession(t, m)
+			}
+			readyAll(t, m)
+			must(t, m.Start(code, host.Identity.PlayerID))
+			if got := view(t, m).GameID; got != "game-1" {
+				t.Fatalf("first game after a failed attempt = %q, want game-1", got)
+			}
+		})
+	}
+}

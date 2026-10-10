@@ -153,29 +153,38 @@ func (m *Manager) Create(playerID, displayName string) (Snapshot, error) {
 
 // create, join, and leave require m.mu to be held.
 func (m *Manager) create(playerID, displayName string) (Snapshot, error) {
-	displayName, err := normalizeName(displayName)
+	r, err := m.newRoom(playerID, displayName)
 	if err != nil {
 		return Snapshot{}, err
 	}
+	m.rooms[r.code] = r
+	return r.snapshot()
+}
+
+// newRoom builds a lobby under a code no live room holds, without registering
+// it. It requires m.mu to be held.
+func (m *Manager) newRoom(playerID, displayName string) (*room, error) {
+	displayName, err := normalizeName(displayName)
+	if err != nil {
+		return nil, err
+	}
 	if playerID == "" {
-		return Snapshot{}, fmt.Errorf("player ID must be nonempty")
+		return nil, fmt.Errorf("player ID must be nonempty")
 	}
 	for attempt := 0; attempt <= collisionRetries; attempt++ {
 		code, err := m.options.GenerateCode()
 		if err != nil {
-			return Snapshot{}, fmt.Errorf("generate room code: %w", err)
+			return nil, fmt.Errorf("generate room code: %w", err)
 		}
 		if len(code) != codeLength || strings.Trim(code, codeAlphabet) != "" {
-			return Snapshot{}, fmt.Errorf("generated room code %q is invalid", code)
+			return nil, fmt.Errorf("generated room code %q is invalid", code)
 		}
 		if _, exists := m.rooms[code]; exists {
 			continue
 		}
-		r := &room{code: code, hostID: playerID, revision: 1, connections: make(map[string]uint64), members: []Member{{ID: playerID, DisplayName: displayName}}, idleSince: m.options.Now()}
-		m.rooms[code] = r
-		return r.snapshot()
+		return &room{code: code, hostID: playerID, revision: 1, connections: make(map[string]uint64), members: []Member{{ID: playerID, DisplayName: displayName}}, idleSince: m.options.Now()}, nil
 	}
-	return Snapshot{}, fmt.Errorf("room code collisions exhausted %d retries", collisionRetries)
+	return nil, fmt.Errorf("room code collisions exhausted %d retries", collisionRetries)
 }
 
 // Join appends an unready member without changing existing readiness.

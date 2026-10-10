@@ -16,6 +16,7 @@ const compiler = resolve(root, "frontend/node_modules/typescript/bin/tsc");
 const requestTypes = {
   create_room: "CreateRoomRequest",
   join_room: "JoinRoomRequest",
+  create_practice_room: "CreatePracticeRoomRequest",
 };
 const commandTypes = {
   authenticate: "AuthenticateCommand",

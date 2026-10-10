@@ -21,6 +21,7 @@ func Handler(sockets *live.Server) http.Handler {
 		mux.Handle("GET /ws", sockets)
 		mux.HandleFunc("POST /rooms", sockets.CreateRoom)
 		mux.HandleFunc("POST /rooms/join", sockets.JoinRoom)
+		mux.HandleFunc("POST /rooms/practice", sockets.CreatePracticeRoom)
 	}
 	return mux
 }
