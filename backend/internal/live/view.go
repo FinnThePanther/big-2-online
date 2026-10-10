@@ -25,9 +25,10 @@ func stateEvent(kind string, view rooms.PlayerView) protocol.StateEvent {
 		if member.Kind == rooms.BotMember {
 			wire.Kind = protocol.KindBot
 		}
-		if member.Difficulty == rooms.Easy {
-			easy := protocol.DifficultyEasy
-			wire.Difficulty = &easy
+		for difficulty, roomDifficulty := range roomDifficulties {
+			if member.Difficulty == roomDifficulty {
+				wire.Difficulty = &difficulty
+			}
 		}
 		state.Members = append(state.Members, wire)
 	}

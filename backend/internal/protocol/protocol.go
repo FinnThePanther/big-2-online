@@ -232,7 +232,10 @@ const (
 
 type Difficulty string
 
-const DifficultyEasy Difficulty = "easy"
+const (
+	DifficultyEasy   Difficulty = "easy"
+	DifficultyMedium Difficulty = "medium"
+)
 
 type Member struct {
 	PlayerID    string      `json:"player_id"`

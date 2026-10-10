@@ -319,6 +319,28 @@ func TestCreatePracticeRoomReturnsASessionIntoAStartedGameWithThreeBots(t *testi
 	}
 }
 
+// DEV-125 AC13: the practice route accepts "medium" and seats three Medium bots
+// (the Easy path above shares everything else).
+func TestCreatePracticeRoomAtMediumDifficultySeatsThreeMediumBots(t *testing.T) {
+	server, _ := registrationServer(t, rooms.Options{}, live.Options{AfterFunc: func(time.Duration, func()) func() bool { return func() bool { return true } }})
+
+	body := `{"version":2,"type":"create_practice_room","command_id":"` + practiceID + `","display_name":"Ada","difficulty":"medium"}`
+	response, raw := post(t, server, registrationRequest{path: "/rooms/practice", body: body})
+	session := requireCreated(t, response, raw, practiceID)
+
+	_, snapshot := authenticateRaw(t, dialSocket(t, server), session.token)
+	var event protocol.StateEvent
+	must(t, json.Unmarshal(snapshot, &event))
+	if len(event.State.Members) != 4 {
+		t.Fatalf("snapshot = %s, want four members", snapshot)
+	}
+	for seat, bot := range event.State.Members[1:] {
+		if bot.Kind != protocol.KindBot || bot.Difficulty == nil || *bot.Difficulty != protocol.DifficultyMedium {
+			t.Fatalf("seat %d = %+v, want a Medium bot", seat+1, bot)
+		}
+	}
+}
+
 func TestJoinRoomAppendsUnreadyMemberAndNotifiesConnectedMembersOnce(t *testing.T) {
 	server, manager := registrationServer(t, rooms.Options{}, live.Options{})
 	host, err := manager.CreateSession("Host")
@@ -436,8 +458,8 @@ func TestRegistrationRejectionsUseResultShapeAndCreateNoMembership(t *testing.T)
 		{name: "websocket-only type", path: "/rooms", body: `{"version":2,"type":"authenticate","command_id":"` + createID + `","session_token":"x"}`, status: bad, code: "unknown_command", commandID: ptr(createID)},
 		{name: "create_room posted to join route", path: "/rooms/join", body: create(`,"display_name":"Late"`), status: bad, code: "invalid_message", commandID: ptr(createID)},
 		{name: "join_room posted to create route", path: "/rooms", body: validJoin, status: bad, code: "invalid_message", commandID: ptr(joinID)},
-		// The practice route accepts only the string "easy"; anything else is a shape error.
-		{name: "practice difficulty medium", path: "/rooms/practice", body: practice(`,"display_name":"Late","difficulty":"medium"`), status: bad, code: "invalid_message", commandID: ptr(practiceID)},
+		// The practice route accepts only the strings "easy" and "medium"; anything else is a shape error.
+		{name: "practice difficulty hard", path: "/rooms/practice", body: practice(`,"display_name":"Late","difficulty":"hard"`), status: bad, code: "invalid_message", commandID: ptr(practiceID)},
 		{name: "practice difficulty number", path: "/rooms/practice", body: practice(`,"display_name":"Late","difficulty":1`), status: bad, code: "invalid_message", commandID: ptr(practiceID)},
 		{name: "practice difficulty missing", path: "/rooms/practice", body: practice(`,"display_name":"Late"`), status: bad, code: "invalid_message", commandID: ptr(practiceID)},
 		{name: "create_practice_room posted to create route", path: "/rooms", body: practice(`,"display_name":"Late","difficulty":"easy"`), status: bad, code: "invalid_message", commandID: ptr(practiceID)},

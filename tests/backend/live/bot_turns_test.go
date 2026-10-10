@@ -155,7 +155,13 @@ type botRoom struct {
 
 func newBotRoom(t *testing.T, humans, bots, opener int, options live.Options) *botRoom {
 	t.Helper()
-	deck := deckOpenedBy(opener)
+	return newBotRoomOf(t, humans, bots, opener, "easy", deckOpenedBy(opener), options)
+}
+
+// newBotRoomOf is newBotRoom with every bot added at difficulty and the given
+// deal, whose 3 of diamonds must go to seat opener.
+func newBotRoomOf(t *testing.T, humans, bots, opener int, difficulty string, deck []cards.Card, options live.Options) *botRoom {
+	t.Helper()
 	m := rooms.New(rooms.Options{NewDeck: func() ([]cards.Card, error) { return slices.Clone(deck), nil }})
 	host, err := m.CreateSession("Host")
 	must(t, err)
@@ -174,7 +180,7 @@ func newBotRoom(t *testing.T, humans, bots, opener int, options live.Options) *b
 	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws"
 	p := connectCommands(t, m, sessions, url)
 	for range bots {
-		p.mutate(t, 0, "add_bot", roomFields(p.states[0].RoomRevision, `,"difficulty":"easy"`), "room_updated")
+		p.mutate(t, 0, "add_bot", roomFields(p.states[0].RoomRevision, `,"difficulty":"`+difficulty+`"`), "room_updated")
 	}
 	for i := range sessions {
 		p.mutate(t, i, "set_ready", roomFields(p.states[i].RoomRevision, `,"ready":true`), "room_updated")
@@ -226,15 +232,64 @@ func (b *botRoom) next(t *testing.T, c *websocket.Conn, prev protocol.RoomState)
 	return e.State
 }
 
-// DEV-122 AC1, AC7, AC12: one human and three Easy bots play a whole game over
-// real sockets with the default timer, and the winner's game_completed ends it.
-// Every bot move reaches the human as exactly one state event and never as a
-// command_result. Each bot move is logged once with the documented fields and
-// no private data. The finished game shows every bot ready, so the human's
-// request_rematch alone starts the next game, whose opener (a bot again, from
-// the same deal) moves with no human action.
+// mediumOpenerDeck deals seat 1 a hand whose unique best plan (fewest
+// combinations, then fewest singles) is the four pairs 3, 5, 8 and J plus the
+// five singles 6, 9, 10, K and 2 (no five-card hand exists in it: its ranks
+// contain no straight window, no suit has five cards, and nothing is tripled).
+// Medium therefore opens with the pair of 3s, where Easy opens with the single
+// 3 of diamonds. The other 39 cards go round-robin to seats 0, 2 and 3.
+func mediumOpenerDeck() []cards.Card {
+	d, c, h, s := cards.Diamonds, cards.Clubs, cards.Hearts, cards.Spades
+	hand := []cards.Card{
+		{Rank: cards.Three, Suit: d}, {Rank: cards.Three, Suit: c},
+		{Rank: cards.Five, Suit: h}, {Rank: cards.Five, Suit: s},
+		{Rank: cards.Eight, Suit: d}, {Rank: cards.Eight, Suit: c},
+		{Rank: cards.Jack, Suit: h}, {Rank: cards.Jack, Suit: s},
+		{Rank: cards.Six, Suit: h}, {Rank: cards.Nine, Suit: s}, {Rank: cards.Ten, Suit: c},
+		{Rank: cards.King, Suit: d}, {Rank: cards.Two, Suit: s},
+	}
+	deck := make([]cards.Card, 52)
+	rest := slices.DeleteFunc(cards.NewDeck(), func(card cards.Card) bool { return slices.Contains(hand, card) })
+	others := []int{0, 2, 3}
+	for i, card := range rest {
+		deck[4*(i/3)+others[i%3]] = card
+	}
+	for i, card := range hand {
+		deck[4*i+1] = card
+	}
+	return deck
+}
+
+// DEV-122 AC1, AC7, AC12 and DEV-125 AC14: one human and three bots of one
+// difficulty play a whole game over real sockets with the default timer, and
+// the winner's game_completed ends it. The bots are added over the wire at that
+// difficulty and show it on every member. The bot dealt the 3 of diamonds opens
+// with the play only its difficulty chooses: the single 3 of diamonds for Easy,
+// the pair of 3s for Medium (see mediumOpenerDeck). Every bot move reaches the
+// human as exactly one state event and never as a command_result. Each bot move
+// is logged once with the documented fields and no private data. The finished
+// game shows every bot ready, so the human's request_rematch alone starts the
+// next game, whose opener (a bot again, from the same deal) moves with no human
+// action.
 func TestBotsPlayAFullGameThenRematchOverTheWire(t *testing.T) {
-	br := newBotRoom(t, 1, 3, 1, live.Options{BotDelay: func() time.Duration { return time.Millisecond }})
+	threeOfDiamonds := protocol.Card{Rank: cards.Three, Suit: cards.Diamonds}
+	for _, tc := range []struct {
+		difficulty string
+		deck       []cards.Card
+		opening    []protocol.Card
+	}{
+		{"easy", deckOpenedBy(1), []protocol.Card{threeOfDiamonds}},
+		{"medium", mediumOpenerDeck(), []protocol.Card{threeOfDiamonds, {Rank: cards.Three, Suit: cards.Clubs}}},
+	} {
+		t.Run(tc.difficulty, func(t *testing.T) {
+			br := newBotRoomOf(t, 1, 3, 1, tc.difficulty, tc.deck, live.Options{BotDelay: func() time.Duration { return time.Millisecond }})
+			playBotGameThenRematch(t, br, tc.difficulty, tc.opening)
+		})
+	}
+}
+
+func playBotGameThenRematch(t *testing.T, br *botRoom, difficulty string, opening []protocol.Card) {
+	t.Helper()
 	human := br.p.clients[0]
 	br.start(t)
 	state := br.p.states[0]
@@ -255,15 +310,15 @@ func TestBotsPlayAFullGameThenRematchOverTheWire(t *testing.T) {
 		moves = append(moves, botMove{before, state})
 	}
 
-	if len(moves) == 0 || moves[0].before.Game.Turn != 1 || !slices.Contains(moves[0].after.Game.CurrentPlay.Cards, protocol.Card{Rank: cards.Three, Suit: cards.Diamonds}) {
-		t.Fatalf("the bot holding the 3 of diamonds did not open the game after start_game: %+v", moves)
+	if len(moves) == 0 || moves[0].before.Game.Turn != 1 || !sameCards(moves[0].after.Game.CurrentPlay.Cards, opening) {
+		t.Fatalf("the %s bot holding the 3 of diamonds did not open with %v after start_game: %+v", difficulty, opening, moves)
 	}
 	if state.Game.Winner < 0 || state.Game.Winner > 3 || !lookup(t, br.m, state.RoomCode).Game.Complete {
 		t.Fatalf("finished game = %+v, want a winner and a complete room", state.Game)
 	}
 	for _, member := range state.Members {
-		if member.Kind == protocol.KindBot && !member.Ready {
-			t.Fatalf("game_completed shows bot %q unready", member.DisplayName)
+		if member.Kind == protocol.KindBot && (!member.Ready || member.Difficulty == nil || string(*member.Difficulty) != difficulty) {
+			t.Fatalf("game_completed shows bot %+v, want it ready at difficulty %s", member, difficulty)
 		}
 	}
 
@@ -284,6 +339,10 @@ func TestBotsPlayAFullGameThenRematchOverTheWire(t *testing.T) {
 	if opened.Game.Turn != 2 || !slices.Contains(opened.Game.CurrentPlay.Cards, protocol.Card{Rank: cards.Three, Suit: cards.Diamonds}) {
 		t.Fatalf("the rematch opener did not move on its own: %+v", opened.Game)
 	}
+}
+
+func sameCards(got, want []protocol.Card) bool {
+	return len(got) == len(want) && !slices.ContainsFunc(want, func(c protocol.Card) bool { return !slices.Contains(got, c) })
 }
 
 // humanMove chooses the human's reply with the same Easy bot, from nothing but

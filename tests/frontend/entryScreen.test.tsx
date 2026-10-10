@@ -74,6 +74,31 @@ describe("Practice group on the entry screen", () => {
     expect(entry.onRegistered).not.toHaveBeenCalled();
   });
 
+  it("offers Easy then Medium and sends the chosen difficulty with create_practice_room", async () => {
+    const calls = stubFetch(() => json({}, 500));
+    const entry = mount();
+    await userEvent.type(entry.name, "Ada");
+
+    const picker = within(entry.practice).getByRole("group", {
+      name: "Bot difficulty",
+    });
+    const buttons = within(picker).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual(["Easy", "Medium"]);
+    await userEvent.click(buttons[1]);
+    expect(buttons[1].getAttribute("aria-pressed")).toBe("true");
+    expect(buttons[0].getAttribute("aria-pressed")).toBe("false");
+
+    await userEvent.click(entry.playVsBots);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toEqual(
+      expect.objectContaining({
+        type: "create_practice_room",
+        difficulty: "medium",
+      }),
+    );
+  });
+
   it("sends one trimmed create_practice_room request ignoring the room code, disables the form while pending, then reports the session", async () => {
     let answer!: (response: Response) => void;
     const pending = new Promise<Response>((resolve) => (answer = resolve));
