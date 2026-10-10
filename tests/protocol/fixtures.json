@@ -18,7 +18,7 @@
       "type": "create_practice_room",
       "command_id": "33333333-3333-4333-8333-333333333333",
       "display_name": "Åda 🐾",
-      "difficulty": "medium"
+      "difficulty": "hard"
     }
   },
   "commands": {
@@ -97,7 +97,7 @@
       "type": "add_bot",
       "command_id": "11111111-1111-4111-8111-111111111111",
       "expected_room_revision": 5,
-      "difficulty": "medium"
+      "difficulty": "hard"
     },
     "remove_bot": {
       "version": 2,
@@ -205,7 +205,7 @@
             "ready": true,
             "connected": false,
             "kind": "bot",
-            "difficulty": "medium"
+            "difficulty": "hard"
           }
         ],
         "rules": {
@@ -926,7 +926,7 @@
     {
       "name": "add_bot_unsupported_difficulty",
       "transport": "websocket",
-      "raw": "{\"version\":2,\"type\":\"add_bot\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"expected_room_revision\":5,\"difficulty\":\"hard\"}",
+      "raw": "{\"version\":2,\"type\":\"add_bot\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"expected_room_revision\":5,\"difficulty\":\"medium\"}",
       "error_code": "invalid_message",
       "close_code": null
     }

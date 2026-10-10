@@ -22,6 +22,9 @@ type PlayerView struct {
 	PassCount   int
 	Complete    bool
 	Winner      int
+	// Played lists every card that is in no seat's hand, ascending. It is
+	// public information: all seats saw each of those cards played.
+	Played []cards.Card
 }
 
 // ViewFor returns a detached player-safe projection for a trusted fixed seat.
@@ -46,5 +49,24 @@ func (s State) ViewFor(seat int) (PlayerView, error) {
 	for index, hand := range s.data.Hands {
 		view.HandCounts[index] = len(hand)
 	}
+	view.Played = s.played()
 	return view, nil
+}
+
+// played returns every deck card that is in no hand, ascending, as a new slice.
+func (s State) played() []cards.Card {
+	var held [cards.Two + 1][cards.Spades + 1]bool
+	for _, hand := range s.data.Hands {
+		for _, card := range hand {
+			held[card.Rank][card.Suit] = true
+		}
+	}
+	var played []cards.Card
+	for _, card := range cards.NewDeck() {
+		if !held[card.Rank][card.Suit] {
+			played = append(played, card)
+		}
+	}
+	slices.SortFunc(played, cards.Compare)
+	return played
 }
