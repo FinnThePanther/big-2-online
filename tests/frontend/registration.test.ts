@@ -18,6 +18,12 @@ const join: RegistrationInput = {
   display_name: "Bo",
 };
 
+const practice: RegistrationInput = {
+  type: "create_practice_room",
+  display_name: "Ada",
+  difficulty: "easy",
+};
+
 interface Call {
   url: string;
   init: RequestInit;
@@ -81,6 +87,12 @@ describe("register request", () => {
       join,
       "/api/rooms/join",
       { room_code: "ABC234", display_name: "Bo" },
+    ],
+    [
+      "practice",
+      practice,
+      "/api/rooms/practice",
+      { display_name: "Ada", difficulty: "easy" },
     ],
   ])(
     "%s sends one JSON POST to the right route",

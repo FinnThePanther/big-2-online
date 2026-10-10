@@ -26,6 +26,11 @@ func (s *Server) JoinRoom(w http.ResponseWriter, r *http.Request) {
 	s.register(w, r, protocol.TypeJoinRoom)
 }
 
+// CreatePracticeRoom handles POST /rooms/practice.
+func (s *Server) CreatePracticeRoom(w http.ResponseWriter, r *http.Request) {
+	s.register(w, r, protocol.TypeCreatePracticeRoom)
+}
+
 // register checks Origin before reading anything, then the media type, size
 // and strict shape, and only then touches the room manager.
 func (s *Server) register(w http.ResponseWriter, r *http.Request, route string) {
@@ -48,9 +53,14 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, route string) 
 		return
 	}
 	var session rooms.Session
-	if route == protocol.TypeCreateRoom {
+	switch route {
+	case protocol.TypeCreateRoom:
 		session, err = s.manager.CreateSession(request.displayName)
-	} else {
+	case protocol.TypeCreatePracticeRoom:
+		// No bot move is scheduled: no human is connected yet, and the first
+		// authenticate schedules a waiting bot.
+		session, err = s.manager.CreatePracticeSession(request.displayName, rooms.Easy)
+	default:
 		session, err = s.joinSession(request.roomCode, request.displayName)
 	}
 	if err != nil {
@@ -61,7 +71,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, route string) 
 		s.registrationRejected(w, route, request.id, roomCode, registrationError(err), err)
 		return
 	}
-	if route == protocol.TypeCreateRoom {
+	if route != protocol.TypeJoinRoom {
 		s.log(slog.LevelInfo, "room created", slog.String("room_code", session.Identity.RoomCode), slog.String("player_id", session.Identity.PlayerID))
 	}
 	writeRegistration(w, http.StatusCreated, protocol.RegistrationResponse{

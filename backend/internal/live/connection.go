@@ -217,6 +217,7 @@ func (c *connection) processLocked(cmd command) {
 			batch = append(batch, s.presenceLocked(view.Code, c)...)
 		}
 		s.scheduleLocked(batch)
+		s.botResumeLocked(view.Code)
 		return
 	}
 	if cmd.kind == protocol.TypeHeartbeat {

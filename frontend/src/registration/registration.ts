@@ -20,17 +20,24 @@ import {
   ErrGameNotStarted,
   StatusRejected,
   TypeCommandResult,
+  TypeCreatePracticeRoom,
   TypeCreateRoom,
+  TypeJoinRoom,
   TypeSessionCreated,
   Version,
 } from '../protocol/types'
-import type { ErrorCode } from '../protocol/types'
+import type { Difficulty, ErrorCode } from '../protocol/types'
 import type { StoredSession } from '../session/session'
 
 export const RegistrationTimeoutMs = 10000
 
 export type RegistrationInput =
   | { type: 'create_room'; display_name: string }
+  | {
+      type: 'create_practice_room'
+      display_name: string
+      difficulty: Difficulty
+    }
   | { type: 'join_room'; room_code: string; display_name: string }
 export type RegistrationFailure = ErrorCode | 'network'
 export type RegistrationOutcome =
@@ -62,6 +69,12 @@ const knownErrorCodes: ReadonlySet<string> = new Set<ErrorCode>([
   ErrCommandIDConflict,
   ErrInternal,
 ])
+
+const registrationPaths: Record<RegistrationInput['type'], string> = {
+  [TypeCreateRoom]: '/api/rooms',
+  [TypeCreatePracticeRoom]: '/api/rooms/practice',
+  [TypeJoinRoom]: '/api/rooms/join',
+}
 
 const internalError: RegistrationOutcome = { ok: false, error: ErrInternal }
 const networkError: RegistrationOutcome = { ok: false, error: 'network' }
@@ -125,7 +138,7 @@ export function register(
   const send = options.fetch ?? globalThis.fetch.bind(globalThis)
   const timeoutMs = options.timeoutMs ?? RegistrationTimeoutMs
   const commandID = crypto.randomUUID()
-  const path = input.type === TypeCreateRoom ? '/api/rooms' : '/api/rooms/join'
+  const path = registrationPaths[input.type]
   const controller = new AbortController()
 
   const request = (async (): Promise<RegistrationOutcome> => {

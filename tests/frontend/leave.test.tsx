@@ -58,6 +58,15 @@ const everyone: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, i) => ({
   kind: "human",
   difficulty: null,
 }));
+const bot = (index: number): Member => ({
+  player_id: `player-${index}`,
+  display_name: `Bot ${index}`,
+  ready: true,
+  connected: false,
+  kind: "bot",
+  difficulty: "easy",
+});
+const practiceMembers = [everyone[0], bot(1), bot(2), bot(3)];
 const gameState = (complete: boolean): GameState => ({
   game_id: "game-1",
   game_revision: 9,
@@ -211,7 +220,7 @@ describe("leaving from the game board", () => {
     expect(headerLeave().disabled).toBe(true);
   });
 
-  it("stays unavailable until a rejected leave is answered, then shows the stale-table text", () => {
+  it("stays unavailable until a rejected leave is answered, then shows the server-failure text", () => {
     const t = mount(room(3, gameState(false)));
     click(headerLeave());
     click(button("Leave"));
@@ -219,16 +228,43 @@ describe("leaving from the game board", () => {
 
     t.result(t.leaves()[0].command_id, {
       status: "rejected",
-      error: { code: "stale_room_revision", message: "stale" },
+      error: { code: "internal_error", message: "boom" },
       game_id: "game-1",
       game_revision: 9,
     });
 
-    screen.getByText(
-      "The table changed before that went through. Check it and try again.",
-    );
+    screen.getByText("The server couldn't process that. Try again.");
     expect(headerLeave().disabled).toBe(false);
     expect(t.onMembershipEnded).not.toHaveBeenCalled();
+  });
+
+  // The confirmation names what the leave does to the others, so it follows
+  // who the others are: with only bots left the room is deleted, not left open.
+  it.each([
+    [
+      "only bots remain, mid-game",
+      false,
+      practiceMembers,
+      "Leave room ABCDEF? This ends the practice game.",
+    ],
+    [
+      "only bots remain, at game over",
+      true,
+      practiceMembers,
+      "Leave room ABCDEF? This closes the room.",
+    ],
+    [
+      "a human remains beside the bots",
+      false,
+      [...everyone.slice(0, 2), bot(2), bot(3)],
+      "Leave room ABCDEF? The game will end for everyone.",
+    ],
+  ])("%s", (_case, complete, members, question) => {
+    mount(room(3, gameState(complete), members));
+
+    click(headerLeave());
+
+    screen.getByText(question);
   });
 });
 

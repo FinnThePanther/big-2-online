@@ -10,6 +10,7 @@ export const CloseUnsupportedVersion = 4002
 export const CloseInvalidSession = 4003
 
 export const TypeCreateRoom = 'create_room'
+export const TypeCreatePracticeRoom = 'create_practice_room'
 export const TypeJoinRoom = 'join_room'
 export const TypeAuthenticate = 'authenticate'
 export const TypeSetReady = 'set_ready'
@@ -157,7 +158,13 @@ export interface JoinRoomRequest extends Command {
   room_code: string
   display_name: string
 }
-export type RegistrationRequest = CreateRoomRequest | JoinRoomRequest
+export interface CreatePracticeRoomRequest extends Command {
+  type: typeof TypeCreatePracticeRoom
+  display_name: string
+  difficulty: Difficulty
+}
+export type RegistrationRequest =
+  CreateRoomRequest | CreatePracticeRoomRequest | JoinRoomRequest
 export interface AuthenticateCommand extends Command {
   type: typeof TypeAuthenticate
   session_token: string

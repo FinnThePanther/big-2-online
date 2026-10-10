@@ -212,7 +212,7 @@ type registration struct {
 
 // decodeRegistration applies decodeCommand's strictness and precedence to an
 // anonymous HTTP registration. route is the registration type the endpoint
-// accepts; the other registration type is a malformed message, while any other
+// accepts; another registration type is a malformed message, while any other
 // type is an unknown command. Display-name rules belong to the room manager.
 func decodeRegistration(raw []byte, route string) registration {
 	r := registration{code: protocol.ErrInvalidMessage}
@@ -243,6 +243,8 @@ func decodeRegistration(raw []byte, route string) registration {
 	case protocol.TypeCreateRoom:
 	case protocol.TypeJoinRoom:
 		keys = append(keys, "room_code")
+	case protocol.TypeCreatePracticeRoom:
+		keys = append(keys, "difficulty")
 	default:
 		r.code = protocol.ErrUnknownCommand
 		return r
@@ -252,6 +254,12 @@ func decodeRegistration(raw []byte, route string) registration {
 	}
 	if r.kind == protocol.TypeJoinRoom && !text(fields["room_code"], &r.roomCode) {
 		return r
+	}
+	if r.kind == protocol.TypeCreatePracticeRoom {
+		var difficulty string
+		if !text(fields["difficulty"], &difficulty) || difficulty != string(protocol.DifficultyEasy) {
+			return r
+		}
 	}
 	r.code = ""
 	return r

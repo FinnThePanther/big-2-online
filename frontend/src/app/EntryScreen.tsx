@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react'
+import DifficultyPicker from './DifficultyPicker'
 import { registrationMessage } from './flow'
 import { normalizeDisplayName, normalizeRoomCode } from '../registration/input'
 import { register } from '../registration/registration'
@@ -6,6 +7,8 @@ import type {
   RegistrationInput,
   RegistrationOutcome,
 } from '../registration/registration'
+import { difficulties } from '../protocol/types'
+import type { Difficulty } from '../protocol/types'
 import type { StoredSession } from '../session/session'
 
 interface EntryScreenProps {
@@ -24,6 +27,7 @@ export default function EntryScreen({
 }: EntryScreenProps) {
   const [name, setName] = useState('')
   const [code, setCode] = useState(initialRoomCode)
+  const [difficulty, setDifficulty] = useState<Difficulty>(difficulties[0])
   const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [alertText, setAlertText] = useState<string | null>(null)
@@ -31,7 +35,9 @@ export default function EntryScreen({
   const nameErrorId = useId()
   const codeErrorId = useId()
 
-  async function submit(action: 'create_room' | 'join_room') {
+  async function submit(
+    action: 'create_room' | 'join_room' | 'create_practice_room',
+  ) {
     if (inFlight.current) {
       return
     }
@@ -53,7 +59,13 @@ export default function EntryScreen({
     const input: RegistrationInput =
       action === 'create_room'
         ? { type: 'create_room', display_name: displayName }
-        : { type: 'join_room', room_code: roomCode, display_name: displayName }
+        : action === 'create_practice_room'
+          ? { type: action, display_name: displayName, difficulty }
+          : {
+              type: 'join_room',
+              room_code: roomCode,
+              display_name: displayName,
+            }
     inFlight.current = true
     setPending(true)
     let outcome: RegistrationOutcome
@@ -79,7 +91,7 @@ export default function EntryScreen({
 
   return (
     <form className="panel" noValidate>
-      <fieldset disabled={pending} className="form-fields">
+      <fieldset className="form-fields">
         <legend>Create or join a room</legend>
         <label className="field">
           Display name
@@ -87,6 +99,7 @@ export default function EntryScreen({
             type="text"
             value={name}
             autoComplete="nickname"
+            disabled={pending}
             aria-invalid={fieldErrors.name !== undefined}
             aria-describedby={
               fieldErrors.name !== undefined ? nameErrorId : undefined
@@ -106,6 +119,7 @@ export default function EntryScreen({
             value={code}
             autoCapitalize="characters"
             autoComplete="off"
+            disabled={pending}
             spellCheck={false}
             aria-invalid={fieldErrors.code !== undefined}
             aria-describedby={
@@ -120,13 +134,38 @@ export default function EntryScreen({
           </p>
         )}
         <div className="actions">
-          <button type="button" onClick={() => void submit('create_room')}>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => void submit('create_room')}
+          >
             Create room
           </button>
-          <button type="button" onClick={() => void submit('join_room')}>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => void submit('join_room')}
+          >
             Join room
           </button>
         </div>
+        <fieldset className="practice">
+          <legend>Practice</legend>
+          <DifficultyPicker
+            value={difficulty}
+            onChange={setDifficulty}
+            disabled={pending}
+          />
+          <div className="actions">
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => void submit('create_practice_room')}
+            >
+              Play vs bots
+            </button>
+          </div>
+        </fieldset>
       </fieldset>
       {pending && <p className="note">Working…</p>}
       {alertText !== null && (

@@ -9,20 +9,25 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"big2online/backend/internal/cards"
 	"big2online/backend/internal/httpapi"
 	"big2online/backend/internal/live"
+	"big2online/backend/internal/protocol"
 	"big2online/backend/internal/rooms"
 	"github.com/gorilla/websocket"
 )
 
 const (
-	createID = "11111111-1111-4111-8111-111111111111"
-	joinID   = "22222222-2222-4222-8222-222222222222"
-	wsBudget = 2 * time.Second
+	createID   = "11111111-1111-4111-8111-111111111111"
+	joinID     = "22222222-2222-4222-8222-222222222222"
+	practiceID = "33333333-3333-4333-8333-333333333333"
+	wsBudget   = 2 * time.Second
 )
 
 func must(t *testing.T, err error) {
@@ -222,6 +227,12 @@ func readSocket(t *testing.T, conn *websocket.Conn) (string, rooms.Snapshot, []b
 
 func authenticate(t *testing.T, conn *websocket.Conn, token string) rooms.Snapshot {
 	t.Helper()
+	state, _ := authenticateRaw(t, conn, token)
+	return state
+}
+
+func authenticateRaw(t *testing.T, conn *websocket.Conn, token string) (rooms.Snapshot, []byte) {
+	t.Helper()
 	encoded, err := json.Marshal(token)
 	must(t, err)
 	must(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"version":2,"type":"authenticate","command_id":"`+createID+`","session_token":`+string(encoded)+`}`)))
@@ -232,7 +243,7 @@ func authenticate(t *testing.T, conn *websocket.Conn, token string) rooms.Snapsh
 	if kind != "state_snapshot" {
 		t.Fatalf("authenticate follow-up = %s, want state_snapshot", raw)
 	}
-	return state
+	return state, raw
 }
 
 func TestCreateRoomRegistersUnreadyHostWhoseTokenAuthenticates(t *testing.T) {
@@ -255,6 +266,56 @@ func TestCreateRoomRegistersUnreadyHostWhoseTokenAuthenticates(t *testing.T) {
 	state := authenticate(t, dialSocket(t, server), session.token)
 	if state.Code != session.roomCode || len(state.Members) != 1 || state.Members[0].ID != session.playerID {
 		t.Fatalf("token authenticated into a different room or member: %+v", state)
+	}
+}
+
+// DEV-124 AC1, AC2, AC5: the practice route answers like create_room, and the
+// token it returns authenticates into a normal room whose game is already
+// dealt, with the host in seat 0 and three Easy bots. Registration itself
+// schedules no bot move; authenticating does, because a bot holds the 3 of
+// diamonds in this deal.
+func TestCreatePracticeRoomReturnsASessionIntoAStartedGameWithThreeBots(t *testing.T) {
+	deck := make([]cards.Card, 52)
+	for i, c := range cards.NewDeck() {
+		deck[(i+1)%52] = c // seat 1, a bot, is dealt the 3 of diamonds
+	}
+	var scheduled atomic.Int64
+	server, manager := registrationServer(t,
+		rooms.Options{NewDeck: func() ([]cards.Card, error) { return slices.Clone(deck), nil }},
+		live.Options{AfterFunc: func(time.Duration, func()) func() bool {
+			scheduled.Add(1)
+			return func() bool { return true }
+		}})
+
+	body := `{"version":2,"type":"create_practice_room","command_id":"` + practiceID + `","display_name":"  Åda 🐾 ","difficulty":"easy"}`
+	response, raw := post(t, server, registrationRequest{path: "/rooms/practice", body: body})
+	session := requireCreated(t, response, raw, practiceID)
+	if scheduled.Load() != 0 {
+		t.Fatalf("registration scheduled %d bot moves, want none before a human connects", scheduled.Load())
+	}
+
+	_, snapshot := authenticateRaw(t, dialSocket(t, server), session.token)
+	var event protocol.StateEvent
+	must(t, json.Unmarshal(snapshot, &event))
+	state := event.State
+	if state.RoomCode != session.roomCode || state.SelfPlayerID != session.playerID || state.HostID != session.playerID ||
+		!state.Started || state.Game == nil || state.Game.GameRevision != 1 || state.Game.Seat != 0 || len(state.Members) != 4 || state.Rules.AllowTriplets {
+		t.Fatalf("snapshot = %s, want a started game at revision 1 hosted by the caller in seat 0 with default rules", snapshot)
+	}
+	if human := state.Members[0]; human.PlayerID != session.playerID || human.DisplayName != "Åda 🐾" || human.Kind != protocol.KindHuman || human.Ready {
+		t.Fatalf("seat 0 = %+v, want the unready human with the trimmed name", human)
+	}
+	for seat, name := range []string{"Bot Ace", "Bot King", "Bot Queen"} {
+		bot := state.Members[seat+1]
+		if bot.DisplayName != name || bot.Kind != protocol.KindBot || !bot.Ready || bot.Difficulty == nil || *bot.Difficulty != protocol.DifficultyEasy {
+			t.Fatalf("seat %d = %+v, want ready Easy %s", seat+1, bot, name)
+		}
+	}
+	if scheduled.Load() != 1 {
+		t.Fatalf("authenticate scheduled %d bot moves, want the opening bot's one", scheduled.Load())
+	}
+	if room := lookup(t, manager, session.roomCode); !room.Started || room.GameRevision != 1 {
+		t.Fatalf("room = %+v, want the game untouched until the move fires", room)
 	}
 }
 
@@ -351,6 +412,9 @@ func TestRegistrationRejectionsUseResultShapeAndCreateNoMembership(t *testing.T)
 		return `{"version":2,"type":"join_room","command_id":"` + joinID + `","room_code":"` + code + `"` + fields + `}`
 	}
 	validJoin := join(open.Identity.RoomCode, `,"display_name":"Late"`)
+	practice := func(fields string) string {
+		return `{"version":2,"type":"create_practice_room","command_id":"` + practiceID + `"` + fields + `}`
+	}
 	const bad, notFound = http.StatusBadRequest, http.StatusNotFound
 	cases := []rejectionCase{
 		{name: "unknown room", path: "/rooms/join", body: join("ZZZZZZ", `,"display_name":"Late"`), status: notFound, code: "room_not_found", commandID: ptr(joinID)},
@@ -372,6 +436,12 @@ func TestRegistrationRejectionsUseResultShapeAndCreateNoMembership(t *testing.T)
 		{name: "websocket-only type", path: "/rooms", body: `{"version":2,"type":"authenticate","command_id":"` + createID + `","session_token":"x"}`, status: bad, code: "unknown_command", commandID: ptr(createID)},
 		{name: "create_room posted to join route", path: "/rooms/join", body: create(`,"display_name":"Late"`), status: bad, code: "invalid_message", commandID: ptr(createID)},
 		{name: "join_room posted to create route", path: "/rooms", body: validJoin, status: bad, code: "invalid_message", commandID: ptr(joinID)},
+		// The practice route accepts only the string "easy"; anything else is a shape error.
+		{name: "practice difficulty medium", path: "/rooms/practice", body: practice(`,"display_name":"Late","difficulty":"medium"`), status: bad, code: "invalid_message", commandID: ptr(practiceID)},
+		{name: "practice difficulty number", path: "/rooms/practice", body: practice(`,"display_name":"Late","difficulty":1`), status: bad, code: "invalid_message", commandID: ptr(practiceID)},
+		{name: "practice difficulty missing", path: "/rooms/practice", body: practice(`,"display_name":"Late"`), status: bad, code: "invalid_message", commandID: ptr(practiceID)},
+		{name: "create_practice_room posted to create route", path: "/rooms", body: practice(`,"display_name":"Late","difficulty":"easy"`), status: bad, code: "invalid_message", commandID: ptr(practiceID)},
+		{name: "create_room posted to practice route", path: "/rooms/practice", body: create(`,"display_name":"Late"`), status: bad, code: "invalid_message", commandID: ptr(createID)},
 		{name: "duplicate key", path: "/rooms", body: create(`,"display_name":"A","display_name":"B"`), status: bad, code: "invalid_message", unchecked: true},
 		{name: "invalid UTF-8", path: "/rooms", body: create(`,"display_name":"` + "\xff" + `"`), status: bad, code: "invalid_message", unchecked: true},
 		{name: "trailing data", path: "/rooms", body: create(`,"display_name":"Late"`) + ` {}`, status: bad, code: "invalid_message", unchecked: true},
@@ -423,13 +493,16 @@ func TestRegistrationRejectionsUseResultShapeAndCreateNoMembership(t *testing.T)
 
 func TestRegistrationInternalFailureIsGenericAndCorrelated(t *testing.T) {
 	server, _ := registrationServer(t, rooms.Options{GenerateToken: func() (string, error) { return "", errors.New("entropy device /dev/secret-failure") }}, live.Options{})
-	body := `{"version":2,"type":"create_room","command_id":"` + createID + `","display_name":"Ada"}`
-	response, raw := post(t, server, registrationRequest{path: "/rooms", body: body})
-	id := createID
-	requireRejected(t, response, raw, http.StatusInternalServerError, "internal_error", &id, true)
-	for _, leaked := range []string{"secret-failure", "generation failed"} {
-		if strings.Contains(string(raw), leaked) {
-			t.Fatalf("internal_error disclosed raw internal error text %q: %s", leaked, raw)
+	for _, tc := range []struct{ path, id, body string }{
+		{"/rooms", createID, `{"version":2,"type":"create_room","command_id":"` + createID + `","display_name":"Ada"}`},
+		{"/rooms/practice", practiceID, `{"version":2,"type":"create_practice_room","command_id":"` + practiceID + `","display_name":"Ada","difficulty":"easy"}`},
+	} {
+		response, raw := post(t, server, registrationRequest{path: tc.path, body: tc.body})
+		requireRejected(t, response, raw, http.StatusInternalServerError, "internal_error", &tc.id, true)
+		for _, leaked := range []string{"secret-failure", "generation failed"} {
+			if strings.Contains(string(raw), leaked) {
+				t.Fatalf("POST %s internal_error disclosed raw internal error text %q: %s", tc.path, leaked, raw)
+			}
 		}
 	}
 }
@@ -467,7 +540,7 @@ func TestRegistrationAppliesWebSocketOriginPolicyBeforeDecoding(t *testing.T) {
 			}
 			// Rejected before the body or Content-Type is examined: a body that
 			// would otherwise be 400 still yields 403, on both routes.
-			for _, path := range []string{"/rooms", "/rooms/join"} {
+			for _, path := range []string{"/rooms", "/rooms/join", "/rooms/practice"} {
 				response, raw = post(t, server, registrationRequest{path: path, body: "{", contentType: "text/plain", origin: tc.origin})
 				if response.StatusCode != http.StatusForbidden {
 					t.Errorf("POST %s with undecodable body status = %d, want 403: %s", path, response.StatusCode, raw)

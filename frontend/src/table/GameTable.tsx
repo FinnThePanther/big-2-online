@@ -133,6 +133,16 @@ export default function GameTable({
     }
   }, [confirmingLeave])
   const roomCode = client.getSnapshot().room?.room_code
+  // Alone with bots, leaving deletes the room; no one is left to go anywhere.
+  const practice =
+    members.filter((member) => member.kind !== 'bot').length === 1
+  const leaveConsequence = practice
+    ? game.complete
+      ? 'This closes the room.'
+      : 'This ends the practice game.'
+    : game.complete
+      ? 'The others will go back to the lobby.'
+      : 'The game will end for everyone.'
   const { canPlay, canPass } = actionAvailability(
     game,
     selectedCards.length,
@@ -252,11 +262,7 @@ export default function GameTable({
                 id={leaveQuestionId}
                 className="action-feedback leave-question"
               >
-                {`Leave room ${roomCode}? ${
-                  game.complete
-                    ? 'The others will go back to the lobby.'
-                    : 'The game will end for everyone.'
-                }`}
+                {`Leave room ${roomCode}? ${leaveConsequence}`}
               </p>
             ) : (
               <p

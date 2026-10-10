@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useState } from 'react'
+import DifficultyPicker from './DifficultyPicker'
 import { commandReducer, initialCommandState, lobbyView } from './lobby'
 import type { GameClient, OutgoingCommand } from '../net/client'
 import {
@@ -62,36 +63,11 @@ export default function LobbyPanel({
     <div className="panel">
       <h3>{view.heading}</h3>
       {view.canAddBot && (
-        <fieldset className="bot-picker">
-          <legend>Bot difficulty</legend>
-          {difficulties.map((option) => (
-            <button
-              key={option}
-              type="button"
-              className="secondary toggle"
-              aria-pressed={option === difficulty}
-              disabled={locked}
-              onClick={() => setDifficulty(option)}
-            >
-              {option === difficulty && (
-                <svg
-                  viewBox="0 0 12 12"
-                  width="12"
-                  height="12"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M2.5 6.5 5 9l4.5-6"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.75"
-                  />
-                </svg>
-              )}
-              {difficultyLabels[option]}
-            </button>
-          ))}
-        </fieldset>
+        <DifficultyPicker
+          value={difficulty}
+          onChange={setDifficulty}
+          disabled={locked}
+        />
       )}
       <ul className="members">
         {view.rows.map((row, index) =>
