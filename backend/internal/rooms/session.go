@@ -70,7 +70,7 @@ func (m *Manager) CreatePracticeSession(displayName string, difficulty Difficult
 	if err != nil {
 		return Session{}, err
 	}
-	if difficulty != Easy {
+	if difficulty != Easy && difficulty != Medium {
 		return Session{}, ErrInvalidCommand
 	}
 	token, digest, err := m.availableToken()

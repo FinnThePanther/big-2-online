@@ -235,7 +235,7 @@ func (r *room) commandPrecondition(playerID string, command Command, current Com
 			if len(r.members) == 4 {
 				return ErrRoomFull
 			}
-			if command.Difficulty != Easy {
+			if command.Difficulty != Easy && command.Difficulty != Medium {
 				return ErrInvalidCommand
 			}
 		}

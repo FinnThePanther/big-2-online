@@ -59,7 +59,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, route string) 
 	case protocol.TypeCreatePracticeRoom:
 		// No bot move is scheduled: no human is connected yet, and the first
 		// authenticate schedules a waiting bot.
-		session, err = s.manager.CreatePracticeSession(request.displayName, rooms.Easy)
+		session, err = s.manager.CreatePracticeSession(request.displayName, request.difficulty)
 	default:
 		session, err = s.joinSession(request.roomCode, request.displayName)
 	}

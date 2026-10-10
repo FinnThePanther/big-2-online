@@ -96,7 +96,9 @@ func decodeCommand(raw []byte, authenticated bool) command {
 		if c.kind == protocol.TypeAddBot {
 			keys = append(keys, "difficulty")
 			var difficulty string
-			valid = valid && text(fields["difficulty"], &difficulty) && difficulty == string(protocol.DifficultyEasy)
+			valid = valid && text(fields["difficulty"], &difficulty)
+			_, known := roomDifficulties[protocol.Difficulty(difficulty)]
+			valid = valid && known
 		} else {
 			keys = append(keys, "player_id")
 			var target string
@@ -141,6 +143,7 @@ func decodeCommand(raw []byte, authenticated bool) command {
 			Rules        protocol.Rules  `json:"rules"`
 			Cards        []protocol.Card `json:"cards"`
 			PlayerID     string          `json:"player_id"`
+			Difficulty   string          `json:"difficulty"`
 		}
 		if json.Unmarshal(raw, &payload) != nil {
 			c.code = protocol.ErrInvalidMessage
@@ -168,7 +171,7 @@ func decodeCommand(raw []byte, authenticated bool) command {
 		case protocol.TypeRequestRematch:
 			c.mutation.Kind = rooms.RequestRematch
 		case protocol.TypeAddBot:
-			c.mutation.Kind, c.mutation.Difficulty = rooms.AddBot, rooms.Easy
+			c.mutation.Kind, c.mutation.Difficulty = rooms.AddBot, roomDifficulties[protocol.Difficulty(payload.Difficulty)]
 		case protocol.TypeRemoveBot:
 			c.mutation.Kind, c.mutation.TargetID = rooms.RemoveBot, payload.PlayerID
 		}
@@ -207,7 +210,14 @@ type registration struct {
 	id          *string
 	roomCode    string
 	displayName string
+	difficulty  rooms.Difficulty
 	code        protocol.ErrorCode
+}
+
+// roomDifficulties maps each difficulty the wire accepts to its room value.
+var roomDifficulties = map[protocol.Difficulty]rooms.Difficulty{
+	protocol.DifficultyEasy:   rooms.Easy,
+	protocol.DifficultyMedium: rooms.Medium,
 }
 
 // decodeRegistration applies decodeCommand's strictness and precedence to an
@@ -257,7 +267,11 @@ func decodeRegistration(raw []byte, route string) registration {
 	}
 	if r.kind == protocol.TypeCreatePracticeRoom {
 		var difficulty string
-		if !text(fields["difficulty"], &difficulty) || difficulty != string(protocol.DifficultyEasy) {
+		if !text(fields["difficulty"], &difficulty) {
+			return r
+		}
+		var known bool
+		if r.difficulty, known = roomDifficulties[protocol.Difficulty(difficulty)]; !known {
 			return r
 		}
 	}

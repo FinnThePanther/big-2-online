@@ -156,7 +156,8 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 		}, RoomRevision: 2}
 	withBot := lobby
 	withBot.Members = append(append(protocol.List[protocol.Member](nil), lobby.Members...),
-		protocol.Member{PlayerID: "player-c", DisplayName: "Bot Ace", Ready: true, Kind: protocol.KindBot, Difficulty: pointer(protocol.DifficultyEasy)})
+		protocol.Member{PlayerID: "player-c", DisplayName: "Bot Ace", Ready: true, Kind: protocol.KindBot, Difficulty: pointer(protocol.DifficultyEasy)},
+		protocol.Member{PlayerID: "player-d", DisplayName: "Bot King", Ready: true, Kind: protocol.KindBot, Difficulty: pointer(protocol.DifficultyMedium)})
 	withBot.RoomRevision = 3
 	// An intentionally unsorted 13-card own hand protects preservation of order.
 	own := protocol.List[protocol.Card]{
@@ -209,7 +210,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 	}{
 		{"registration_requests", "create_room", protocol.CreateRoomRequest{Command: command(protocol.TypeCreateRoom), DisplayName: "Åda 🐾"}, nil},
 		{"registration_requests", "join_room", protocol.JoinRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeJoinRoom), CommandID: joinCommandID}, RoomCode: "ABCDEF", DisplayName: "Åda 🐾"}, nil},
-		{"registration_requests", "create_practice_room", protocol.CreatePracticeRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeCreatePracticeRoom), CommandID: practiceCommandID}, DisplayName: "Åda 🐾", Difficulty: protocol.DifficultyEasy}, nil},
+		{"registration_requests", "create_practice_room", protocol.CreatePracticeRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeCreatePracticeRoom), CommandID: practiceCommandID}, DisplayName: "Åda 🐾", Difficulty: protocol.DifficultyMedium}, nil},
 		{"commands", "authenticate", protocol.AuthenticateCommand{Command: command(protocol.TypeAuthenticate), SessionToken: sessionToken}, nil},
 		{"commands", "set_ready", protocol.SetReadyCommand{RoomMutationCommand: roomCommand(protocol.TypeSetReady), Ready: false}, nil},
 		{"commands", "set_rules", protocol.SetRulesCommand{RoomMutationCommand: roomCommand(protocol.TypeSetRules), Rules: protocol.Rules{AllowTriplets: true}}, nil},
@@ -222,7 +223,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 			protocol.Command
 			GameID string `json:"game_id"`
 		}{command(protocol.TypeRequestRematch), "game-opaque-a"}, nil},
-		{"commands", "add_bot", protocol.AddBotCommand{RoomMutationCommand: roomCommand(protocol.TypeAddBot), Difficulty: protocol.DifficultyEasy}, nil},
+		{"commands", "add_bot", protocol.AddBotCommand{RoomMutationCommand: roomCommand(protocol.TypeAddBot), Difficulty: protocol.DifficultyMedium}, nil},
 		{"commands", "remove_bot", protocol.RemoveBotCommand{RoomMutationCommand: roomCommand(protocol.TypeRemoveBot), PlayerID: "player-c"}, nil},
 		{"commands", "sync_state", protocol.SyncStateCommand(command(protocol.TypeSyncState)), nil},
 		{"commands", "heartbeat", protocol.Heartbeat{Envelope: envelope(protocol.TypeHeartbeat), Payload: "7"}, nil},

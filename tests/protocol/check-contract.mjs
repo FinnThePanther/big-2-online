@@ -136,7 +136,7 @@ const negativeCases = [
   ],
   [
     "a bot can only be added at a difficulty the server supports",
-    { ...fixtures.commands.add_bot, difficulty: "medium" },
+    { ...fixtures.commands.add_bot, difficulty: "hard" },
     "AddBotCommand",
   ],
   [

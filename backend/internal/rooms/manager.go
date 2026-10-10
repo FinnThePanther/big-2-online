@@ -68,6 +68,7 @@ type Difficulty uint8
 const (
 	NoDifficulty Difficulty = iota
 	Easy
+	Medium
 )
 
 // botNames is the ordered pool a new bot draws its name from.
