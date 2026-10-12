@@ -32,6 +32,7 @@ const (
 	TypeRequestRematch     = "request_rematch"
 	TypeAddBot             = "add_bot"
 	TypeRemoveBot          = "remove_bot"
+	TypeReturnToLobby      = "return_to_lobby"
 	TypeSyncState          = "sync_state"
 	TypeHeartbeat          = "heartbeat"
 	TypeSessionCreated     = "session_created"
@@ -170,6 +171,11 @@ type RemoveBotCommand struct {
 }
 
 type RequestRematchCommand struct {
+	Command
+	GameID string `json:"game_id"`
+}
+
+type ReturnToLobbyCommand struct {
 	Command
 	GameID string `json:"game_id"`
 }

@@ -345,6 +345,11 @@ describe("departureNotice", () => {
     );
   const duringPlay =
     " left, so the game ended. Share the link to fill the seat.";
+  // Zed (player-0) hosts; the viewer is whoever the state says it is.
+  const viewedBy = (index: number, state: RoomState): RoomState => ({
+    ...state,
+    self_player_id: `player-${index}`,
+  });
 
   it.each([
     ["before a game started", room(everyone), lobbyWithout(1), null],
@@ -378,6 +383,24 @@ describe("departureNotice", () => {
       started(true),
       lobbyWithout(0, 1, 3),
       "Zed, Bob and Ann left the room.",
+    ],
+    [
+      "the host sent everyone back, seen by a guest",
+      viewedBy(1, started(true)),
+      viewedBy(1, lobbyWithout()),
+      "Zed sent everyone back to the lobby.",
+    ],
+    [
+      "the host sent everyone back, seen by the host",
+      viewedBy(0, started(true)),
+      viewedBy(0, lobbyWithout()),
+      null,
+    ],
+    [
+      "back in the lobby with nobody missing, but the game was unfinished",
+      viewedBy(1, started(false)),
+      viewedBy(1, lobbyWithout()),
+      null,
     ],
   ])("%s", (_case, previous, next, expected) => {
     expect(departureNotice(previous, next)).toBe(expected);

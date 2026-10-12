@@ -545,3 +545,155 @@ func TestExecuteLeaveAfterCompletionReturnsTheRoomToTheLobby(t *testing.T) {
 		}
 	}
 }
+
+// DEV-155 AC2, AC4: one precedence order, and a late return_to_lobby that lost
+// a race to a rematch names a game that no longer exists. Each step is the first
+// check that fires while every later check would also fail, and no rejection
+// may change the room.
+func TestExecuteReturnToLobbyRejectionPrecedence(t *testing.T) {
+	m := sessionManager()
+	sessions, claims := commandMembers(t, m, 4)
+	back := func(gameID string) rooms.Command { return rooms.Command{Kind: rooms.ReturnToLobby, GameID: gameID} }
+	const host, guest = 0, 1
+
+	executeRejected(t, m, claims[guest], back("anything"), sessions, rooms.ErrGameNotStarted)
+	started := startGame(t, m, sessions, claims)
+	executeRejected(t, m, claims[guest], back("wrong"), sessions, rooms.ErrGameMismatch)
+	executeRejected(t, m, claims[guest], back(started.GameID), sessions, rooms.ErrGameNotComplete)
+	executeRejected(t, m, claims[host], back(started.GameID), sessions, rooms.ErrGameNotComplete)
+	playToCompletion(t, m, sessions, claims, started.GameID)
+	executeRejected(t, m, claims[guest], back("wrong"), sessions, rooms.ErrGameMismatch)
+	executeRejected(t, m, claims[guest], back(started.GameID), sessions, rooms.ErrForbidden)
+
+	// All four rematch, so the finished game is replaced before the host's tap lands.
+	rematch := rooms.Command{Kind: rooms.RequestRematch, GameID: started.GameID}
+	for seat := range 3 {
+		executeChanged(t, m, claims[seat], rematch, sessions, true, 0)
+	}
+	next, err := m.Execute(claims[3], rematch)
+	must(t, err)
+	if next.GameID == started.GameID || next.GameID == "" {
+		t.Fatalf("fixture did not start a new game: %+v", next)
+	}
+	executeRejected(t, m, claims[host], back(started.GameID), sessions, rooms.ErrGameMismatch)
+	executeRejected(t, m, claims[host], back(next.GameID), sessions, rooms.ErrGameNotComplete)
+}
+
+// DEV-155 AC3, AC5, AC6: the host discards the finished game and the room is an
+// ordinary lobby with the same members in the same order. The full table has a
+// second human who asked for a rematch and then went offline, plus an Easy and
+// a Hard bot; the practice room has the host alone with three
+// bots. Bots have no session, so the shared executeChanged helpers do not apply.
+func TestExecuteReturnToLobbyKeepsTheTableAndClearsHumanReadiness(t *testing.T) {
+	type table struct {
+		m        *rooms.Manager
+		sessions []rooms.Session
+		claims   map[string]rooms.Connection
+	}
+	full := func(t *testing.T) table {
+		m := sessionManager()
+		host := createdSession(t, m)
+		hostClaim, _ := connected(t, m, host)
+		guest := joinedSession(t, m)
+		guestClaim, _ := connected(t, m, guest)
+		addBotOf(t, m, hostClaim, rooms.Easy)
+		addBotOf(t, m, hostClaim, rooms.Hard)
+		_, err := m.Execute(hostClaim, rooms.Command{Kind: rooms.SetRules, ExpectedRoomRevision: view(t, m).RoomRevision, Rules: combinations.Rules{AllowTriplets: true}})
+		must(t, err)
+		readyHumans(t, m)
+		_, err = m.Execute(hostClaim, rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision})
+		must(t, err)
+		return table{m, []rooms.Session{host, guest}, map[string]rooms.Connection{host.Identity.PlayerID: hostClaim, guest.Identity.PlayerID: guestClaim}}
+	}
+	practice := func(t *testing.T) table {
+		m := sessionManager()
+		host, err := m.CreatePracticeSession("Ada", rooms.Hard)
+		must(t, err)
+		hostClaim, _ := connected(t, m, host)
+		return table{m, []rooms.Session{host}, map[string]rooms.Connection{host.Identity.PlayerID: hostClaim}}
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T) table
+	}{{"a table with another human and bots", full}, {"a practice room", practice}} {
+		t.Run(tc.name, func(t *testing.T) {
+			tb := tc.setup(t)
+			m, hostClaim := tb.m, tb.claims[tb.sessions[0].Identity.PlayerID]
+			gameID := view(t, m).GameID
+
+			// Seat 0 leads each diamond and everyone else passes, as in
+			// playToCompletion; bots pass through ExecuteBot.
+			for rankIndex, rank := range ranks {
+				_, err := m.Execute(hostClaim, rooms.Command{Kind: rooms.Play, GameID: gameID, ExpectedGameRevision: view(t, m).GameRevision, Cards: []cards.Card{{Rank: rank, Suit: cards.Diamonds}}})
+				must(t, err)
+				if rankIndex == len(ranks)-1 {
+					break
+				}
+				for _, member := range view(t, m).Members[1:] {
+					pass := rooms.Command{Kind: rooms.Pass, GameID: gameID, ExpectedGameRevision: view(t, m).GameRevision}
+					if member.Kind == rooms.BotMember {
+						_, err = m.ExecuteBot(code, member.ID, pass)
+					} else {
+						_, err = m.Execute(tb.claims[member.ID], pass)
+					}
+					must(t, err)
+				}
+			}
+			// The guest, if any, asks for a rematch and goes offline. The host
+			// stays unready: with the bots ready, a host request would start the
+			// next game instead of leaving the finished one in place.
+			for _, s := range tb.sessions[1:] {
+				_, err := m.Execute(tb.claims[s.Identity.PlayerID], rooms.Command{Kind: rooms.RequestRematch, GameID: gameID})
+				must(t, err)
+				disconnect(t, m, tb.claims[s.Identity.PlayerID])
+			}
+			before := view(t, m)
+			if !before.Game.Complete || (len(tb.sessions) > 1 && !before.Members[1].Ready) {
+				t.Fatalf("fixture error: %+v", before)
+			}
+
+			cmd := rooms.Command{ID: historyID, Kind: rooms.ReturnToLobby, GameID: gameID}
+			result, err := m.Execute(hostClaim, cmd)
+			must(t, err)
+
+			got := view(t, m)
+			if got.Started || got.Game != nil || got.GameID != "" || got.GameRevision != 0 || !result.Changed || result.Left || result.GameID != "" || result.GameRevision != 0 {
+				t.Fatalf("return kept the discarded game: room %+v, result %+v", got, result)
+			}
+			if got.RoomRevision != before.RoomRevision+1 || result.RoomRevision != got.RoomRevision {
+				t.Fatalf("room revision = %d (result %d), want one step from %d", got.RoomRevision, result.RoomRevision, before.RoomRevision)
+			}
+			if got.HostID != before.HostID || got.Rules != before.Rules {
+				t.Fatalf("host/rules = %q/%+v, want %q/%+v", got.HostID, got.Rules, before.HostID, before.Rules)
+			}
+			want := slices.Clone(before.Members)
+			for i := range want {
+				want[i].Ready = want[i].Kind == rooms.BotMember
+			}
+			if !slices.Equal(got.Members, want) || len(botIDs(got)) == 0 {
+				t.Fatalf("members = %+v, want the same order, kind and connection with only bots ready: %+v", got.Members, want)
+			}
+			if len(result.Views) != len(got.Members) {
+				t.Fatalf("result has %d views for %d members", len(result.Views), len(got.Members))
+			}
+			for _, projection := range result.Views {
+				if projection.Started || projection.Game != nil || projection.GameID != "" {
+					t.Fatalf("recipient view still shows the game: %+v", projection)
+				}
+			}
+			for _, s := range tb.sessions {
+				restored(t, m, s)
+			}
+
+			// An ordinary lobby again: bots stayed ready, so humans readying up
+			// is all the next start needs, and the first outcome replays after it.
+			readyHumans(t, m)
+			_, err = m.Execute(hostClaim, rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision})
+			must(t, err)
+			if !view(t, m).Started || view(t, m).GameID == gameID {
+				t.Fatalf("the lobby did not start a new game: %+v", view(t, m))
+			}
+			retained(t, m, hostClaim, cmd, result, nil)
+		})
+	}
+}

@@ -82,6 +82,12 @@
       "command_id": "11111111-1111-4111-8111-111111111111",
       "game_id": "game-opaque-a"
     },
+    "return_to_lobby": {
+      "version": 2,
+      "type": "return_to_lobby",
+      "command_id": "11111111-1111-4111-8111-111111111111",
+      "game_id": "game-opaque-a"
+    },
     "sync_state": {
       "version": 2,
       "type": "sync_state",

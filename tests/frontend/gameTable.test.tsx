@@ -49,10 +49,10 @@ const game: GameState = {
 
 // Stands in for the network only. The snapshot room follows state events, as
 // the real client's does, and `emit` delivers an event to subscribers.
-function fakeClient(initial: GameState) {
+function fakeClient(initial: GameState, hostId = members[0].player_id) {
   let room: RoomState = {
     room_code: "ABCDEF",
-    host_id: members[0].player_id,
+    host_id: hostId,
     self_player_id: members[1].player_id,
     members,
     rules: initial.rules,
@@ -512,6 +512,87 @@ describe("GameTable rematch", () => {
     expect(button("Rematch").disabled).toBe(false);
     act(() => button("Rematch").click());
     expect(sent).toHaveLength(2);
+  });
+
+  // DEV-155 AC7. The local player is Bob (seat 1); the client snapshot names the host.
+  describe("Back to lobby", () => {
+    const bob = members[1].player_id;
+    const renderAs = (hostId: string, game: GameState, connected = true) => {
+      const fake = fakeClient(game, hostId);
+      const view = render(
+        <GameTable
+          game={game}
+          members={unready}
+          client={fake.client}
+          connected={connected}
+        />,
+      );
+      return {
+        ...fake,
+        rerender: (next: boolean) =>
+          view.rerender(
+            <GameTable
+              game={game}
+              members={unready}
+              client={fake.client}
+              connected={next}
+            />,
+          ),
+      };
+    };
+
+    it.each([
+      ["the host in a finished game", bob, done, true],
+      ["a non-host in a finished game", members[0].player_id, done, false],
+      ["the host in an unfinished game", bob, game, false],
+    ])("shows the button to %s: %s", (_case, hostId, shown, visible) => {
+      renderAs(hostId, shown);
+      expect(!!screen.queryByRole("button", { name: "Back to lobby" })).toBe(
+        visible,
+      );
+    });
+
+    it("sits before Rematch, sends return_to_lobby once without confirmation, and is disabled while anything is pending or offline", () => {
+      const { sent, emit, rerender } = renderAs(bob, done);
+      const back = button("Back to lobby");
+      expect(
+        back.compareDocumentPosition(button("Rematch")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(back.disabled).toBe(false);
+
+      act(() => {
+        back.click();
+        back.click();
+      });
+      expect(sent).toEqual([
+        { type: "return_to_lobby", game_id: done.game_id },
+      ]);
+      expect(back.disabled).toBe(true);
+
+      // A refusal ends the wait: the host can try again, with the usual wording.
+      emit({
+        version: 2,
+        type: "command_result",
+        command_id: "cmd-1",
+        status: "rejected",
+        error: { code: "game_mismatch", message: "server text", reason: null },
+        room_code: "ABCDEF",
+        room_revision: 3,
+        game_id: done.game_id,
+        game_revision: done.game_revision,
+      });
+      expect(screen.getByRole("alert").textContent).toContain(
+        "The table changed before that went through.",
+      );
+      expect(back.disabled).toBe(false);
+
+      // Another pending command, then no connection.
+      act(() => button("Rematch").click());
+      expect(back.disabled).toBe(true);
+      rerender(false);
+      expect(back.disabled).toBe(true);
+    });
   });
 
   it("tells the remaining players that a bot took a leaver's seat, in the alert line, until the table moves on", () => {

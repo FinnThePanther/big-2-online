@@ -94,9 +94,10 @@ export function lobbyView(room: RoomState): LobbyView {
   }
 }
 
-// What the lobby says after a started game falls back to the lobby: a started
-// room only returns to the lobby when members leave, so the notice names whoever
-// is missing from the new member list.
+// What the lobby says after a started game falls back to the lobby: either
+// members left, so the notice names whoever is missing from the new member
+// list, or the host sent a finished game's table back, which only the others
+// are told.
 export function departureNotice(
   previous: RoomState,
   next: RoomState,
@@ -109,7 +110,15 @@ export function departureNotice(
     .filter((member) => !remaining.has(member.player_id))
     .map((member) => member.display_name)
   if (names.length === 0) {
-    return null
+    if (!previous.game.complete || next.self_player_id === next.host_id) {
+      return null
+    }
+    const host = next.members.find(
+      (member) => member.player_id === next.host_id,
+    )
+    return host === undefined
+      ? null
+      : `${host.display_name} sent everyone back to the lobby.`
   }
   const list =
     names.length === 1

@@ -87,9 +87,10 @@ interface RoomViewProps {
 function RoomView({ client, session, onRetry, onStartOver }: RoomViewProps) {
   const snapshot = useSyncExternalStore(client.subscribe, client.getSnapshot)
 
-  // A started game only falls back to the lobby when members leave. The notice
-  // naming them is kept through later lobby updates and cleared by the next
-  // game. Compared during render so the lobby never shows without it.
+  // A started game only falls back to the lobby when members leave or the host
+  // sends a finished game back. The notice saying so is kept through later
+  // lobby updates and cleared by the next game. Compared during render so the
+  // lobby never shows without it.
   const [seen, setSeen] = useState<RoomState | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   if (snapshot.room !== null && snapshot.room !== seen) {

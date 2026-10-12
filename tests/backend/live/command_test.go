@@ -709,6 +709,61 @@ func TestRematchFromCompletionStartsFreshPrivateGameOnTheFourthReady(t *testing.
 	p.reject(t, 1, "request_rematch", `,"game_id":"`+finished+`"`, protocol.ErrGameMismatch, true)
 }
 
+// DEV-155 AC1-AC3, AC5: the host's return_to_lobby gets the private accepted
+// result first, then every connected human (the host too) gets exactly one
+// room_updated showing the lobby with the same members, rules and host. The
+// documented rejections reach the client as their wire codes, and a repeat of
+// the accepted command replays its outcome instead of reaching the lobby again.
+func TestReturnToLobbyAfterCompletionRoundTripsOnTheWire(t *testing.T) {
+	deck, hands, plays := winningDeck()
+	m := rooms.New(rooms.Options{NewDeck: func() ([]cards.Card, error) { return deck, nil }})
+	sessions := readySessions(t, m, 4)
+	p := connectCommands(t, m, sessions, serve(t, m, live.Options{}))
+	p.hands = hands
+	lobbyFields := func(state protocol.RoomState) string {
+		id, _ := json.Marshal(state.Game.GameID)
+		return `,"game_id":` + string(id)
+	}
+	p.mutate(t, 0, "start_game", roomFields(p.states[0].RoomRevision, ""), "game_started")
+	finished := lobbyFields(p.states[0])
+	p.reject(t, 0, "return_to_lobby", finished, protocol.ErrGameNotComplete, false)
+	p.reject(t, 0, "return_to_lobby", `,"game_id":"wrong"`, protocol.ErrGameMismatch, true)
+	for n, play := range plays {
+		encoded, err := json.Marshal(play)
+		must(t, err)
+		p.public = slices.Clone(play)
+		p.hands[0] = p.hands[0][len(play):]
+		kind := "state_updated"
+		if n == len(plays)-1 {
+			kind = "game_completed"
+		}
+		p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), kind)
+		for actor := 1; actor <= 3 && n < len(plays)-1; actor++ {
+			if actor == 3 {
+				p.public = nil
+			}
+			p.mutate(t, actor, "pass", gameFields(p.states[actor], ""), "state_updated")
+		}
+	}
+	p.reject(t, 1, "return_to_lobby", finished, protocol.ErrForbidden, false)
+
+	before := p.states[0]
+	raw, id, accepted := p.mutate(t, 0, "return_to_lobby", finished, "room_updated")
+	for i, state := range p.states {
+		if state.Started || state.Game != nil || state.HostID != before.HostID || state.Rules != before.Rules {
+			t.Fatalf("recipient %d did not get the lobby with the same host and rules: %+v", i, state)
+		}
+		for seat, member := range state.Members {
+			if member.PlayerID != before.Members[seat].PlayerID || member.Ready {
+				t.Fatalf("recipient %d member %d = %+v, want the same player, not ready", i, seat, member)
+			}
+		}
+	}
+	p.unchanged(t) // One room_updated each; nothing further for the host.
+	replayWire(t, p, 0, raw, id, accepted)
+	p.reject(t, 0, "return_to_lobby", finished, protocol.ErrGameNotStarted, false)
+}
+
 func TestDepartureResultPrecedesCloseAndRevokesWithoutCleanupRevision(t *testing.T) {
 	m, sessions := room(t, 3)
 	for _, s := range sessions {

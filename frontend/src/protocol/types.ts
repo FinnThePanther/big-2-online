@@ -22,6 +22,7 @@ export const TypePass = 'pass'
 export const TypeRequestRematch = 'request_rematch'
 export const TypeAddBot = 'add_bot'
 export const TypeRemoveBot = 'remove_bot'
+export const TypeReturnToLobby = 'return_to_lobby'
 export const TypeSyncState = 'sync_state'
 export const TypeHeartbeat = 'heartbeat'
 export const TypeSessionCreated = 'session_created'
@@ -197,6 +198,10 @@ export interface RequestRematchCommand extends Command {
   type: typeof TypeRequestRematch
   game_id: string
 }
+export interface ReturnToLobbyCommand extends Command {
+  type: typeof TypeReturnToLobby
+  game_id: string
+}
 export interface AddBotCommand extends RoomMutationCommand {
   type: typeof TypeAddBot
   difficulty: Difficulty
@@ -217,6 +222,7 @@ export type ClientCommand =
   | PlayCommand
   | PassCommand
   | RequestRematchCommand
+  | ReturnToLobbyCommand
   | AddBotCommand
   | RemoveBotCommand
   | SyncStateCommand

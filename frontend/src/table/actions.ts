@@ -6,7 +6,7 @@ import type {
   PlayRejectionReason,
 } from '../protocol/types'
 
-export type GameAction = 'play' | 'pass' | 'rematch' | 'leave'
+export type GameAction = 'play' | 'pass' | 'rematch' | 'lobby' | 'leave'
 export type FeedbackGroup =
   'not_allowed' | 'out_of_date' | 'not_sent' | 'seat_taken'
 

@@ -124,7 +124,7 @@ func decodeCommand(raw []byte, authenticated bool) command {
 				valid = valid && rank && suit
 			}
 		}
-	case protocol.TypeRequestRematch:
+	case protocol.TypeRequestRematch, protocol.TypeReturnToLobby:
 		keys = append(keys, "game_id")
 		var gameID string
 		valid = json.Unmarshal(fields["game_id"], &gameID) == nil && gameID != ""
@@ -170,6 +170,8 @@ func decodeCommand(raw []byte, authenticated bool) command {
 			c.mutation.Kind = rooms.Pass
 		case protocol.TypeRequestRematch:
 			c.mutation.Kind = rooms.RequestRematch
+		case protocol.TypeReturnToLobby:
+			c.mutation.Kind = rooms.ReturnToLobby
 		case protocol.TypeAddBot:
 			c.mutation.Kind, c.mutation.Difficulty = rooms.AddBot, roomDifficulties[protocol.Difficulty(payload.Difficulty)]
 		case protocol.TypeRemoveBot:
