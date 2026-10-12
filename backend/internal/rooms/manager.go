@@ -294,8 +294,10 @@ func (r *room) setRules(playerID string, rules combinations.Rules) error {
 
 // Leave removes a member, preserving survivor order and clearing human
 // readiness. The earliest remaining human becomes host; empty lobbies remain.
-// Leaving a started room also discards its game and returns it to the lobby.
-// A room left with bots but no humans is deleted.
+// Leaving an unfinished game with another human still in the room gives the
+// leaver's seat to a bot and keeps the game and readiness. Leaving a completed
+// game discards it and returns the room to the lobby. A room left with bots but
+// no humans is deleted.
 func (m *Manager) Leave(code, playerID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -308,14 +310,33 @@ func (m *Manager) leave(code, playerID string) error {
 		return err
 	}
 	wasConnected := r.anyConnected()
-	if err := r.leave(playerID); err != nil {
+	botID, nextPlayerID, err := m.seatBotID(r, playerID)
+	if err != nil {
+		return err
+	}
+	if err := r.leave(playerID, botID); err != nil {
 		return err
 	}
 	if wasConnected && !r.anyConnected() {
 		r.idleSince = m.options.Now()
 	}
 	m.release(r, r, playerID)
+	m.nextPlayerID = nextPlayerID
 	return nil
+}
+
+// seatBotID returns the ID for the bot that takes playerID's seat on leaving,
+// or "" when the leave takes no takeover: the room is a lobby, its game is
+// complete, or no other human would remain. It requires m.mu; the caller
+// commits the returned counter only when the departure succeeds.
+func (m *Manager) seatBotID(r *room, playerID string) (string, uint64, error) {
+	if r.state == nil || r.memberIndex(playerID) < 0 || !slices.ContainsFunc(r.members, func(member Member) bool { return member.Kind == HumanMember && member.ID != playerID }) {
+		return "", m.nextPlayerID, nil
+	}
+	if snapshot, err := r.state.Snapshot(); err != nil || snapshot.Complete {
+		return "", m.nextPlayerID, err
+	}
+	return m.playerID(m.nextPlayerID)
 }
 
 // release requires m.mu and runs once a departure commits. after is the room as
@@ -332,8 +353,10 @@ func (m *Manager) release(r, after *room, playerID string) {
 }
 
 // leave updates room state; the caller revokes ownership after success. A
-// started room's game is discarded in the same revision as the departure.
-func (r *room) leave(playerID string) error {
+// non-empty botID, from seatBotID, puts a bot in the leaver's seat and leaves
+// the game and every member's readiness alone. Otherwise a started room's game
+// is discarded in the same revision as the departure.
+func (r *room) leave(playerID, botID string) error {
 	index := r.memberIndex(playerID)
 	if index < 0 {
 		return fmt.Errorf("player is not a room member")
@@ -341,18 +364,49 @@ func (r *room) leave(playerID string) error {
 	if err := r.canChange(); err != nil {
 		return err
 	}
+	if botID != "" {
+		wasHost := playerID == r.hostID
+		difficulty := Easy
+		if i := slices.IndexFunc(r.members, func(member Member) bool { return member.Kind == BotMember }); i >= 0 {
+			difficulty = r.members[i].Difficulty
+		}
+		name, ok := r.freeBotName()
+		if !ok {
+			return fmt.Errorf("no free bot name")
+		}
+		r.members[index] = Member{ID: botID, DisplayName: name, Ready: true, Kind: BotMember, Difficulty: difficulty}
+		r.revision++
+		if wasHost {
+			r.hostID = r.firstHuman()
+		}
+		return nil
+	}
 	r.revision++
 	r.members = slices.Delete(r.members, index, index+1)
-	r.hostID = ""
-	for _, member := range r.members {
-		if member.Kind == HumanMember {
-			r.hostID = member.ID
-			break
-		}
-	}
+	r.hostID = r.firstHuman()
 	r.clearReady()
 	r.state, r.gameID, r.gameRevision = nil, "", 0
 	return nil
+}
+
+// firstHuman is the earliest human in member order, or "" if there is none.
+func (r *room) firstHuman() string {
+	for _, member := range r.members {
+		if member.Kind == HumanMember {
+			return member.ID
+		}
+	}
+	return ""
+}
+
+// freeBotName is the first pool name no bot in the room uses.
+func (r *room) freeBotName() (string, bool) {
+	for _, name := range botNames {
+		if !slices.ContainsFunc(r.members, func(member Member) bool { return member.Kind == BotMember && member.DisplayName == name }) {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // addBot appends a ready bot named from the pool. The caller supplies a unique ID.
@@ -360,15 +414,13 @@ func (r *room) addBot(id string, difficulty Difficulty) error {
 	if err := r.canChange(); err != nil {
 		return err
 	}
-	for _, name := range botNames {
-		taken := slices.ContainsFunc(r.members, func(member Member) bool { return member.Kind == BotMember && member.DisplayName == name })
-		if !taken {
-			r.members = append(r.members, Member{ID: id, DisplayName: name, Ready: true, Kind: BotMember, Difficulty: difficulty})
-			r.revision++
-			return nil
-		}
+	name, ok := r.freeBotName()
+	if !ok {
+		return fmt.Errorf("no free bot name")
 	}
-	return fmt.Errorf("no free bot name")
+	r.members = append(r.members, Member{ID: id, DisplayName: name, Ready: true, Kind: BotMember, Difficulty: difficulty})
+	r.revision++
+	return nil
 }
 
 // removeBot removes a bot, preserving survivor order and clearing human

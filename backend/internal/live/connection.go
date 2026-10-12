@@ -273,6 +273,9 @@ func (c *connection) mutateLocked(cmd command) {
 	if code == "" && result.Changed && !result.Replay && len(result.Views) > 0 && result.Views[0].Game != nil {
 		s.logGameLocked(kind, result)
 	}
+	if code == "" && result.Takeover != nil && !result.Replay {
+		s.log(slog.LevelInfo, "seat taken over", slog.String("room_code", result.RoomCode), slog.Int("seat", result.Takeover.Seat), slog.String("player_id", result.Takeover.PlayerID))
+	}
 	batch = s.fanOutLocked(batch, result, kind, c, recover)
 	s.scheduleLocked(batch)
 	if code == "" && result.Changed && !result.Replay {

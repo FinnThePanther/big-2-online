@@ -604,11 +604,12 @@ func TestDefaultBotDelayIsBetween800And1600Milliseconds(t *testing.T) {
 	}
 }
 
-// DEV-122 AC2, AC3: a human leaving during a bot's delay changes the game under
-// the pending move. The server tries to cancel it, and the callback that was
-// already running (stop reports false) applies nothing, sends nothing, and logs
-// no failure: the room is gone when the only human left, and back in the lobby
-// otherwise.
+// DEV-122 AC2, AC3 and DEV-129: a human leaving during a bot's delay changes the
+// game under the pending move. The server tries to cancel it, and the callback
+// that was already running (stop reports false) applies nothing, sends nothing,
+// and logs no failure. The room is gone when the only human left. Otherwise a
+// bot takes the seat, the game goes on unchanged, and the bot on turn gets a
+// replacement timer.
 func TestPendingBotMoveDoesNothingAfterAHumanLeaves(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -616,7 +617,7 @@ func TestPendingBotMoveDoesNothingAfterAHumanLeaves(t *testing.T) {
 		leaver       int
 	}{
 		{"last human, room deleted", 1, 3, 0},
-		{"one of two humans, back to the lobby", 2, 2, 1},
+		{"one of two humans, a bot takes the seat", 2, 2, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			timers := &fakeTimers{refuseStop: true}
@@ -634,13 +635,18 @@ func TestPendingBotMoveDoesNothingAfterAHumanLeaves(t *testing.T) {
 			closed(t, leaver, 1000)
 			br.p.clients[tc.leaver] = nil
 			waitFor(t, "the pending move to be cancelled", func() bool { return timers.stopCalls(0) > 0 })
-			var lobby protocol.RoomState
+			var takeover protocol.RoomState
 			if tc.humans > 1 {
-				lobby, _ = event(t, br.p.clients[0], "room_updated")
+				takeover, _ = event(t, br.p.clients[0], "room_updated")
 			}
 			before, beforeErr := br.m.Lookup(code)
 
 			timers.fire(0) // the timer had already expired, so stop could not catch it
+			// Refusing stop has served its purpose. Left on, cleanup could never stop the
+			// replacement move's timer, and Close would wait for a callback that never runs.
+			timers.mu.Lock()
+			timers.refuseStop = false
+			timers.mu.Unlock()
 
 			after, afterErr := br.m.Lookup(code)
 			if !errors.Is(afterErr, beforeErr) || !reflect.DeepEqual(after, before) {
@@ -650,14 +656,73 @@ func TestPendingBotMoveDoesNothingAfterAHumanLeaves(t *testing.T) {
 				if !errors.Is(afterErr, rooms.ErrRoomNotFound) {
 					t.Fatalf("lookup after the last human left error = %v, want ErrRoomNotFound", afterErr)
 				}
-			} else if got := syncState(t, br.p.clients[0]); got.Started || got.Game != nil || !reflect.DeepEqual(got, lobby) {
-				t.Fatalf("survivor state = %+v, want the unchanged lobby %+v", got, lobby)
+			} else if got := syncState(t, br.p.clients[0]); !got.Started || got.Game == nil || !reflect.DeepEqual(got, takeover) || timers.total() != 2 {
+				t.Fatalf("survivor state = %+v with %d timers, want the unchanged takeover state %+v and one replacement timer", got, timers.total(), takeover)
 			}
 			records := br.logs.records(t)
 			if len(botAccepted(records)) != 0 || len(where(records, func(r record) bool { return r["level"] == "ERROR" })) != 0 {
 				t.Fatalf("a dropped move logged a bot move or an error:\n%s", br.logs.String())
 			}
+			if taken := where(records, func(r record) bool { return r.msg() == "seat taken over" }); len(taken) != tc.humans-1 {
+				t.Fatalf("%d seat taken over lines, want one only when a bot took a seat:\n%s", len(taken), br.logs.String())
+			}
 		})
+	}
+}
+
+// DEV-129 AC5, AC13, AC14: a human leaving an unfinished game while another
+// human remains is answered with the private accepted result and close 1000, and
+// the other human gets exactly one room_updated that shows the same game with a
+// ready, disconnected Easy bot in the leaver's member slot. The leaver was on
+// turn, so one move is scheduled through the timer seam; when it fires the
+// other human sees one state_updated and no command_result. The server logs the
+// takeover once, with only the room code, the seat and the bot's ID.
+func TestMidGameLeaveHandsTheSeatToABotOnTheWire(t *testing.T) {
+	timers := &fakeTimers{}
+	br := newBotRoom(t, 2, 2, 1, live.Options{AfterFunc: timers.AfterFunc})
+	br.start(t)
+	if timers.total() != 0 {
+		t.Fatalf("%d timers after the start, want none while a human is on turn", timers.total())
+	}
+	before := br.p.states[0]
+	leaver := br.p.clients[1]
+	raw, id := intent("leave_room", roomFields(br.p.states[1].RoomRevision, ""))
+	send(t, leaver, raw)
+	r := intentResult(t, leaver, "accepted", "", id, br.sessions)
+	// The leaver's result keeps the departure shape: room context only, no game.
+	wantContext := br.p.states[1]
+	wantContext.RoomRevision++
+	wantContext.Game = nil
+	checkContext(t, r, wantContext)
+	closed(t, leaver, 1000)
+	br.p.clients[1] = nil
+
+	state, encoded := event(t, br.p.clients[0], "room_updated")
+	br.p.states[0] = state
+	if !state.Started || state.Game == nil || len(state.Members) != 4 {
+		t.Fatalf("room_updated = %+v, want the started game with four members", state)
+	}
+	privatePayload(t, encoded, append(slices.Clone([]protocol.Card(state.Game.Hand)), state.Game.CurrentPlay.Cards...), br.sessions)
+	bot := state.Members[1]
+	if state.RoomRevision != before.RoomRevision+1 || state.Game.GameID != before.Game.GameID || state.Game.GameRevision != before.Game.GameRevision {
+		t.Fatalf("room_updated = %+v, want the same game at one more room revision with four members", state)
+	}
+	if bot.Kind != protocol.KindBot || bot.PlayerID == br.sessions[1].Identity.PlayerID || !bot.Ready || bot.Connected || bot.Difficulty == nil || *bot.Difficulty != protocol.DifficultyEasy {
+		t.Fatalf("member 1 = %+v, want a new ready, disconnected Easy bot", bot)
+	}
+	if timers.total() != 1 {
+		t.Fatalf("%d timers after the takeover, want one for the bot on turn", timers.total())
+	}
+	timers.fire(0)
+	br.p.states[0] = br.next(t, br.p.clients[0], br.p.states[0])
+
+	taken := where(br.logs.records(t), func(r record) bool { return r.msg() == "seat taken over" })
+	if len(taken) != 1 {
+		t.Fatalf("%d seat taken over lines, want 1:\n%s", len(taken), br.logs.String())
+	}
+	line := taken[0]
+	if line["level"] != "INFO" || line.str(t, "room_code") != state.RoomCode || line.num(t, "seat") != 1 || line.str(t, "player_id") != bot.PlayerID || len(line) != 6 {
+		t.Fatalf("log line = %v, want INFO with exactly time, level, msg, room_code, seat 1 and the bot's player_id", line)
 	}
 }
 

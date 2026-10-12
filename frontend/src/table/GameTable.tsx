@@ -121,7 +121,11 @@ export default function GameTable({
 
   // Selection stays here, local to the view; the game client never sees it.
   const { selectedKeys, selectedCards, toggle } = useHandSelection(game)
-  const { pending, feedback, submit, handTap } = useGameActions(client, game)
+  const { pending, feedback, submit, handTap } = useGameActions(
+    client,
+    game,
+    members,
+  )
   const model = tableModel(game, members, pending?.action === 'rematch')
   // Leaving is confirmed inline, in place of the Play and Pass row.
   const [confirmingLeave, setConfirmingLeave] = useState(false)
@@ -142,7 +146,7 @@ export default function GameTable({
       : 'This ends the practice game.'
     : game.complete
       ? 'The others will go back to the lobby.'
-      : 'The game will end for everyone.'
+      : 'A bot will take your seat.'
   const { canPlay, canPass } = actionAvailability(
     game,
     selectedCards.length,
@@ -649,7 +653,7 @@ function Badge({
   )
 }
 
-// A distinct shape per group, so the three never rely on color or wording alone.
+// A distinct shape per group, so the four never rely on color or wording alone.
 const feedbackIcons: Record<FeedbackGroup, ReactNode> = {
   // Circled cross.
   not_allowed: (
@@ -679,6 +683,14 @@ const feedbackIcons: Record<FeedbackGroup, ReactNode> = {
         strokeWidth="2"
       />
       <path d="M1 1.5 11 11" stroke="currentColor" strokeWidth="1.5" />
+    </>
+  ),
+  // Circled "i": information, not a problem.
+  seat_taken: (
+    <>
+      <circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" />
+      <path d="M6 5.5v3" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="6" cy="3.75" r="0.9" fill="currentColor" />
     </>
   ),
 }

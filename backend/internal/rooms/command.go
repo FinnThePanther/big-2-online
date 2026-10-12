@@ -57,7 +57,15 @@ type CommandResult struct {
 	GameRevision int64
 	Changed      bool
 	Left         bool
-	Views        []PlayerView
+	// Takeover is set when a departure gave the leaver's seat to a bot.
+	Takeover *Takeover
+	Views    []PlayerView
+}
+
+// Takeover names the seat a bot took over and the bot's player ID.
+type Takeover struct {
+	Seat     int
+	PlayerID string
 }
 
 // Semantic command errors contain no credentials or internal failure details.
@@ -158,7 +166,9 @@ func (m *Manager) execute(r *room, actorID string, command Command) (CommandResu
 	case SetRules:
 		err = candidate.setRules(actorID, command.Rules)
 	case LeaveRoom:
-		err = candidate.leave(actorID)
+		if botID, nextPlayerID, err = m.seatBotID(r, actorID); err == nil {
+			err = candidate.leave(actorID, botID)
+		}
 	case StartGame:
 		err = m.start(&candidate)
 	case RequestRematch:
@@ -194,6 +204,9 @@ func (m *Manager) execute(r *room, actorID string, command Command) (CommandResu
 	result.Changed = true
 	result.Left = command.Kind == LeaveRoom
 	if result.Left {
+		if botID != "" {
+			result.Takeover = &Takeover{Seat: r.memberIndex(actorID), PlayerID: botID}
+		}
 		if wasConnected && !candidate.anyConnected() {
 			candidate.idleSince = m.options.Now()
 		}

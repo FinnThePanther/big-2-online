@@ -17,7 +17,12 @@ import (
 
 func addBot(t *testing.T, m *rooms.Manager, host rooms.Connection) rooms.CommandResult {
 	t.Helper()
-	got, err := m.Execute(host, rooms.Command{Kind: rooms.AddBot, ExpectedRoomRevision: view(t, m).RoomRevision, Difficulty: rooms.Easy})
+	return addBotOf(t, m, host, rooms.Easy)
+}
+
+func addBotOf(t *testing.T, m *rooms.Manager, host rooms.Connection, difficulty rooms.Difficulty) rooms.CommandResult {
+	t.Helper()
+	got, err := m.Execute(host, rooms.Command{Kind: rooms.AddBot, ExpectedRoomRevision: view(t, m).RoomRevision, Difficulty: difficulty})
 	must(t, err)
 	return got
 }
@@ -338,6 +343,238 @@ func TestLastHumanLeavingDeletesARoomThatStillHasBots(t *testing.T) {
 					t.Fatalf("leave result = %+v, want changed and left at revision %d", result, revision+1)
 				}
 			})
+		}
+	}
+}
+
+// takeoverRoom is a started game whose members are the host at seat 0, Bot King
+// (Hard) at seat 1, Bot Queen (Easy) at seat 2 and a second human at seat 3.
+// Bot Ace was added first and removed, so Bot Ace is the first free pool name,
+// the first bot in seat order is not the last one, and neither is Easy.
+// The fixed deck gives seat 0 the 3 of diamonds and so the opening turn.
+func takeoverRoom(t *testing.T) (*rooms.Manager, []rooms.Session, []rooms.Connection) {
+	t.Helper()
+	m := sessionManager()
+	host := createdSession(t, m)
+	hostClaim, _ := connected(t, m, host)
+	addBotOf(t, m, hostClaim, rooms.Easy)
+	addBotOf(t, m, hostClaim, rooms.Hard)
+	addBotOf(t, m, hostClaim, rooms.Easy)
+	removeBot(t, m, hostClaim, botIDs(view(t, m))[0])
+	guest := joinedSession(t, m)
+	guestClaim, _ := connected(t, m, guest)
+	readyHumans(t, m)
+	_, err := m.Execute(hostClaim, rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision})
+	must(t, err)
+	if got := view(t, m); !got.Started || !slices.Equal(memberNames(got), []string{"Player", "Bot King", "Bot Queen", "Player"}) || got.Game.Turn != 0 {
+		t.Fatalf("fixture error: %+v", got)
+	}
+	return m, []rooms.Session{host, guest}, []rooms.Connection{hostClaim, guestClaim}
+}
+
+// DEV-129 AC1-AC4, AC6, AC7 through every departure path: a human leaving an
+// unfinished game while another human remains is replaced in the same seat.
+// The host leaves from seat 0, which is also the seat on turn, so one case shows
+// the bot in the leaver's slot (not appended), the unchanged game and hand,
+// host succession, the first free pool name, the difficulty of the first bot in
+// seat order (not the last bot, and not the Easy default), a fresh bot ID that is
+// no session, the revoked leaver, and a bot that can play from the seat.
+func TestLeavingAStartedGameHandsTheSeatToABotInPlace(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		hasResult bool // only the leave_room command returns a CommandResult
+		leave     func(t *testing.T, m *rooms.Manager, s rooms.Session, claim rooms.Connection) rooms.CommandResult
+	}{
+		{"leave_room command with a stale room revision", true, func(t *testing.T, m *rooms.Manager, _ rooms.Session, claim rooms.Connection) rooms.CommandResult {
+			result, err := m.Execute(claim, rooms.Command{Kind: rooms.LeaveRoom, ExpectedRoomRevision: view(t, m).RoomRevision - 1})
+			must(t, err)
+			return result
+		}},
+		{"Manager.Leave", false, func(t *testing.T, m *rooms.Manager, s rooms.Session, _ rooms.Connection) rooms.CommandResult {
+			must(t, m.Leave(code, s.Identity.PlayerID))
+			return rooms.CommandResult{}
+		}},
+		{"LeaveSession", false, func(t *testing.T, m *rooms.Manager, s rooms.Session, _ rooms.Connection) rooms.CommandResult {
+			must(t, m.LeaveSession(s.Token))
+			return rooms.CommandResult{}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, sessions, claims := takeoverRoom(t)
+			before := view(t, m)
+			leaverView := sessionView(t, m, sessions[0].Token)
+
+			result := tc.leave(t, m, sessions[0], claims[0])
+
+			got := view(t, m)
+			if got.RoomRevision != before.RoomRevision+1 || !got.Started || got.GameID != before.GameID || got.GameRevision != before.GameRevision || !reflect.DeepEqual(got.Game, before.Game) {
+				t.Fatalf("after the leave: revision %d, started %v, game %q/%d, game changed %v; want one room revision and the same game",
+					got.RoomRevision, got.Started, got.GameID, got.GameRevision, !reflect.DeepEqual(got.Game, before.Game))
+			}
+			bot := got.Members[0]
+			want := rooms.Member{ID: bot.ID, DisplayName: "Bot Ace", Ready: true, Connected: false, Kind: rooms.BotMember, Difficulty: rooms.Hard}
+			if bot != want || bot.ID == "" || slices.ContainsFunc(before.Members, func(member rooms.Member) bool { return member.ID == bot.ID }) {
+				t.Fatalf("seat 0 = %+v, want %+v with a new ID", bot, want)
+			}
+			if !slices.Equal(got.Members[1:], before.Members[1:]) || got.HostID != sessions[1].Identity.PlayerID {
+				t.Fatalf("other seats or host changed: host %q, members %+v; want the guest as host and %+v", got.HostID, got.Members[1:], before.Members[1:])
+			}
+			invalidSession(t, m, sessions[0].Token)
+			invalidSession(t, m, bot.ID) // a bot ID is never a credential
+			if _, _, err := m.ConnectSession(sessions[0].Token); !errors.Is(err, rooms.ErrInvalidSession) {
+				t.Fatalf("connect with the leaver's token error = %v, want ErrInvalidSession", err)
+			}
+			if tc.hasResult {
+				if !result.Left || !result.Changed || result.RoomRevision != got.RoomRevision || len(result.Views) != 4 {
+					t.Fatalf("leave result = %+v, want changed and left with a view per member", result)
+				}
+				if v := result.Views[0]; v.SelfPlayerID != bot.ID || !reflect.DeepEqual(v.Game.Hand, leaverView.Game.Hand) || v.Game.Seat != 0 || v.Game.Turn != 0 {
+					t.Fatalf("bot's view = %+v, want the leaver's hand and turn at seat 0", v)
+				}
+			}
+
+			played, err := m.ExecuteBot(code, bot.ID, rooms.Command{Kind: rooms.Play, GameID: got.GameID, ExpectedGameRevision: got.GameRevision, Cards: botOpening})
+			must(t, err)
+			if after := view(t, m); !played.Changed || after.Game.Turn != 1 || after.GameRevision != got.GameRevision+1 {
+				t.Fatalf("bot move from the replacement seat: %+v, turn %d; want the turn passed to seat 1", played, after.Game.Turn)
+			}
+		})
+	}
+}
+
+// DEV-129 AC8, AC9, AC7: every mid-game leave gets its own bot at its own seat
+// and pool name, a non-host leaver leaves the host alone, the host's later leave
+// moves the host to the remaining human, and the last human then ends the room
+// even though three takeover bots are seated.
+func TestEachMidGameLeaveGetsItsOwnBotAndTheLastHumanEndsTheRoom(t *testing.T) {
+	m := sessionManager()
+	sessions, claims := commandMembers(t, m, 3)
+	addBotOf(t, m, claims[0], rooms.Hard)
+	readyHumans(t, m)
+	_, err := m.Execute(claims[0], rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision})
+	must(t, err)
+	leave := func(claim rooms.Connection) {
+		t.Helper()
+		_, err := m.Execute(claim, rooms.Command{Kind: rooms.LeaveRoom, ExpectedRoomRevision: view(t, m).RoomRevision})
+		must(t, err)
+	}
+	before := view(t, m)
+
+	leave(claims[1])
+	middle := view(t, m)
+	if middle.RoomRevision != before.RoomRevision+1 || middle.HostID != sessions[0].Identity.PlayerID || !slices.Equal(memberNames(middle), []string{"Player", "Bot King", "Player", "Bot Ace"}) ||
+		middle.Members[1].Kind != rooms.BotMember || middle.Members[1].Difficulty != rooms.Hard {
+		t.Fatalf("after the guest left: host %q, members %+v; want the same host and Hard Bot King in seat 1", middle.HostID, middle.Members)
+	}
+
+	leave(claims[0])
+	got := view(t, m)
+	if got.RoomRevision != before.RoomRevision+2 || got.HostID != sessions[2].Identity.PlayerID || !got.Started || !reflect.DeepEqual(got.Game, before.Game) ||
+		!slices.Equal(memberNames(got), []string{"Bot Queen", "Bot King", "Player", "Bot Ace"}) {
+		t.Fatalf("after the host left: host %q, members %+v; want the last human as host and Bot Queen in seat 0", got.HostID, got.Members)
+	}
+	ids := map[string]bool{}
+	for _, member := range got.Members {
+		ids[member.ID] = true
+	}
+	if len(ids) != 4 || ids[sessions[0].Identity.PlayerID] || ids[sessions[1].Identity.PlayerID] {
+		t.Fatalf("member IDs = %v, want four distinct IDs and neither leaver's", ids)
+	}
+
+	must(t, m.Leave(code, sessions[2].Identity.PlayerID))
+	wantRoomGone(t, m, sessions[2].Token)
+}
+
+// DEV-129 AC12: the replacement bot is an ordinary bot member once the game
+// ends. It counts as ready, so the humans' rematch requests alone start the
+// next game with the same four members, and a human leaving the finished game
+// returns the room to a lobby where the host can remove the bot.
+func TestReplacementBotStaysForTheRematchAndCanBeRemovedFromTheLobby(t *testing.T) {
+	setup := func(t *testing.T) (*rooms.Manager, []rooms.Connection, string) {
+		t.Helper()
+		m := sessionManager()
+		_, claims := commandMembers(t, m, 4)
+		readyAll(t, m)
+		started, err := m.Execute(claims[0], rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision})
+		must(t, err)
+		_, err = m.Execute(claims[3], rooms.Command{Kind: rooms.LeaveRoom, ExpectedRoomRevision: view(t, m).RoomRevision})
+		must(t, err)
+		if members := view(t, m).Members; len(members) != 4 || members[3].Kind != rooms.BotMember {
+			t.Fatalf("members after the mid-game leave = %+v, want a bot in the leaver's seat 3", members)
+		}
+		bot := view(t, m).Members[3]
+		// Seat 0 leads each diamond and the others pass, as in playToCompletion; the bot passes through ExecuteBot.
+		for rankIndex, rank := range ranks {
+			current := view(t, m)
+			_, err := m.Execute(claims[0], rooms.Command{Kind: rooms.Play, GameID: started.GameID, ExpectedGameRevision: current.GameRevision, Cards: []cards.Card{{Rank: rank, Suit: cards.Diamonds}}})
+			must(t, err)
+			if rankIndex == len(ranks)-1 {
+				break
+			}
+			for seat := 1; seat < 4; seat++ {
+				pass := rooms.Command{Kind: rooms.Pass, GameID: started.GameID, ExpectedGameRevision: view(t, m).GameRevision}
+				if seat == 3 {
+					_, err = m.ExecuteBot(code, bot.ID, pass)
+				} else {
+					_, err = m.Execute(claims[seat], pass)
+				}
+				must(t, err)
+			}
+		}
+		if got := view(t, m); !got.Game.Complete || got.Members[3] != bot || bot.Kind != rooms.BotMember || !bot.Ready {
+			t.Fatalf("finished game = %+v, bot %+v; want the replacement bot still seated and ready", got.Game, bot)
+		}
+		return m, claims, started.GameID
+	}
+
+	t.Run("rematch", func(t *testing.T) {
+		m, claims, gameID := setup(t)
+		before := view(t, m)
+		var result rooms.CommandResult
+		for seat := range 3 {
+			var err error
+			result, err = m.Execute(claims[seat], rooms.Command{Kind: rooms.RequestRematch, GameID: gameID})
+			must(t, err)
+		}
+		got := view(t, m)
+		if got.GameID == gameID || got.Game.Complete || got.GameRevision != 1 || !slices.EqualFunc(got.Members, before.Members, func(a, b rooms.Member) bool { return a.ID == b.ID }) {
+			t.Fatalf("after three human requests: game %q/%d, members %+v; want a new game with the same four members", got.GameID, got.GameRevision, got.Members)
+		}
+		if v := result.Views[3]; v.SelfPlayerID != before.Members[3].ID || v.Game.Seat != 3 || len(v.Game.Hand) != 13 {
+			t.Fatalf("bot seat view = %+v, want a fresh 13-card hand", v)
+		}
+	})
+	t.Run("lobby", func(t *testing.T) {
+		m, claims, _ := setup(t)
+		bot := view(t, m).Members[3]
+		_, err := m.Execute(claims[1], rooms.Command{Kind: rooms.LeaveRoom, ExpectedRoomRevision: view(t, m).RoomRevision})
+		must(t, err)
+		if got := view(t, m); got.Started || len(got.Members) != 3 || got.Members[2] != bot {
+			t.Fatalf("after a leave from the finished game: %+v, want the lobby with the bot still seated", got)
+		}
+		removeBot(t, m, claims[0], bot.ID)
+		if got := view(t, m); len(got.Members) != 2 || len(botIDs(got)) != 0 {
+			t.Fatalf("members after remove_bot = %+v, want the two humans", got.Members)
+		}
+	})
+}
+
+// DEV-129 AC11: a disconnect during a game never replaces the seat.
+func TestDisconnectInAStartedGameKeepsTheHumanSeat(t *testing.T) {
+	m := sessionManager()
+	sessions, claims := commandMembers(t, m, 4)
+	startGame(t, m, sessions, claims)
+	before := view(t, m)
+
+	disconnect(t, m, claims[2])
+
+	got := view(t, m)
+	if !got.Started || !reflect.DeepEqual(got.Game, before.Game) || got.GameID != before.GameID || got.Members[2].Connected {
+		t.Fatalf("after the disconnect: %+v, want the same game and a disconnected seat 2", got)
+	}
+	for seat, member := range got.Members {
+		if member.ID != before.Members[seat].ID || member.Kind != rooms.HumanMember {
+			t.Fatalf("seat %d = %+v, want the same human", seat, member)
 		}
 	}
 }
