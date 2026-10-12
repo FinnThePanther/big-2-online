@@ -43,6 +43,47 @@ body {
   display: none;
 }
 
+.update-notice {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex: none;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #5d716d;
+  border-radius: 0.5rem;
+  background: #fff;
+}
+
+.update-copy {
+  flex: 1;
+  min-width: 7rem;
+}
+
+.update-notice p {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.update-title {
+  font-weight: 700;
+}
+
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.update-actions button {
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+}
+
 main {
   flex: 1;
 }
@@ -326,6 +367,12 @@ button.toggle[aria-pressed='true'] {
 .app-shell:has(.game-table) .app-header h1,
 .app-shell:has(.game-table) .app-status {
   display: none;
+}
+
+.app-shell:has(.game-table) .update-notice {
+  position: static;
+  margin: 0.25rem max(0.5rem, env(safe-area-inset-right)) 0
+    max(0.5rem, env(safe-area-inset-left));
 }
 
 .app-shell:has(.game-table) .game-table {

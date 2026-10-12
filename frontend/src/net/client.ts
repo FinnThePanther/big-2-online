@@ -79,6 +79,7 @@ export interface ClientOptions {
   random?: () => number
   onInvalidMessage?: (problem: string) => void
   onMembershipEnded?: () => void
+  onPendingMutationsChange?: (pending: boolean) => void
 }
 
 export interface GameClient {
@@ -225,6 +226,20 @@ export function createGameClient(options: ClientOptions): GameClient {
   let probeTimer: Timer | null = null
   let silenceTimer: Timer | null = null
   let unsubscribeLifecycle: (() => void) | null = null
+  let reportedPending = false
+
+  function reportPending() {
+    const pending = unanswered.size > 0
+    if (pending !== reportedPending) {
+      reportedPending = pending
+      options.onPendingMutationsChange?.(pending)
+    }
+  }
+
+  function clearUnanswered() {
+    unanswered.clear()
+    reportPending()
+  }
 
   function notify(event: ServerEvent | null) {
     for (const listener of [...listeners]) {
@@ -286,6 +301,7 @@ export function createGameClient(options: ClientOptions): GameClient {
     clearTimer(retryTimer)
     retryTimer = null
     stopLiveTimers()
+    clearUnanswered()
     unsubscribeLifecycle?.()
     unsubscribeLifecycle = null
     setStatus('closed', info)
@@ -452,6 +468,7 @@ export function createGameClient(options: ClientOptions): GameClient {
       if (event.command_id !== null) {
         clearTimer(unanswered.get(event.command_id)?.timer ?? null)
         unanswered.delete(event.command_id)
+        reportPending()
       }
     } else {
       stateReceived = true
@@ -529,11 +546,12 @@ export function createGameClient(options: ClientOptions): GameClient {
         version: Version,
         command_id: commandID,
       })
-      socket.send(frame)
       if (command.type !== TypeSyncState) {
         unanswered.set(commandID, { frame, timer: null })
+        reportPending()
         armUnanswered(commandID)
       }
+      socket.send(frame)
       return commandID
     },
     subscribe(listener) {
@@ -551,6 +569,8 @@ export function createGameClient(options: ClientOptions): GameClient {
       }
     },
     close() {
+      stopLiveTimers()
+      clearUnanswered()
       if (snapshot.status === 'reconnecting') {
         dropSocket(true)
         terminate({

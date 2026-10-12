@@ -58,6 +58,16 @@ The backend Go module command only tests packages under `backend/`; `make test` 
 
 ## Production deployment
 
+### Updating an open app
+
+After this update handling has loaded, browser tabs and installed PWAs check for a new frontend at startup, every five minutes while visible and online, and when resumed or brought back online. A successfully installed build shows **Update available** on every screen. Play can continue until that window chooses **Reload to update**; each window makes its own choice, even when another window activates the shared service worker. Failed checks or downloads preserve the running app and retry on the next check.
+
+Reload is disabled during registration and while a recoverable game or lobby action awaits its correlated server result. A timeout alone does not resolve that action. Persistently stored credentials restore the same player and seat from current server state after a frontend-only update while the room still exists. Selected cards and unfinished form input may reset. If storage is unavailable and the session exists only in memory, the app warns that reloading loses the seat and requires **Reload anyway**; **Cancel** keeps the current app and session.
+
+Already-open clients from before this fix cannot gain update handling until they load it. For this one-time migration, reload first. If the old version remains, close **all** tabs and app windows sharing that service-worker registration, then reopen the app so the waiting worker can activate. Safari and an iOS home-screen app use separate storage and registrations. The update guarantee starts once this fix has loaded; it does not automatically repair pre-fix JavaScript.
+
+### Deploying
+
 Production is one Cloudflare Worker at <https://big-2.finnthepanther.com>. The Worker serves the built PWA with Workers Static Assets and forwards `/api/*`, with the `/api` prefix removed, to a single Cloudflare Container that runs the Go backend (`backend/Dockerfile`). Every request goes to one named container instance (`max_instances: 1`). Each request and WebSocket frame passes through the container's Durable Object, so the object and the container are both kept in western North America: the Worker creates the object with `locationHint: 'wnam'`, and the container has `constraints.regions: ["WNAM"]`. A Durable Object never moves after it is created, so moving the backend to another region means changing both settings and the object's name in `deploy/src/index.ts`. The Worker, the container class, and the production configuration live in `deploy/`; production settings such as `WS_ALLOWED_ORIGINS` are in `deploy/wrangler.jsonc`, not in `backend/.env.example`.
 
 Prerequisites:

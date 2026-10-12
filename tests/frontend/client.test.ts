@@ -118,6 +118,7 @@ function setup(
 ) {
   const sockets: FakeSocket[] = [];
   const problems: string[] = [];
+  let pendingMutations = false;
   const membershipEnded = vi.fn();
   const lifecycle = fakeLifecycle();
   const createSocket = vi.fn((_url: string) => {
@@ -133,6 +134,9 @@ function setup(
     // 0.5 makes the jitter factor exactly 1.
     random: options.random ?? (() => 0.5),
     onInvalidMessage: (problem) => problems.push(problem),
+    onPendingMutationsChange: (pending: boolean) => {
+      pendingMutations = pending;
+    },
     onMembershipEnded: options.onMembershipEnded ?? membershipEnded,
   });
   const socket = () => sockets[0];
@@ -160,6 +164,7 @@ function setup(
     sockets,
     problems,
     membershipEnded,
+    pendingMutations: () => pendingMutations,
     createSocket,
     lifecycle,
     socket,
@@ -508,12 +513,15 @@ describe("closing", () => {
       const h = setup();
       h.ready();
 
+      h.client.send(setReady);
+      expect(h.pendingMutations()).toBe(true);
       h.client.close();
+      expect(h.pendingMutations()).toBe(false);
 
       expect(h.socket().closeCalls[0]?.code).toBe(1000);
       // Refused immediately, before the close event arrives.
       expect(h.client.send(setReady)).toBeNull();
-      expect(h.socket().sent).toHaveLength(1); // authenticate only
+      expect(h.socket().sent).toHaveLength(2); // authenticate and mutation
 
       h.socket().serverClose(firedCode);
 
@@ -606,8 +614,11 @@ describe("automatic reconnect", () => {
     (code, reason) => {
       const h = setup();
       h.ready();
+      h.client.send(setReady);
+      expect(h.pendingMutations()).toBe(true);
 
       h.socket().serverClose(code);
+      expect(h.pendingMutations()).toBe(false);
 
       expect(h.client.getSnapshot()).toMatchObject({
         status: "closed",
@@ -769,15 +780,23 @@ describe("automatic reconnect", () => {
   it("re-sends unanswered commands unchanged and in order once the new session is ready, until each is answered", () => {
     const h = setup();
     h.ready();
+    expect(h.pendingMutations()).toBe(false);
+    h.client.send({ type: "sync_state" });
+    expect(h.pendingMutations()).toBe(false);
     const answered = h.client.send(setReady)!;
+    expect(h.pendingMutations()).toBe(true);
     const refused = h.client.send(pass)!;
     const pendingPlay = h.client.send(play)!;
     const pendingReady = h.client.send(setReady)!; // same body, own id
-    const [, , , playFrame, readyFrame] = h.socket().sent;
+    const [, , , , playFrame, readyFrame] = h.socket().sent;
     h.socket().receive(accepted(answered));
     h.socket().receive(rejected(refused));
+    h.socket().receive(accepted("unrelated-command"));
+    h.socket().receive(snapshot(6));
+    expect(h.pendingMutations()).toBe(true);
 
     h.socket().serverClose(1006);
+    expect(h.pendingMutations()).toBe(true);
 
     expect(h.client.send(play)).toBeNull();
     expectAttemptAfter(h, 500);
@@ -788,6 +807,7 @@ describe("automatic reconnect", () => {
     expect(second.sent).toHaveLength(1);
     second.receive(snapshot(6));
     expect(h.client.getSnapshot().status).toBe("ready");
+    expect(h.pendingMutations()).toBe(true);
     expect(second.sent.slice(1)).toEqual([playFrame, readyFrame]);
     expect(sentIds(second).slice(1)).toEqual([pendingPlay, pendingReady]);
 
@@ -798,10 +818,13 @@ describe("automatic reconnect", () => {
     expect(h.latest().sent.slice(1)).toEqual([playFrame, readyFrame]);
 
     h.latest().receive(accepted(pendingPlay));
+    expect(h.pendingMutations()).toBe(true);
     h.latest().serverClose(1006);
     expectAttemptAfter(h, 500);
     h.recover();
     expect(h.latest().sent.slice(1)).toEqual([readyFrame]);
+    h.latest().receive(rejected(pendingReady));
+    expect(h.pendingMutations()).toBe(false);
   });
 
   it.each<LifecycleTrigger>(["visible"])(
@@ -906,17 +929,20 @@ describe("automatic reconnect", () => {
     const first = h.client.send(play)!;
     vi.advanceTimersByTime(1000);
     h.socket().receive(accepted(first));
+    expect(h.pendingMutations()).toBe(false);
 
     vi.advanceTimersByTime(10_000);
     expect(h.socket().sent).toHaveLength(2);
 
     h.client.send(play);
+    expect(h.pendingMutations()).toBe(true);
     vi.advanceTimersByTime(4999);
     expect(h.socket().sent).toHaveLength(3);
     vi.advanceTimersByTime(1);
 
     expect(h.socket().sent).toHaveLength(4);
     expect(h.sentFrame(3)).toMatchObject({ type: "sync_state" });
+    expect(h.pendingMutations()).toBe(true);
   });
 
   it("ignores everything an abandoned socket still reports", () => {

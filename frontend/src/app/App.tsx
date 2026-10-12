@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import AppShell from './AppShell'
 import EntryScreen from './EntryScreen'
 import RoomScreen from './RoomScreen'
 import { decideStartup, roomFromSearch, urlWithoutRoom } from './flow'
 import { createSessionStore } from '../session/session'
 import type { StoredSession } from '../session/session'
+import type { AppUpdates } from '../updates/controller'
+import UpdateNotice from '../updates/UpdateNotice'
 
 type BackendStatus = 'Checking' | 'Connected' | 'Disconnected'
 
@@ -17,7 +19,21 @@ function removeRoomParameter() {
   window.history.replaceState(null, '', urlWithoutRoom(window.location.href))
 }
 
-export default function App() {
+export default function App({
+  updates = null,
+}: {
+  updates?: AppUpdates | null
+}) {
+  const pendingRef = useRef({ registration: false, mutation: false })
+  const [pending, setPending] = useState(false)
+  const registrationPending = useCallback((value: boolean) => {
+    pendingRef.current.registration = value
+    setPending(value || pendingRef.current.mutation)
+  }, [])
+  const mutationPending = useCallback((value: boolean) => {
+    pendingRef.current.mutation = value
+    setPending(value || pendingRef.current.registration)
+  }, [])
   const [backendStatus, setBackendStatus] = useState<BackendStatus>('Checking')
   const [start] = useState(() => {
     const store = createSessionStore()
@@ -40,6 +56,17 @@ export default function App() {
         return { kind: 'entry', roomCode: decision.roomCode ?? '' }
     }
   })
+  const session = screen.kind === 'entry' ? null : screen.session
+  const currentSession = useRef(session)
+  // Consent belongs to this membership. Registration can finish before worker
+  // activation, so pending flags alone cannot protect a newly acquired seat.
+  const canReload = useCallback(
+    () =>
+      currentSession.current === session &&
+      !pendingRef.current.registration &&
+      !pendingRef.current.mutation,
+    [session],
+  )
 
   // A conflicting link is consumed only after the user chooses.
   useEffect(() => {
@@ -49,12 +76,14 @@ export default function App() {
   }, [start])
 
   const showEntry = useCallback((roomCode = '') => {
+    currentSession.current = null
     setScreen({ kind: 'entry', roomCode })
   }, [])
 
   const handleRegistered = useCallback(
     (session: StoredSession) => {
       store.save(session)
+      currentSession.current = session
       setScreen({ kind: 'room', session })
     },
     [store],
@@ -108,6 +137,7 @@ export default function App() {
           key={screen.roomCode}
           initialRoomCode={screen.roomCode}
           onRegistered={handleRegistered}
+          onPendingChange={registrationPending}
         />
       )
       break
@@ -149,10 +179,27 @@ export default function App() {
           session={screen.session}
           onMembershipEnded={handleMembershipEnded}
           onStartOver={handleMembershipEnded}
+          onPendingChange={mutationPending}
         />
       )
       break
   }
 
-  return <AppShell status={`Backend: ${backendStatus}`}>{content}</AppShell>
+  return (
+    <AppShell
+      status={`Backend: ${backendStatus}`}
+      notice={
+        updates && (
+          <UpdateNotice
+            updates={updates}
+            blocked={pending}
+            memoryOnly={screen.kind !== 'entry' && !store.persistent}
+            canReload={canReload}
+          />
+        )
+      }
+    >
+      {content}
+    </AppShell>
+  )
 }

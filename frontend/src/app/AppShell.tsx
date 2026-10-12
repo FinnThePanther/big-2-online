@@ -4,12 +4,13 @@ import { createPortal } from 'react-dom'
 interface AppShellProps {
   status: ReactNode
   children: ReactNode
+  notice?: ReactNode
 }
 
 // The element HeaderAction renders into; null outside an AppShell.
 const HeaderSlot = createContext<HTMLElement | null>(null)
 
-export default function AppShell({ status, children }: AppShellProps) {
+export default function AppShell({ status, children, notice }: AppShellProps) {
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   return (
     <HeaderSlot.Provider value={slot}>
@@ -21,6 +22,7 @@ export default function AppShell({ status, children }: AppShellProps) {
           </p>
           <div className="app-header-action" ref={setSlot} />
         </header>
+        {notice}
         <main>{children}</main>
       </div>
     </HeaderSlot.Provider>

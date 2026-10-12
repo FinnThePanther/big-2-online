@@ -20,6 +20,7 @@ interface RoomScreenProps {
   session: StoredSession
   onMembershipEnded: () => void
   onStartOver: () => void
+  onPendingChange?: (pending: boolean) => void
 }
 
 // Owns one game client per connection. The client reconnects by itself after a
@@ -28,24 +29,35 @@ export default function RoomScreen({
   session,
   onMembershipEnded,
   onStartOver,
+  onPendingChange,
 }: RoomScreenProps) {
   const [attempt, setAttempt] = useState(0)
   const [client, setClient] = useState<GameClient | null>(null)
   const endedRef = useRef(onMembershipEnded)
   endedRef.current = onMembershipEnded
+  const pendingRef = useRef(onPendingChange)
+  pendingRef.current = onPendingChange
 
   useEffect(() => {
     void preloadCardImages()
   }, [])
 
   useEffect(() => {
+    let current = true
     const created = createGameClient({
       sessionToken: session.session_token,
       onMembershipEnded: () => endedRef.current(),
+      onPendingMutationsChange: (pending) => {
+        if (current) pendingRef.current?.(pending)
+      },
     })
     created.connect()
     setClient(created)
-    return () => created.close()
+    return () => {
+      current = false
+      created.close()
+      pendingRef.current?.(false)
+    }
   }, [session.session_token, attempt])
 
   if (client === null) {
