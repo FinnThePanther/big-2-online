@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef } from 'react'
 import type { GameClient, OutgoingCommand } from '../net/client'
-import type { Card, GameState } from '../protocol/types'
+import type { Card, GameState, Member } from '../protocol/types'
 import {
   actionReducer,
   initialActionState,
@@ -11,11 +11,14 @@ import {
 // Sends Play, Pass, Rematch and Leave and follows the server's answer. The game and members an
 // event carries come from the client snapshot, so they are never older than the
 // event itself.
-export function useGameActions(client: GameClient, game: GameState) {
-  const [state, dispatch] = useReducer(
-    actionReducer,
-    game.game_id,
-    initialActionState,
+export function useGameActions(
+  client: GameClient,
+  game: GameState,
+  members: readonly Member[],
+) {
+  // The mount members are the baseline the first state is compared against.
+  const [state, dispatch] = useReducer(actionReducer, null, () =>
+    initialActionState(game.game_id, members),
   )
   // Set the moment a command is sent, before any re-render, so a second tap in
   // the same batch is a no-op.

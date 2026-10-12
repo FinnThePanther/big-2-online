@@ -99,7 +99,8 @@ func commandResult(id *string, view *rooms.PlayerView, code protocol.ErrorCode) 
 }
 
 // Mutation context comes from the serialized manager transaction, including
-// departure, whose actor no longer has a player projection.
+// departure, whose actor no longer has a player projection. A departure carries
+// no game context even when a bot took the seat and the game goes on.
 func mutationResult(id *string, result rooms.CommandResult, code protocol.ErrorCode, reason *protocol.Reason) protocol.CommandResult {
 	if result.CommandID != "" {
 		id = &result.CommandID
@@ -110,7 +111,7 @@ func mutationResult(id *string, result rooms.CommandResult, code protocol.ErrorC
 	}
 	if result.RoomCode != "" {
 		r.RoomCode, r.RoomRevision = &result.RoomCode, &result.RoomRevision
-		if result.GameID != "" {
+		if result.GameID != "" && !result.Left {
 			r.GameID, r.GameRevision = &result.GameID, &result.GameRevision
 		}
 	}

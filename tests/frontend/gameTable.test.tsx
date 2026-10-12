@@ -514,6 +514,73 @@ describe("GameTable rematch", () => {
     expect(sent).toHaveLength(2);
   });
 
+  it("tells the remaining players that a bot took a leaver's seat, in the alert line, until the table moves on", () => {
+    const fake = fakeClient(game);
+    const view = render(
+      <GameTable
+        game={game}
+        members={members}
+        client={fake.client}
+        connected
+      />,
+    );
+    const deliver = (
+      type: "room_updated" | "state_updated",
+      next: GameState,
+      nextMembers: Member[],
+    ) => {
+      fake.emit({
+        version: 2,
+        type,
+        state: {
+          room_code: "ABCDEF",
+          host_id: members[1].player_id,
+          self_player_id: members[1].player_id,
+          members: nextMembers,
+          rules: next.rules,
+          started: true,
+          room_revision: 4,
+          game: next,
+        },
+      });
+      view.rerender(
+        <GameTable
+          game={next}
+          members={nextMembers}
+          client={fake.client}
+          connected
+        />,
+      );
+    };
+    expect(screen.getByRole("alert").textContent).toBe("");
+
+    // Ann (seat 0) leaves: the same game, with a bot in her member slot.
+    const bot: Member = {
+      player_id: "bot-0",
+      display_name: "Bot Ace",
+      ready: true,
+      connected: false,
+      kind: "bot",
+      difficulty: "easy",
+    };
+    const afterTakeover = [bot, ...members.slice(1)];
+    deliver("room_updated", game, afterTakeover);
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Ann left. Bot Ace took their seat.");
+    expect(
+      document.querySelector('[data-group="seat_taken"]')?.textContent,
+    ).toContain("Ann left. Bot Ace took their seat.");
+
+    // The bot's move is the next game revision, which clears the notice.
+    deliver(
+      "state_updated",
+      { ...game, game_revision: game.game_revision + 1, turn: 1 },
+      afterTakeover,
+    );
+    expect(screen.getByRole("alert").textContent).toBe("");
+  });
+
   it("disables Rematch while not connected and enables it again on reconnect", () => {
     const fake = fakeClient(done);
     const props = { game: done, members: unready, client: fake.client };

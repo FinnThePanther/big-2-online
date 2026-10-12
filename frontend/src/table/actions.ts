@@ -7,7 +7,8 @@ import type {
 } from '../protocol/types'
 
 export type GameAction = 'play' | 'pass' | 'rematch' | 'leave'
-export type FeedbackGroup = 'not_allowed' | 'out_of_date' | 'not_sent'
+export type FeedbackGroup =
+  'not_allowed' | 'out_of_date' | 'not_sent' | 'seat_taken'
 
 export interface Feedback {
   group: FeedbackGroup
@@ -27,6 +28,8 @@ export interface ActionState {
   gameId: string
   pending: Pending | null
   feedback: Feedback | null
+  // The members the last state showed, to spot a bot taking over a seat.
+  members?: readonly Member[]
 }
 
 export const PendingNoticeMs = 10_000
@@ -37,8 +40,11 @@ const staleText =
 const serverFailedText = "The server couldn't process that. Try again."
 const waitingText = 'Still waiting for the server. Check your connection.'
 
-export function initialActionState(gameId: string): ActionState {
-  return { gameId, pending: null, feedback: null }
+export function initialActionState(
+  gameId: string,
+  members?: readonly Member[],
+): ActionState {
+  return { gameId, pending: null, feedback: null, members }
 }
 
 export type ActionEvent =
@@ -155,23 +161,64 @@ function applyState(
   members?: readonly Member[],
 ): ActionState {
   if (game.game_id !== state.gameId) {
-    return initialActionState(game.game_id)
+    return initialActionState(game.game_id, members)
   }
-  const { pending, feedback } = state
+  const { pending } = state
   const accepted =
     pending?.action === 'rematch'
       ? rematchRecorded(game, members)
       : pending?.acceptedRevision != null &&
         game.game_revision >= pending.acceptedRevision
-  const stale = feedback !== null && game.game_revision > feedback.anchor
-  if (!accepted && !stale) {
+  const stale =
+    state.feedback !== null && game.game_revision > state.feedback.anchor
+  const takenText = seatsTaken(state.members, members)
+  const feedback =
+    takenText === null
+      ? stale
+        ? null
+        : state.feedback
+      : {
+          group: 'seat_taken' as const,
+          text: takenText,
+          anchor: game.game_revision,
+        }
+  const nextMembers = members ?? state.members
+  if (
+    !accepted &&
+    feedback === state.feedback &&
+    nextMembers === state.members
+  ) {
     return state
   }
   return {
     ...state,
     pending: accepted ? null : pending,
-    feedback: accepted || stale ? null : feedback,
+    feedback,
+    members: nextMembers,
   }
+}
+
+// A leaver's seat is refilled in place by a bot, so the same game shows a new
+// bot where a human was.
+function seatsTaken(
+  before: readonly Member[] | undefined,
+  after: readonly Member[] | undefined,
+): string | null {
+  const sentences: string[] = []
+  after?.forEach((member, seat) => {
+    const left = before?.[seat]
+    if (
+      left !== undefined &&
+      left.kind !== 'bot' &&
+      member.kind === 'bot' &&
+      member.player_id !== left.player_id
+    ) {
+      sentences.push(
+        `${left.display_name} left. ${member.display_name} took their seat.`,
+      )
+    }
+  })
+  return sentences.length === 0 ? null : sentences.join(' ')
 }
 
 function rejection(

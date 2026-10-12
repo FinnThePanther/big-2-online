@@ -173,7 +173,7 @@ describe("leaving from the game board", () => {
       "during play",
       false,
       "state_updated",
-      "Leave room ABCDEF? The game will end for everyone.",
+      "Leave room ABCDEF? A bot will take your seat.",
       "Pass",
     ],
     [
@@ -239,7 +239,8 @@ describe("leaving from the game board", () => {
   });
 
   // The confirmation names what the leave does to the others, so it follows
-  // who the others are: with only bots left the room is deleted, not left open.
+  // who the others are: with only bots left the room is deleted, not left open,
+  // and with a human left in an unfinished game a bot takes the seat.
   it.each([
     [
       "only bots remain, mid-game",
@@ -257,7 +258,7 @@ describe("leaving from the game board", () => {
       "a human remains beside the bots",
       false,
       [...everyone.slice(0, 2), bot(2), bot(3)],
-      "Leave room ABCDEF? The game will end for everyone.",
+      "Leave room ABCDEF? A bot will take your seat.",
     ],
   ])("%s", (_case, complete, members, question) => {
     mount(room(3, gameState(complete), members));

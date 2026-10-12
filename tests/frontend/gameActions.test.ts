@@ -474,6 +474,117 @@ describe("actionReducer clearing feedback", () => {
   });
 });
 
+describe("actionReducer seat takeover notice", () => {
+  const botAt = (seat: number, name: string): Member => ({
+    player_id: `bot-${seat}`,
+    display_name: name,
+    ready: true,
+    connected: false,
+    kind: "bot",
+    difficulty: "easy",
+  });
+  const replaced = (...bots: [number, string][]): Member[] =>
+    members.map(
+      (member, seat) =>
+        bots
+          .map(([at, name]) => (at === seat ? botAt(at, name) : null))
+          .find(Boolean) ?? member,
+    );
+  const atMembers = (
+    next: readonly Member[],
+    revision = game.game_revision,
+  ): ActionEvent => ({
+    kind: "state",
+    game: makeGame({ game_revision: revision }),
+    members: next,
+  });
+  const primed = run(start, atMembers(members));
+  const seatTaken: FeedbackGroup = "seat_taken";
+
+  it.each([
+    ["one seat", [[0, "Bot Ace"]], "Ann left. Bot Ace took their seat."],
+    [
+      "two seats in one state, in seat order",
+      [
+        [2, "Bot King"],
+        [0, "Bot Ace"],
+      ],
+      "Ann left. Bot Ace took their seat. Cy left. Bot King took their seat.",
+    ],
+  ] as [string, [number, string][], string][])(
+    "announces %s as seat_taken, anchored to the state's revision, without touching pending",
+    (_name, bots, text) => {
+      const waiting = run(primed, sent());
+
+      const next = actionReducer(waiting, atMembers(replaced(...bots)));
+
+      expect(next.feedback).toEqual({
+        group: seatTaken,
+        text,
+        anchor: game.game_revision,
+      });
+      expect(next.pending).toEqual(waiting.pending);
+    },
+  );
+
+  it.each([
+    [
+      "a bot replacing a bot",
+      run(primed, atMembers(replaced([0, "Bot Ace"])), { kind: "hand_tap" }),
+      replaced([0, "Bot King"]).map((member, seat) =>
+        seat === 0 ? { ...member, player_id: "bot-0-other" } : member,
+      ),
+    ],
+    [
+      "a presence-only change",
+      primed,
+      members.map((m, seat) => ({ ...m, connected: seat !== 2 })),
+    ],
+    [
+      "a readiness-only change",
+      primed,
+      members.map((m) => ({ ...m, ready: false })),
+    ],
+  ] as [string, ActionState, Member[]][])(
+    "stays silent for %s",
+    (_name, before, next) => {
+      expect(actionReducer(before, atMembers(next)).feedback).toBeNull();
+    },
+  );
+
+  it("stays silent when a new game starts with different members", () => {
+    const nextGame = makeGame({
+      game_id: "22222222-2222-4222-8222-222222222222",
+    });
+
+    const next = actionReducer(primed, {
+      kind: "state",
+      game: nextGame,
+      members: replaced([0, "Bot Ace"]),
+    });
+
+    expect(next.feedback).toBeNull();
+  });
+
+  describe("clearing", () => {
+    const noticed = actionReducer(primed, atMembers(replaced([0, "Bot Ace"])));
+
+    it.each([
+      ["a hand tap", { kind: "hand_tap" } as ActionEvent],
+      ["a new submission", sent("cmd-2")],
+      ["a state past its revision", atMembers(replaced([0, "Bot Ace"]), 10)],
+    ])("clears on %s", (_name, event) => {
+      expect(actionReducer(noticed, event).feedback).toBeNull();
+    });
+
+    it("stays through a state at its own revision", () => {
+      expect(
+        actionReducer(noticed, atMembers(replaced([0, "Bot Ace"]))).feedback,
+      ).toEqual(noticed.feedback);
+    });
+  });
+});
+
 describe("actionAvailability", () => {
   const cases: [
     string,

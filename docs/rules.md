@@ -186,7 +186,7 @@ A player wins immediately after making a legal play that leaves no cards in that
 
 V0 does not calculate scores after the first player wins. DEV-73 defines no further placements after the game ends.
 
-If a player leaves a room after its game has started, that game ends with no winner and the room returns to the lobby with the remaining players.
+If a player leaves a room after its game has started and before the game ends, a bot takes that player's seat. The bot keeps the player's cards and place in the turn order, and the game continues. If only bots would remain, the room closes instead. If a player leaves after the game has ended, the room returns to the lobby with the remaining players.
 
 ## V0 rule settings
 
