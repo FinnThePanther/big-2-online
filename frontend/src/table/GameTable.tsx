@@ -136,7 +136,10 @@ export default function GameTable({
       stayButton.current?.focus()
     }
   }, [confirmingLeave])
-  const roomCode = client.getSnapshot().room?.room_code
+  const room = client.getSnapshot().room
+  const roomCode = room?.room_code
+  // Only the host can send a finished game back to the lobby.
+  const isHost = room !== null && room.host_id === room.self_player_id
   // Alone with bots, leaving deletes the room; no one is left to go anywhere.
   const practice =
     members.filter((member) => member.kind !== 'bot').length === 1
@@ -309,14 +312,29 @@ export default function GameTable({
                   </button>
                 </>
               ) : game.complete ? (
-                <ActionButton
-                  label={model.self.ready ? 'Ready \u2713' : 'Rematch'}
-                  busyLabel={'Waiting\u2026'}
-                  busy={!model.self.ready && pending?.action === 'rematch'}
-                  className={model.self.ready ? 'rematch ready' : 'rematch'}
-                  disabled={model.self.ready || pending !== null || !connected}
-                  onClick={() => submit('rematch', [])}
-                />
+                <>
+                  {isHost && (
+                    <ActionButton
+                      label="Back to lobby"
+                      busyLabel={'Returning\u2026'}
+                      busy={pending?.action === 'lobby'}
+                      className="secondary"
+                      disabled={pending !== null || !connected}
+                      onClick={() => submit('lobby', [])}
+                    />
+                  )}
+                  <ActionButton
+                    label={model.self.ready ? 'Ready \u2713' : 'Rematch'}
+                    busyLabel={'Waiting\u2026'}
+                    busy={!model.self.ready && pending?.action === 'rematch'}
+                    // Alone in the row, Rematch fills it; beside Back to lobby it shares it.
+                    className={`${isHost ? '' : 'rematch'} ${model.self.ready ? 'ready' : ''}`.trim()}
+                    disabled={
+                      model.self.ready || pending !== null || !connected
+                    }
+                    onClick={() => submit('rematch', [])}
+                  />
+                </>
               ) : (
                 <>
                   <ActionButton

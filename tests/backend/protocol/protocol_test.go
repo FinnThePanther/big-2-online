@@ -223,6 +223,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 			protocol.Command
 			GameID string `json:"game_id"`
 		}{command(protocol.TypeRequestRematch), "game-opaque-a"}, nil},
+		{"commands", "return_to_lobby", protocol.ReturnToLobbyCommand{Command: command(protocol.TypeReturnToLobby), GameID: "game-opaque-a"}, nil},
 		{"commands", "add_bot", protocol.AddBotCommand{RoomMutationCommand: roomCommand(protocol.TypeAddBot), Difficulty: protocol.DifficultyHard}, nil},
 		{"commands", "remove_bot", protocol.RemoveBotCommand{RoomMutationCommand: roomCommand(protocol.TypeRemoveBot), PlayerID: "player-c"}, nil},
 		{"commands", "sync_state", protocol.SyncStateCommand(command(protocol.TypeSyncState)), nil},

@@ -8,7 +8,7 @@ import {
   type GameAction,
 } from './actions'
 
-// Sends Play, Pass, Rematch and Leave and follows the server's answer. The game and members an
+// Sends Play, Pass, Rematch, Back to lobby and Leave and follows the server's answer. The game and members an
 // event carries come from the client snapshot, so they are never older than the
 // event itself.
 export function useGameActions(
@@ -78,6 +78,9 @@ export function useGameActions(
     switch (action) {
       case 'rematch':
         command = { type: 'request_rematch', game_id: live.game_id }
+        break
+      case 'lobby':
+        command = { type: 'return_to_lobby', game_id: live.game_id }
         break
       case 'play':
         command = { type: 'play', ...target, cards }

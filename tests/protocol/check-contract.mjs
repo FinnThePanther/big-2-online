@@ -27,6 +27,7 @@ const commandTypes = {
   play: "PlayCommand",
   pass: "PassCommand",
   request_rematch: "RequestRematchCommand",
+  return_to_lobby: "ReturnToLobbyCommand",
   add_bot: "AddBotCommand",
   remove_bot: "RemoveBotCommand",
   sync_state: "SyncStateCommand",

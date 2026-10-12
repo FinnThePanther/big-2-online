@@ -508,6 +508,19 @@ func (m *Manager) requestRematch(r *room, playerID string) error {
 	return nil
 }
 
+// returnToLobby requires m.mu and a completed current game. It discards the
+// game and keeps members, rules and host. Human readiness is cleared; bots stay
+// ready.
+func (r *room) returnToLobby() error {
+	if err := r.canChange(); err != nil {
+		return err
+	}
+	r.revision++
+	r.clearReady()
+	r.state, r.gameID, r.gameRevision = nil, "", 0
+	return nil
+}
+
 // RemoveEmpty removes only an empty, unstarted lobby.
 func (m *Manager) RemoveEmpty(code string) error {
 	m.mu.Lock()

@@ -36,7 +36,7 @@ func sameCommand(a, b Command) bool {
 		return a.ExpectedRoomRevision == b.ExpectedRoomRevision && a.TargetID == b.TargetID
 	case Pass:
 		return a.GameID == b.GameID && a.ExpectedGameRevision == b.ExpectedGameRevision
-	case RequestRematch:
+	case RequestRematch, ReturnToLobby:
 		return a.GameID == b.GameID
 	default:
 		return false

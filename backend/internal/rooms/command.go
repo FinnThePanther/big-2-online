@@ -23,12 +23,13 @@ const (
 	RequestRematch
 	AddBot
 	RemoveBot
+	ReturnToLobby
 )
 
 // Command carries typed inputs. Actor identity comes exclusively from Connection.
 // Lobby commands use ExpectedRoomRevision; play/pass use GameID and
 // ExpectedGameRevision, independently of presence-only room changes.
-// RequestRematch uses GameID only.
+// RequestRematch and ReturnToLobby use GameID only.
 type Command struct {
 	// ID enables membership-scoped retry retention. Empty IDs are reserved for
 	// trusted callers that do not need the wire retry guarantee.
@@ -118,7 +119,7 @@ func (m *Manager) Execute(connection Connection, command Command) (CommandResult
 	result, err := m.execute(r, connection.playerID, command)
 	result.CommandID = command.ID
 	// Successful departure ends membership and its retention immediately.
-	if command.ID != "" && command.Kind >= SetReady && command.Kind <= RemoveBot && !result.Left {
+	if command.ID != "" && command.Kind >= SetReady && command.Kind <= ReturnToLobby && !result.Left {
 		r.retain(connection.playerID, key, command, result, err)
 	}
 	return result, err
@@ -173,6 +174,8 @@ func (m *Manager) execute(r *room, actorID string, command Command) (CommandResu
 		err = m.start(&candidate)
 	case RequestRematch:
 		err = m.requestRematch(&candidate, actorID)
+	case ReturnToLobby:
+		err = candidate.returnToLobby()
 	case AddBot:
 		if botID, nextPlayerID, err = m.playerID(m.nextPlayerID); err == nil {
 			err = candidate.addBot(botID, command.Difficulty)
@@ -275,7 +278,7 @@ func (r *room) commandPrecondition(playerID string, command Command, current Com
 		if view.Turn != seat {
 			return ErrNotYourTurn
 		}
-	case RequestRematch:
+	case RequestRematch, ReturnToLobby:
 		if r.state == nil {
 			return ErrGameNotStarted
 		}
@@ -284,6 +287,9 @@ func (r *room) commandPrecondition(playerID string, command Command, current Com
 		}
 		if !current.Views[r.memberIndex(playerID)].Game.Complete {
 			return ErrGameNotComplete
+		}
+		if command.Kind == ReturnToLobby {
+			return r.requireHost(playerID)
 		}
 	default:
 		return ErrInvalidCommand
