@@ -500,7 +500,10 @@ function Seat({
         </div>
         <span className="seat-count">{seat.count}</span>
       </div>
-      <span className="seat-name" aria-hidden="true">
+      <span
+        className={`seat-name${seat.bot !== null ? ' seat-name-bot' : ''}`}
+        aria-hidden="true"
+      >
         {seat.name}
       </span>
       <div className="seat-badges" aria-hidden="true">

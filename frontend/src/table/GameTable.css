@@ -107,6 +107,13 @@
   white-space: nowrap;
 }
 
+.seat-name-bot {
+  overflow: visible;
+  text-align: center;
+  text-overflow: clip;
+  white-space: normal;
+}
+
 /* Room for all three badges, so showing one never changes the seat height. */
 .seat-badges {
   display: flex;
