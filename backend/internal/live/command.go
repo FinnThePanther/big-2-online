@@ -128,6 +128,12 @@ func decodeCommand(raw []byte, authenticated bool) command {
 		keys = append(keys, "game_id")
 		var gameID string
 		valid = json.Unmarshal(fields["game_id"], &gameID) == nil && gameID != ""
+	case protocol.TypeRematchWithDifficulty:
+		keys = append(keys, "game_id", "difficulty")
+		var gameID, difficulty string
+		valid = json.Unmarshal(fields["game_id"], &gameID) == nil && gameID != "" && text(fields["difficulty"], &difficulty)
+		_, known := roomDifficulties[protocol.Difficulty(difficulty)]
+		valid = valid && known
 	default:
 		c.code = protocol.ErrUnknownCommand
 		return c
@@ -172,6 +178,8 @@ func decodeCommand(raw []byte, authenticated bool) command {
 			c.mutation.Kind = rooms.RequestRematch
 		case protocol.TypeReturnToLobby:
 			c.mutation.Kind = rooms.ReturnToLobby
+		case protocol.TypeRematchWithDifficulty:
+			c.mutation.Kind, c.mutation.Difficulty = rooms.RematchWithDifficulty, roomDifficulties[protocol.Difficulty(payload.Difficulty)]
 		case protocol.TypeAddBot:
 			c.mutation.Kind, c.mutation.Difficulty = rooms.AddBot, roomDifficulties[protocol.Difficulty(payload.Difficulty)]
 		case protocol.TypeRemoveBot:

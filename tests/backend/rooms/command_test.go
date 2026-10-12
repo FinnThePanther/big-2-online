@@ -697,3 +697,238 @@ func TestExecuteReturnToLobbyKeepsTheTableAndClearsHumanReadiness(t *testing.T) 
 		})
 	}
 }
+
+// A botTable is the host, any guests, and bots in member order, with triplets
+// allowed and every human ready. The deck is injectable so a test can count or
+// fail the shuffle. Bots have no session, so the shared executeChanged helpers
+// do not apply; bots move through ExecuteBot.
+type botTable struct {
+	m      *rooms.Manager
+	host   rooms.Connection
+	guests []rooms.Connection
+	claims map[string]rooms.Connection
+}
+
+func newBotTable(t *testing.T, deck func() ([]cards.Card, error), humans int, bots ...rooms.Difficulty) *botTable {
+	t.Helper()
+	next := byte(0)
+	m := rooms.New(rooms.Options{
+		GenerateCode: func() (string, error) { return code, nil },
+		GenerateToken: func() (string, error) {
+			next++
+			return tokenFixture(next), nil
+		},
+		NewDeck: deck,
+	})
+	tb := &botTable{m: m, claims: map[string]rooms.Connection{}}
+	for i := range humans {
+		var s rooms.Session
+		if i == 0 {
+			s = createdSession(t, m)
+		} else {
+			s = joinedSession(t, m)
+		}
+		claim, _ := connected(t, m, s)
+		tb.claims[s.Identity.PlayerID] = claim
+		if i == 0 {
+			tb.host = claim
+		} else {
+			tb.guests = append(tb.guests, claim)
+		}
+	}
+	for _, difficulty := range bots {
+		addBotOf(t, m, tb.host, difficulty)
+	}
+	_, err := m.Execute(tb.host, rooms.Command{Kind: rooms.SetRules, ExpectedRoomRevision: view(t, m).RoomRevision, Rules: combinations.Rules{AllowTriplets: true}})
+	must(t, err)
+	readyHumans(t, m)
+	return tb
+}
+
+func (tb *botTable) start(t *testing.T) string {
+	t.Helper()
+	_, err := tb.m.Execute(tb.host, rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, tb.m).RoomRevision})
+	must(t, err)
+	return view(t, tb.m).GameID
+}
+
+// finish has seat 0 win by leading one diamond at a time while every other
+// member passes.
+func (tb *botTable) finish(t *testing.T) {
+	t.Helper()
+	gameID := view(t, tb.m).GameID
+	for rankIndex, rank := range ranks {
+		_, err := tb.m.Execute(tb.host, rooms.Command{Kind: rooms.Play, GameID: gameID, ExpectedGameRevision: view(t, tb.m).GameRevision, Cards: []cards.Card{{Rank: rank, Suit: cards.Diamonds}}})
+		must(t, err)
+		if rankIndex == len(ranks)-1 {
+			break
+		}
+		for _, member := range view(t, tb.m).Members[1:] {
+			pass := rooms.Command{Kind: rooms.Pass, GameID: gameID, ExpectedGameRevision: view(t, tb.m).GameRevision}
+			if member.Kind == rooms.BotMember {
+				_, err = tb.m.ExecuteBot(code, member.ID, pass)
+			} else {
+				_, err = tb.m.Execute(tb.claims[member.ID], pass)
+			}
+			must(t, err)
+		}
+	}
+	if !view(t, tb.m).Game.Complete {
+		t.Fatal("fixture did not complete the game")
+	}
+}
+
+func (tb *botTable) rejects(t *testing.T, claim rooms.Connection, cmd rooms.Command, want error) {
+	t.Helper()
+	before := view(t, tb.m)
+	if _, err := tb.m.Execute(claim, cmd); !errors.Is(err, want) {
+		t.Fatalf("%+v error = %v, want %v", cmd, err, want)
+	}
+	if !reflect.DeepEqual(view(t, tb.m), before) {
+		t.Fatalf("rejected %+v changed the room, bots or revisions", cmd)
+	}
+}
+
+func rematchWith(gameID string, difficulty rooms.Difficulty) rooms.Command {
+	return rooms.Command{Kind: rooms.RematchWithDifficulty, GameID: gameID, Difficulty: difficulty}
+}
+
+func botDifficulties(s rooms.Snapshot) []rooms.Difficulty {
+	var out []rooms.Difficulty
+	for _, member := range s.Members {
+		if member.Kind == rooms.BotMember {
+			out = append(out, member.Difficulty)
+		}
+	}
+	return out
+}
+
+// DEV-130 AC2: one precedence order, each step the first check that fires
+// while every later one would also fail, and no rejection changes the room.
+// The guest in a two-human room is both a non-host and in a non-solo room, so
+// forbidden outranks the solo rule; the host there reaches the solo rule. The
+// difficulty check comes last, in a solo room.
+func TestExecuteRematchWithDifficultyRejectionPrecedence(t *testing.T) {
+	tb := newBotTable(t, func() ([]cards.Card, error) { return fixedDeck(), nil }, 2, rooms.Easy, rooms.Hard)
+	guest := tb.guests[0]
+
+	tb.rejects(t, guest, rematchWith("anything", rooms.Hard), rooms.ErrGameNotStarted)
+	tb.rejects(t, tb.host, rematchWith("anything", rooms.Hard), rooms.ErrGameNotStarted)
+	gameID := tb.start(t)
+	tb.rejects(t, guest, rematchWith("wrong", rooms.Hard), rooms.ErrGameMismatch)
+	tb.rejects(t, guest, rematchWith(gameID, rooms.Hard), rooms.ErrGameNotComplete)
+	tb.rejects(t, tb.host, rematchWith(gameID, rooms.Hard), rooms.ErrGameNotComplete)
+	tb.finish(t)
+	tb.rejects(t, guest, rematchWith("wrong", rooms.Hard), rooms.ErrGameMismatch)
+	tb.rejects(t, guest, rematchWith(gameID, rooms.Hard), rooms.ErrForbidden)
+	tb.rejects(t, tb.host, rematchWith(gameID, rooms.Hard), rooms.ErrInvalidCommand)
+
+	solo := newBotTable(t, func() ([]cards.Card, error) { return fixedDeck(), nil }, 1, rooms.Easy, rooms.Easy, rooms.Easy)
+	soloGame := solo.start(t)
+	solo.finish(t)
+	for _, difficulty := range []rooms.Difficulty{rooms.NoDifficulty, rooms.Difficulty(9)} {
+		solo.rejects(t, solo.host, rematchWith(soloGame, difficulty), rooms.ErrInvalidCommand)
+	}
+}
+
+// DEV-130 AC3, AC4, AC6: the host of a finished solo game changes every bot in
+// place and starts the next game in one transaction. Bots keep their ID, name,
+// seat and readiness; the game is fresh (a new deck, ID and revision 1) with the
+// same rules; the room revision advances exactly once. Mixed bots all follow
+// the request, and asking for the difficulty they already have still starts the
+// game. The first case continues into the bots' later rematch and lobby return.
+func TestExecuteRematchWithDifficultyChangesBotsInPlaceAndStartsTheNextGame(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		bots      []rooms.Difficulty
+		request   rooms.Difficulty
+		followUps bool
+	}{
+		{"easy bots to hard", []rooms.Difficulty{rooms.Easy, rooms.Easy, rooms.Easy}, rooms.Hard, true},
+		{"hard bots to easy", []rooms.Difficulty{rooms.Hard, rooms.Hard, rooms.Hard}, rooms.Easy, false},
+		{"mixed bots", []rooms.Difficulty{rooms.Easy, rooms.Hard, rooms.Easy}, rooms.Hard, false},
+		{"same difficulty", []rooms.Difficulty{rooms.Hard, rooms.Hard, rooms.Hard}, rooms.Hard, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			decks := 0
+			tb := newBotTable(t, func() ([]cards.Card, error) { decks++; return fixedDeck(), nil }, 1, tc.bots...)
+			m := tb.m
+			gameID := tb.start(t)
+			tb.finish(t)
+			before := view(t, m)
+
+			result, err := m.Execute(tb.host, rematchWith(gameID, tc.request))
+			must(t, err)
+
+			got := view(t, m)
+			if !result.Changed || result.Left || result.Replay || result.GameID != got.GameID || got.GameID == gameID || result.GameRevision != 1 || got.GameRevision != 1 {
+				t.Fatalf("result %+v, room game %q/%d; want a changed, new game at revision 1", result, got.GameID, got.GameRevision)
+			}
+			if got.RoomRevision != before.RoomRevision+1 || result.RoomRevision != got.RoomRevision {
+				t.Fatalf("room revision = %d (result %d), want one step from %d", got.RoomRevision, result.RoomRevision, before.RoomRevision)
+			}
+			if decks != 2 || got.Game.Complete || got.Rules != before.Rules || !got.Rules.AllowTriplets || got.HostID != before.HostID {
+				t.Fatalf("decks %d, game %+v, rules %+v, host %q; want a fresh game from a new deck with the same rules and host", decks, got.Game, got.Rules, got.HostID)
+			}
+			if len(got.Members) != len(before.Members) {
+				t.Fatalf("members = %+v, want the same four", got.Members)
+			}
+			for seat, member := range got.Members {
+				want := before.Members[seat]
+				if want.Kind == rooms.BotMember {
+					want.Difficulty = tc.request
+				} else {
+					want.Ready = false
+				}
+				if member != want {
+					t.Fatalf("seat %d member = %+v, want %+v", seat, member, want)
+				}
+			}
+			if len(result.Views) != len(got.Members) || result.Views[0].Game == nil || result.Views[0].Game.Seat != 0 || len(result.Views[0].Game.Hand) != 13 {
+				t.Fatalf("host view = %+v, want a dealt hand at seat 0 among %d views", result.Views[0].Game, len(got.Members))
+			}
+
+			if !tc.followUps {
+				return
+			}
+			want := []rooms.Difficulty{tc.request, tc.request, tc.request}
+			tb.finish(t)
+			_, err = m.Execute(tb.host, rooms.Command{Kind: rooms.RequestRematch, GameID: view(t, m).GameID})
+			must(t, err)
+			if !slices.Equal(botDifficulties(view(t, m)), want) || view(t, m).GameRevision != 1 {
+				t.Fatalf("after a plain rematch: bots %v in %+v, want a new game with bots at %v", botDifficulties(view(t, m)), view(t, m).Game, want)
+			}
+			tb.finish(t)
+			_, err = m.Execute(tb.host, rooms.Command{Kind: rooms.ReturnToLobby, GameID: view(t, m).GameID})
+			must(t, err)
+			if lobby := view(t, m); lobby.Started || !slices.Equal(botDifficulties(lobby), want) {
+				t.Fatalf("after returning to the lobby: bots %v, started %v, want bots at %v", botDifficulties(lobby), lobby.Started, want)
+			}
+		})
+	}
+}
+
+// DEV-130 AC3: the bots' change and the start are one transaction. When the
+// new deck cannot be built the room is exactly as it was, bots still at their
+// old difficulty, and the same request succeeds once the deck works.
+func TestExecuteRematchWithDifficultyFailedStartLeavesBotsUnchanged(t *testing.T) {
+	fail := false
+	tb := newBotTable(t, func() ([]cards.Card, error) {
+		if fail {
+			return nil, errors.New("deck unavailable")
+		}
+		return fixedDeck(), nil
+	}, 1, rooms.Easy, rooms.Easy, rooms.Easy)
+	gameID := tb.start(t)
+	tb.finish(t)
+
+	fail = true
+	tb.rejects(t, tb.host, rematchWith(gameID, rooms.Hard), rooms.ErrInternal)
+
+	fail = false
+	_, err := tb.m.Execute(tb.host, rematchWith(gameID, rooms.Hard))
+	must(t, err)
+	if got := botDifficulties(view(t, tb.m)); !slices.Equal(got, []rooms.Difficulty{rooms.Hard, rooms.Hard, rooms.Hard}) {
+		t.Fatalf("bots after the retry = %v, want all hard", got)
+	}
+}

@@ -1,13 +1,15 @@
 import { difficultyLabels, difficulties } from '../protocol/types'
 import type { Difficulty } from '../protocol/types'
 
-// The bot difficulty choice shared by the lobby and the entry screen.
+// The bot difficulty choice shared by the lobby, the entry screen and the solo
+// game-over screen. A null value presses no option.
 export default function DifficultyPicker({
   value,
   onChange,
   disabled,
 }: {
-  value: Difficulty
+  // Null presses neither option.
+  value: Difficulty | null
   onChange: (difficulty: Difficulty) => void
   disabled: boolean
 }) {

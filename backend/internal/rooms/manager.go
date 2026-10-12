@@ -517,6 +517,32 @@ func (m *Manager) requestRematch(r *room, playerID string) error {
 	return nil
 }
 
+// solo reports whether playerID is the room's only human and every other member
+// is a bot.
+func (r *room) solo(playerID string) bool {
+	for _, member := range r.members {
+		if member.Kind != BotMember && member.ID != playerID {
+			return false
+		}
+	}
+	index := r.memberIndex(playerID)
+	return index >= 0 && r.members[index].Kind != BotMember
+}
+
+// rematchWithDifficulty requires m.mu, a completed game and a solo room. It sets
+// every bot's difficulty in place and starts the next game: the host's readiness
+// was cleared by the previous start, so it is marked here, and bots are always
+// ready. The caller's candidate carries the change only if the start succeeds.
+func (m *Manager) rematchWithDifficulty(r *room, playerID string, difficulty Difficulty) error {
+	for i := range r.members {
+		if r.members[i].Kind == BotMember {
+			r.members[i].Difficulty = difficulty
+		}
+	}
+	r.members[r.memberIndex(playerID)].Ready = true
+	return m.start(r)
+}
+
 // returnToLobby requires m.mu and a completed current game. It discards the
 // game and keeps members, rules and host. Human readiness is cleared; bots stay
 // ready.

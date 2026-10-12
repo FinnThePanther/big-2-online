@@ -38,6 +38,8 @@ func sameCommand(a, b Command) bool {
 		return a.GameID == b.GameID && a.ExpectedGameRevision == b.ExpectedGameRevision
 	case RequestRematch, ReturnToLobby:
 		return a.GameID == b.GameID
+	case RematchWithDifficulty:
+		return a.GameID == b.GameID && a.Difficulty == b.Difficulty
 	default:
 		return false
 	}

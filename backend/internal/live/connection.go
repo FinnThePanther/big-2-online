@@ -298,7 +298,7 @@ func eventKind(command rooms.CommandKind, result rooms.CommandResult) string {
 			kind = protocol.TypeGameCompleted
 		}
 	}
-	if command == rooms.RequestRematch && result.Changed && result.GameRevision == 1 {
+	if (command == rooms.RequestRematch || command == rooms.RematchWithDifficulty) && result.Changed && result.GameRevision == 1 {
 		// A completed game never has revision 1, so this readiness started the next game.
 		kind = protocol.TypeGameStarted
 	}

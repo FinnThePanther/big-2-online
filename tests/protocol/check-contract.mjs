@@ -28,6 +28,7 @@ const commandTypes = {
   pass: "PassCommand",
   request_rematch: "RequestRematchCommand",
   return_to_lobby: "ReturnToLobbyCommand",
+  rematch_with_difficulty: "RematchWithDifficultyCommand",
   add_bot: "AddBotCommand",
   remove_bot: "RemoveBotCommand",
   sync_state: "SyncStateCommand",

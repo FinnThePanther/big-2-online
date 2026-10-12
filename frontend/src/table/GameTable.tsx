@@ -15,11 +15,12 @@ import {
   type TargetAndTransition,
 } from 'motion/react'
 import { HeaderAction } from '../app/AppShell'
+import DifficultyPicker from '../app/DifficultyPicker'
 import PlayingCard from '../cards/PlayingCard'
 import Hand from '../hand/Hand'
 import { useHandSelection } from '../hand/useHandSelection'
 import type { GameClient } from '../net/client'
-import type { Card, GameState, Member } from '../protocol/types'
+import type { Card, Difficulty, GameState, Member } from '../protocol/types'
 import { actionAvailability, type FeedbackGroup } from './actions'
 import { seatLabel, tableModel, type OpponentSeat } from './model'
 import { motionMs, planTransition } from './motion'
@@ -143,6 +144,20 @@ export default function GameTable({
   // Alone with bots, leaving deletes the room; no one is left to go anywhere.
   const practice =
     members.filter((member) => member.kind !== 'bot').length === 1
+  // The bots' difficulty when they all share one; null when they differ.
+  const botDifficulties = new Set(
+    members.filter((member) => member.kind === 'bot').map((m) => m.difficulty),
+  )
+  const botDifficulty =
+    botDifficulties.size === 1 ? ([...botDifficulties][0] ?? null) : null
+  // A choice belongs to the game it was made in, so each game-over starts
+  // again from the bots' own difficulty.
+  const [choice, setChoice] = useState<{
+    gameId: string
+    difficulty: Difficulty
+  } | null>(null)
+  const selectedDifficulty =
+    choice?.gameId === game.game_id ? choice.difficulty : botDifficulty
   const leaveConsequence = practice
     ? game.complete
       ? 'This closes the room.'
@@ -287,6 +302,15 @@ export default function GameTable({
                 )}
               </p>
             )}
+            {game.complete && practice && !confirmingLeave && (
+              <DifficultyPicker
+                value={selectedDifficulty}
+                onChange={(difficulty) =>
+                  setChoice({ gameId: game.game_id, difficulty })
+                }
+                disabled={model.self.ready || pending !== null || !connected}
+              />
+            )}
             <div className="action-row">
               {confirmingLeave ? (
                 <>
@@ -332,7 +356,17 @@ export default function GameTable({
                     disabled={
                       model.self.ready || pending !== null || !connected
                     }
-                    onClick={() => submit('rematch', [])}
+                    onClick={() =>
+                      submit(
+                        'rematch',
+                        [],
+                        practice &&
+                          selectedDifficulty !== null &&
+                          selectedDifficulty !== botDifficulty
+                          ? selectedDifficulty
+                          : undefined,
+                      )
+                    }
                   />
                 </>
               ) : (

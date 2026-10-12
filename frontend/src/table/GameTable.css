@@ -369,6 +369,19 @@
   -webkit-line-clamp: 2;
 }
 
+/* The game-over difficulty choice sits centred just above the actions. */
+.table-actions .bot-picker {
+  flex: none;
+  flex-wrap: nowrap;
+  justify-content: center;
+  margin-bottom: 0.25rem;
+}
+
+.table-actions .bot-picker button {
+  min-height: 2.75rem;
+  touch-action: manipulation;
+}
+
 .action-row {
   display: flex;
   flex: none;
