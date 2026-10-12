@@ -260,6 +260,7 @@ export default function TablePreview() {
     connected: seat !== offline,
     kind: 'human',
     difficulty: null,
+    stand_in: false,
   }))
 
   useEffect(() => {

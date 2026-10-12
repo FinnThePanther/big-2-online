@@ -147,6 +147,12 @@
   border-style: dashed;
 }
 
+/* The longest label, so it drops the icon and tightens to fit the seat width. */
+.badge-standIn {
+  padding: 0 0.25rem;
+  font-size: 0.6875rem;
+}
+
 .badge-ready {
   border-color: #0b4f49;
   color: #0b4f49;

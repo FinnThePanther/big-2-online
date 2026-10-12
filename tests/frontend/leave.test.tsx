@@ -57,6 +57,7 @@ const everyone: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, i) => ({
   connected: true,
   kind: "human",
   difficulty: null,
+  stand_in: false,
 }));
 const bot = (index: number): Member => ({
   player_id: `player-${index}`,
@@ -65,6 +66,7 @@ const bot = (index: number): Member => ({
   connected: false,
   kind: "bot",
   difficulty: "easy",
+  stand_in: false,
 });
 const practiceMembers = [everyone[0], bot(1), bot(2), bot(3)];
 const gameState = (complete: boolean): GameState => ({

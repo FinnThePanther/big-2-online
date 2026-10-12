@@ -72,9 +72,11 @@ type Server struct {
 	scheduling   bool
 	batches      [][]delivery
 	lastConnID   int64
-	// moves holds at most one pending bot move per room code. moveCalls counts
-	// scheduled callbacks that have not been stopped or returned.
+	// moves holds at most one pending bot move per room code, and standIns at
+	// most one stand-in wait. moveCalls counts the callbacks of both that have
+	// not been stopped or returned.
 	moves     map[string]*botMove
+	standIns  map[string]*standInWait
 	moveCalls sync.WaitGroup
 }
 
@@ -116,7 +118,7 @@ func New(manager *rooms.Manager, options Options) (*Server, error) {
 	if err := defaultBotOptions(&options); err != nil {
 		return nil, err
 	}
-	s := &Server{manager: manager, options: options, all: map[*connection]bool{}, pending: map[net.Conn]bool{}, active: map[rooms.Identity]*connection{}, moves: map[string]*botMove{}, finished: make(chan struct{})}
+	s := &Server{manager: manager, options: options, all: map[*connection]bool{}, pending: map[net.Conn]bool{}, active: map[rooms.Identity]*connection{}, moves: map[string]*botMove{}, standIns: map[string]*standInWait{}, finished: make(chan struct{})}
 	return s, nil
 }
 
@@ -202,6 +204,9 @@ func (s *Server) beginShutdown() {
 		}
 		for code := range s.moves {
 			s.cancelMoveLocked(code)
+		}
+		for code := range s.standIns {
+			s.cancelStandInLocked(code)
 		}
 		s.mu.Unlock()
 		handlersDone := make(chan struct{})
@@ -312,6 +317,7 @@ func (s *Server) endLocked(c *connection, code int, reason string) {
 		}
 		if changed && !s.stopping {
 			s.broadcastLocked(c.claim.Identity().RoomCode, c)
+			s.standInResumeLocked(c.claim.Identity().RoomCode)
 		}
 	}
 }

@@ -29,6 +29,7 @@ const members: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, seat) => ({
   connected: true,
   kind: "human",
   difficulty: null,
+  stand_in: false,
 }));
 
 const gameId = "11111111-1111-4111-8111-111111111111";
@@ -482,6 +483,7 @@ describe("actionReducer seat takeover notice", () => {
     connected: false,
     kind: "bot",
     difficulty: "easy",
+    stand_in: false,
   });
   const replaced = (...bots: [number, string][]): Member[] =>
     members.map(

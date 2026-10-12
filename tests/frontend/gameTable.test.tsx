@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { cardLabel, faceDownLabel } from "../../frontend/src/cards/cards";
 import type { GameClient } from "../../frontend/src/net/client";
@@ -23,6 +23,7 @@ const members: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, seat) => ({
   connected: name !== "Cy",
   kind: "human",
   difficulty: null,
+  stand_in: false,
 }));
 
 const hand = [c(1, 1), c(10, 3), c(13, 4)];
@@ -109,6 +110,27 @@ function renderTable(overrides: Partial<GameState> = {}, connected = true) {
 }
 
 describe("GameTable", () => {
+  it("marks a stand-in seat as Bot playing and says so in the caption on its turn", () => {
+    const standIn = members.map((member, seat) =>
+      seat === 2 ? { ...member, stand_in: true } : member,
+    );
+    const onTurn = { ...game, turn: 2 };
+    render(
+      <GameTable
+        game={onTurn}
+        members={standIn}
+        client={fakeClient(onTurn).client}
+        connected
+      />,
+    );
+
+    const seat = screen.getByRole("group", {
+      name: /^Cy, .*bot playing/,
+    });
+    expect(within(seat).getByText("Bot playing")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Bot playing for Cy");
+  });
+
   it("names each opponent seat, shows the trick caption, and renders only the hand and trick as card faces", () => {
     render(
       <GameTable
@@ -643,6 +665,7 @@ describe("GameTable rematch", () => {
       connected: false,
       kind: "bot",
       difficulty: "easy",
+      stand_in: false,
     };
     const afterTakeover = [bot, ...members.slice(1)];
     deliver("room_updated", game, afterTakeover);

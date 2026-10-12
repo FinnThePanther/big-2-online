@@ -217,6 +217,10 @@ func (c *connection) processLocked(cmd command) {
 			batch = append(batch, s.presenceLocked(view.Code, c)...)
 		}
 		s.scheduleLocked(batch)
+		// A returning stand-in has already been cleared; its pending move must not run.
+		if move := s.moves[view.Code]; move != nil && move.playerID == claim.Identity().PlayerID {
+			s.cancelMoveLocked(view.Code)
+		}
 		s.botResumeLocked(view.Code)
 		return
 	}

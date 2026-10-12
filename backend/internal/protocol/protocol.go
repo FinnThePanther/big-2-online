@@ -250,6 +250,7 @@ type Member struct {
 	Connected   bool        `json:"connected"`
 	Kind        MemberKind  `json:"kind"`
 	Difficulty  *Difficulty `json:"difficulty"` // null for humans
+	StandIn     bool        `json:"stand_in"`   // a bot is playing for this disconnected human
 }
 
 type GameState struct {

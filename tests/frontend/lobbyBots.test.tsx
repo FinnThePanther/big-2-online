@@ -53,6 +53,7 @@ const human = (index: number, name: string): Member => ({
   connected: true,
   kind: "human",
   difficulty: null,
+  stand_in: false,
 });
 // The server reports bots as ready and never connected.
 const bot: Member = {
@@ -62,6 +63,7 @@ const bot: Member = {
   connected: false,
   kind: "bot",
   difficulty: "easy",
+  stand_in: false,
 };
 const lobby = (
   revision: number,

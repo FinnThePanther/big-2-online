@@ -188,6 +188,8 @@ V0 does not calculate scores after the first player wins. DEV-73 defines no furt
 
 If a player leaves a room after its game has started and before the game ends, a bot takes that player's seat. The bot keeps the player's cards and place in the turn order, and the game continues. If only bots would remain, the room closes instead. If a player leaves after the game has ended, the room returns to the lobby with the remaining players.
 
+If it is the turn of a player who has been disconnected, while another player is connected, and that player has not reconnected within 60 seconds, a bot plays for them until they reconnect. The player keeps their seat and cards and plays again as soon as they reconnect.
+
 ## V0 rule settings
 
 ### Standalone triplets

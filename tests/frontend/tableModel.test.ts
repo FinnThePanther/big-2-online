@@ -20,6 +20,7 @@ const members: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, seat) => ({
   connected: true,
   kind: "human",
   difficulty: null,
+  stand_in: false,
 }));
 const withConnected = (connected: readonly boolean[]): Member[] =>
   members.map((member, seat) => ({ ...member, connected: connected[seat] }));
@@ -30,6 +31,12 @@ const withBotCy = (): Member[] =>
     seat === 2
       ? { ...member, kind: "bot", difficulty: "easy", connected: false }
       : member,
+  );
+
+// Cy is a disconnected human whom the server has put on autopilot.
+const withStandInCy = (): Member[] =>
+  withConnected([true, true, false, true]).map((member, seat) =>
+    seat === 2 ? { ...member, stand_in: true } : member,
   );
 
 const emptyPlay = { type: 0 as const, cards: [] };
@@ -118,6 +125,35 @@ describe("tableModel opponents", () => {
     },
   );
 
+  // Seat 0 is connected, seat 1 is an offline human, seat 2 is a stand-in
+  // (offline, but flagged) and seat 3 is a bot. Only seat 2 is a stand-in.
+  it.each(rotations)(
+    "flags only the stand-in seat, which stays offline, for local seat $local",
+    ({ local, seats }) => {
+      const roomMembers = withStandInCy().map((member, seat) =>
+        seat === 3
+          ? { ...member, kind: "bot" as const, difficulty: "easy" as const }
+          : member,
+      );
+      roomMembers[1] = { ...roomMembers[1], connected: false };
+
+      const bySeat = new Map(
+        tableModel(game(local), roomMembers).opponents.map((o) => [o.seat, o]),
+      );
+      const state = (seat: number) => {
+        const { standIn, offline } = bySeat.get(seat)!;
+        return { standIn, offline };
+      };
+      const expected = new Map([
+        [0, { standIn: false, offline: false }],
+        [1, { standIn: false, offline: true }],
+        [2, { standIn: true, offline: true }],
+        [3, { standIn: false, offline: false }],
+      ]);
+      for (const seat of seats) expect(state(seat)).toEqual(expected.get(seat));
+    },
+  );
+
   it.each(rotations)(
     "marks nobody active when the game is complete (turn -1), local seat $local",
     ({ local }) => {
@@ -154,6 +190,18 @@ describe("tableModel caption", () => {
       state: { turn: 2 },
       members: withBotCy(),
       caption: "Cy to lead",
+    },
+    {
+      name: "a stand-in on turn is named as playing, beating a non-empty trick",
+      state: { turn: 2, current_play: pairOfEights, last_player: 3 },
+      members: withStandInCy(),
+      caption: "Bot playing for Cy",
+    },
+    {
+      name: "a stand-in on turn is named as playing on an empty trick",
+      state: { turn: 2 },
+      members: withStandInCy(),
+      caption: "Bot playing for Cy",
     },
     {
       name: "an offline player who is not on turn does not change the caption",
@@ -320,6 +368,7 @@ describe("seatLabel", () => {
     offline: false,
     ready: false,
     bot: null,
+    standIn: false,
     ...overrides,
   });
 
@@ -364,5 +413,12 @@ describe("seatLabel", () => {
     },
   ])("$name", ({ seat: input, label }) => {
     expect(seatLabel(input)).toBe(label);
+  });
+
+  it("says bot playing for a stand-in seat while keeping it offline", () => {
+    const label = seatLabel(seat({ offline: true, standIn: true }));
+
+    expect(label).toContain("bot playing");
+    expect(label).toContain("offline");
   });
 });

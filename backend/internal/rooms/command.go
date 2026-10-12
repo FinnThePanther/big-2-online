@@ -125,9 +125,10 @@ func (m *Manager) Execute(connection Connection, command Command) (CommandResult
 	return result, err
 }
 
-// ExecuteBot applies a trusted play or pass for a bot member. Server code calls
-// it; it needs no session, connection, or command ID, and it retains no outcome.
-// It shares the preconditions and transition of a human's play or pass.
+// ExecuteBot applies a trusted play or pass for a bot member, or for a human
+// while a bot stands in for them. Server code calls it; it needs no session,
+// connection, or command ID, and it retains no outcome. It shares the
+// preconditions and transition of a human's play or pass.
 func (m *Manager) ExecuteBot(code, botID string, command Command) (CommandResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -138,10 +139,60 @@ func (m *Manager) ExecuteBot(code, botID string, command Command) (CommandResult
 	if command.Kind != Play && command.Kind != Pass {
 		return CommandResult{}, ErrInvalidCommand
 	}
-	if index := r.memberIndex(botID); index < 0 || r.members[index].Kind != BotMember {
+	if index := r.memberIndex(botID); index < 0 || (r.members[index].Kind != BotMember && !r.members[index].StandIn) {
 		return CommandResult{}, ErrInvalidCommand
 	}
 	return m.execute(r, botID, command)
+}
+
+// StartStandIn is trusted server code. It marks a disconnected human a stand-in
+// when it is their turn in an unfinished game and another human is connected,
+// advancing the revision once. Otherwise it changes nothing.
+func (m *Manager) StartStandIn(code, playerID string) (CommandResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.find(code)
+	if err != nil {
+		return CommandResult{}, err
+	}
+	index := r.memberIndex(playerID)
+	if index < 0 {
+		return CommandResult{}, ErrInvalidCommand
+	}
+	if r.state == nil {
+		return CommandResult{}, ErrGameNotStarted
+	}
+	member := r.members[index]
+	if member.Kind != HumanMember || member.Connected || member.StandIn {
+		return CommandResult{}, ErrInvalidCommand
+	}
+	if !slices.ContainsFunc(r.members, func(other Member) bool { return other.Kind == HumanMember && other.Connected }) {
+		return CommandResult{}, ErrInvalidCommand
+	}
+	view, err := r.playerView(playerID)
+	if err != nil {
+		return CommandResult{}, fmt.Errorf("%w: %v", ErrInternal, err)
+	}
+	if view.Game.Complete {
+		return CommandResult{}, ErrGameComplete
+	}
+	if view.Game.Turn != index {
+		return CommandResult{}, ErrNotYourTurn
+	}
+	if err := r.canChange(); err != nil {
+		return CommandResult{}, ErrInternal
+	}
+	candidate := *r
+	candidate.members = slices.Clone(r.members)
+	candidate.members[index].StandIn = true
+	candidate.revision++
+	result, err := candidate.commandResult()
+	if err != nil {
+		return CommandResult{}, fmt.Errorf("%w: %v", ErrInternal, err)
+	}
+	result.Changed = true
+	*r = candidate
+	return result, nil
 }
 
 // execute requires m.mu and a member of r. It is the single mutation path for

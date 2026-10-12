@@ -23,6 +23,7 @@ function member(index: number, overrides: Partial<Member> = {}): Member {
     connected: true,
     kind: "human",
     difficulty: null,
+    stand_in: false,
     ...overrides,
   };
 }
