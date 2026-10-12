@@ -1,22 +1,23 @@
 :root {
-  --color-page-bg: #f4f6f1;
+  --color-page-bg: #f5f5f5;
   --color-surface-bg: #ffffff;
-  --color-text: #172a27;
-  --color-text-muted: #4a5f5b;
-  --color-border: #5d716d;
-  --color-accent: #0b4f49;
+  --color-text: #171717;
+  --color-text-muted: #525252;
+  --color-border: #737373;
+  --color-accent: #333333;
   --color-on-accent: #ffffff;
   --color-error: #a4262c;
   --color-warning: #7a4a00;
-  --color-focus-ring: #1d5fd1;
-  --color-table-bg: #dfe9e1;
-  --color-table-border: #c3d4c8;
-  --color-card-selection: #0b4f49;
-  --color-game-turn: #0b4f49;
-  --color-game-ready: #0b4f49;
-  --color-game-result: #0b4f49;
-  --color-game-placeholder-border: rgb(23 42 39 / 0.25);
+  --color-focus-ring: #111111;
+  --color-table-bg: #e5e5e5;
+  --color-table-border: #d4d4d4;
+  --color-card-selection: #333333;
+  --color-game-turn: #333333;
+  --color-game-ready: #333333;
+  --color-game-result: #333333;
+  --color-game-placeholder-border: rgb(23 23 23 / 0.25);
 
+  color-scheme: light;
   font-family: system-ui, sans-serif;
   color: var(--color-text);
   background: var(--color-page-bg);
@@ -340,7 +341,13 @@ button.toggle[aria-pressed='true'] {
   border-radius: 5% / 3.57%;
 }
 
-.playing-card img {
+.playing-card-back {
+  fill: var(--color-accent);
+  stroke: var(--color-border);
+}
+
+.playing-card img,
+.playing-card-back {
   display: block;
   width: 100%;
   height: 100%;
@@ -421,4 +428,62 @@ button.header-leave {
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
+}
+
+:root[data-resolved-appearance='dark'] {
+  color-scheme: dark;
+}
+
+.app-header-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+button.header-appearance {
+  padding: 0.25rem 1rem;
+  font-size: 0.875rem;
+}
+
+.appearance-dialog {
+  box-sizing: border-box;
+  width: min(22rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 1.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  color: var(--color-text);
+  background: var(--color-surface-bg);
+}
+
+.appearance-dialog::backdrop {
+  background: var(--color-page-bg);
+  opacity: 0.8;
+}
+
+.appearance-dialog h2 {
+  margin: 0 0 1rem;
+  font-size: 1.375rem;
+}
+
+.appearance-dialog label {
+  margin-bottom: 1rem;
+}
+
+.appearance-dialog select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface-bg);
+}
+
+:where(button, input, select, textarea, a):focus-visible {
+  outline: 3px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }

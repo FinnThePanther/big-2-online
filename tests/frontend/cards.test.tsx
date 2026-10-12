@@ -74,7 +74,7 @@ describe("card assets and labels", () => {
 });
 
 describe("PlayingCard markup", () => {
-  it("renders a face-down card without leaking card identity", () => {
+  it("renders a themed rounded face-down card without leaking card identity", () => {
     const html = renderToStaticMarkup(
       createElement(PlayingCard, { faceDown: true }),
     );
@@ -82,7 +82,27 @@ describe("PlayingCard markup", () => {
     expect(faceDownLabel).toBe("Face-down card");
     expect(html).toContain('role="img"');
     expect(html).toContain(`aria-label="${faceDownLabel}"`);
-    expect(html).toContain(cardBackUrl);
+    const svg = html.match(/<svg\b[^>]*>/)?.[0];
+    expect(svg).toBeDefined();
+    expect(svg).toContain('class="playing-card-back"');
+    expect(svg).toContain('aria-hidden="true"');
+    expect(svg).toContain('focusable="false"');
+    expect(svg).toContain('viewBox="-120 -168 240 336"');
+    expect(svg).toContain('preserveAspectRatio="none"');
+    const rectangles = html.match(/<rect\b[^>]*>/g) ?? [];
+    expect(rectangles).toHaveLength(1);
+    expect(rectangles[0]).not.toMatch(/\b(?:fill|stroke|style)=/);
+    for (const attribute of [
+      'width="239"',
+      'height="335"',
+      'x="-119.5"',
+      'y="-167.5"',
+      'rx="12"',
+      'ry="12"',
+    ]) {
+      expect(rectangles[0]).toContain(attribute);
+    }
+    expect(html).not.toContain("<img");
     for (const { card } of expected) {
       expect(html).not.toContain(cardFaceUrl(card));
     }

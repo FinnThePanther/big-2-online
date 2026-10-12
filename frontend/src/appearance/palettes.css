@@ -1,0 +1,244 @@
+/* Monochrome Light is the global baseline in index.css. */
+:root[data-palette='green'][data-resolved-appearance='light'] {
+  --color-page-bg: #f4f6f1;
+  --color-surface-bg: #ffffff;
+  --color-text: #172a27;
+  --color-text-muted: #4a5f5b;
+  --color-border: #5d716d;
+  --color-accent: #0b4f49;
+  --color-on-accent: #ffffff;
+  --color-error: #a4262c;
+  --color-warning: #7a4a00;
+  --color-focus-ring: #1d5fd1;
+  --color-table-bg: #dfe9e1;
+  --color-table-border: #c3d4c8;
+  --color-card-selection: #0b4f49;
+  --color-game-turn: #0b4f49;
+  --color-game-ready: #0b4f49;
+  --color-game-result: #0b4f49;
+  --color-game-placeholder-border: rgb(23 42 39 / 0.25);
+}
+
+:root[data-palette='green'][data-resolved-appearance='dark'] {
+  --color-page-bg: #101917;
+  --color-surface-bg: #192823;
+  --color-text: #f1f5f9;
+  --color-text-muted: #cbd5e1;
+  --color-border: #94a3b8;
+  --color-accent: #86efac;
+  --color-on-accent: #0f172a;
+  --color-error: #fca5a5;
+  --color-warning: #fcd34d;
+  --color-focus-ring: #93c5fd;
+  --color-table-bg: #20352c;
+  --color-table-border: #475569;
+  --color-card-selection: #0b4f49;
+  --color-game-turn: #86efac;
+  --color-game-ready: #86efac;
+  --color-game-result: #86efac;
+  --color-game-placeholder-border: rgb(241 245 249 / 0.25);
+}
+
+:root[data-palette='blue'][data-resolved-appearance='light'] {
+  --color-page-bg: #f3f6fc;
+  --color-surface-bg: #ffffff;
+  --color-text: #172a27;
+  --color-text-muted: #4a5f5b;
+  --color-border: #5d716d;
+  --color-accent: #174ea6;
+  --color-on-accent: #ffffff;
+  --color-error: #a4262c;
+  --color-warning: #7a4a00;
+  --color-focus-ring: #1d5fd1;
+  --color-table-bg: #e0e9f8;
+  --color-table-border: #cbd5e1;
+  --color-card-selection: #174ea6;
+  --color-game-turn: #174ea6;
+  --color-game-ready: #174ea6;
+  --color-game-result: #174ea6;
+  --color-game-placeholder-border: rgb(23 42 39 / 0.25);
+}
+
+:root[data-palette='blue'][data-resolved-appearance='dark'] {
+  --color-page-bg: #111827;
+  --color-surface-bg: #1b293d;
+  --color-text: #f1f5f9;
+  --color-text-muted: #cbd5e1;
+  --color-border: #94a3b8;
+  --color-accent: #93c5fd;
+  --color-on-accent: #0f172a;
+  --color-error: #fca5a5;
+  --color-warning: #fcd34d;
+  --color-focus-ring: #93c5fd;
+  --color-table-bg: #20334f;
+  --color-table-border: #475569;
+  --color-card-selection: #174ea6;
+  --color-game-turn: #93c5fd;
+  --color-game-ready: #93c5fd;
+  --color-game-result: #93c5fd;
+  --color-game-placeholder-border: rgb(241 245 249 / 0.25);
+}
+
+:root[data-palette='purple'][data-resolved-appearance='light'] {
+  --color-page-bg: #f8f4fc;
+  --color-surface-bg: #ffffff;
+  --color-text: #172a27;
+  --color-text-muted: #4a5f5b;
+  --color-border: #5d716d;
+  --color-accent: #6b21a8;
+  --color-on-accent: #ffffff;
+  --color-error: #a4262c;
+  --color-warning: #7a4a00;
+  --color-focus-ring: #1d5fd1;
+  --color-table-bg: #eee3f8;
+  --color-table-border: #cbd5e1;
+  --color-card-selection: #6b21a8;
+  --color-game-turn: #6b21a8;
+  --color-game-ready: #6b21a8;
+  --color-game-result: #6b21a8;
+  --color-game-placeholder-border: rgb(23 42 39 / 0.25);
+}
+
+:root[data-palette='purple'][data-resolved-appearance='dark'] {
+  --color-page-bg: #191222;
+  --color-surface-bg: #281d36;
+  --color-text: #f1f5f9;
+  --color-text-muted: #cbd5e1;
+  --color-border: #94a3b8;
+  --color-accent: #d8b4fe;
+  --color-on-accent: #0f172a;
+  --color-error: #fca5a5;
+  --color-warning: #fcd34d;
+  --color-focus-ring: #93c5fd;
+  --color-table-bg: #352449;
+  --color-table-border: #475569;
+  --color-card-selection: #6b21a8;
+  --color-game-turn: #d8b4fe;
+  --color-game-ready: #d8b4fe;
+  --color-game-result: #d8b4fe;
+  --color-game-placeholder-border: rgb(241 245 249 / 0.25);
+}
+
+:root[data-palette='red'][data-resolved-appearance='light'] {
+  --color-page-bg: #fcf4f4;
+  --color-surface-bg: #ffffff;
+  --color-text: #172a27;
+  --color-text-muted: #4a5f5b;
+  --color-border: #5d716d;
+  --color-accent: #991b1b;
+  --color-on-accent: #ffffff;
+  --color-error: #a4262c;
+  --color-warning: #7a4a00;
+  --color-focus-ring: #1d5fd1;
+  --color-table-bg: #f7e2e2;
+  --color-table-border: #cbd5e1;
+  --color-card-selection: #991b1b;
+  --color-game-turn: #991b1b;
+  --color-game-ready: #991b1b;
+  --color-game-result: #991b1b;
+  --color-game-placeholder-border: rgb(23 42 39 / 0.25);
+}
+
+:root[data-palette='red'][data-resolved-appearance='dark'] {
+  --color-page-bg: #201313;
+  --color-surface-bg: #301e1e;
+  --color-text: #f1f5f9;
+  --color-text-muted: #cbd5e1;
+  --color-border: #94a3b8;
+  --color-accent: #fca5a5;
+  --color-on-accent: #0f172a;
+  --color-error: #fca5a5;
+  --color-warning: #fcd34d;
+  --color-focus-ring: #93c5fd;
+  --color-table-bg: #402727;
+  --color-table-border: #475569;
+  --color-card-selection: #991b1b;
+  --color-game-turn: #fca5a5;
+  --color-game-ready: #fca5a5;
+  --color-game-result: #fca5a5;
+  --color-game-placeholder-border: rgb(241 245 249 / 0.25);
+}
+
+:root[data-palette='orange'][data-resolved-appearance='light'] {
+  --color-page-bg: #fcf6ef;
+  --color-surface-bg: #ffffff;
+  --color-text: #172a27;
+  --color-text-muted: #4a5f5b;
+  --color-border: #5d716d;
+  --color-accent: #9a3412;
+  --color-on-accent: #ffffff;
+  --color-error: #a4262c;
+  --color-warning: #7a4a00;
+  --color-focus-ring: #1d5fd1;
+  --color-table-bg: #f7e7d4;
+  --color-table-border: #cbd5e1;
+  --color-card-selection: #9a3412;
+  --color-game-turn: #9a3412;
+  --color-game-ready: #9a3412;
+  --color-game-result: #9a3412;
+  --color-game-placeholder-border: rgb(23 42 39 / 0.25);
+}
+
+:root[data-palette='orange'][data-resolved-appearance='dark'] {
+  --color-page-bg: #20170f;
+  --color-surface-bg: #302318;
+  --color-text: #f1f5f9;
+  --color-text-muted: #cbd5e1;
+  --color-border: #94a3b8;
+  --color-accent: #fdba74;
+  --color-on-accent: #0f172a;
+  --color-error: #fca5a5;
+  --color-warning: #fcd34d;
+  --color-focus-ring: #93c5fd;
+  --color-table-bg: #402f20;
+  --color-table-border: #475569;
+  --color-card-selection: #9a3412;
+  --color-game-turn: #fdba74;
+  --color-game-ready: #fdba74;
+  --color-game-result: #fdba74;
+  --color-game-placeholder-border: rgb(241 245 249 / 0.25);
+}
+
+:root[data-palette='monochrome'][data-resolved-appearance='dark'] {
+  --color-page-bg: #171717;
+  --color-surface-bg: #262626;
+  --color-text: #f5f5f5;
+  --color-text-muted: #d4d4d4;
+  --color-border: #a3a3a3;
+  --color-accent: #d4d4d4;
+  --color-on-accent: #171717;
+  --color-error: #fca5a5;
+  --color-warning: #fcd34d;
+  --color-focus-ring: #e5e5e5;
+  --color-table-bg: #333333;
+  --color-table-border: #525252;
+  --color-card-selection: #333333;
+  --color-game-turn: #d4d4d4;
+  --color-game-ready: #d4d4d4;
+  --color-game-result: #d4d4d4;
+  --color-game-placeholder-border: rgb(245 245 245 / 0.25);
+}
+
+/* Resolve the default System appearance while the application bundle loads. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-resolved-appearance]) {
+    --color-page-bg: #171717;
+    --color-surface-bg: #262626;
+    --color-text: #f5f5f5;
+    --color-text-muted: #d4d4d4;
+    --color-border: #a3a3a3;
+    --color-accent: #d4d4d4;
+    --color-on-accent: #171717;
+    --color-error: #fca5a5;
+    --color-warning: #fcd34d;
+    --color-focus-ring: #e5e5e5;
+    --color-table-bg: #333333;
+    --color-table-border: #525252;
+    --color-card-selection: #333333;
+    --color-game-turn: #d4d4d4;
+    --color-game-ready: #d4d4d4;
+    --color-game-result: #d4d4d4;
+    --color-game-placeholder-border: rgb(245 245 245 / 0.25);
+    color-scheme: dark;
+  }
+}

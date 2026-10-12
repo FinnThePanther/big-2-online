@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import AppShell from './AppShell'
+import type { AppearanceController } from '../appearance/controller'
 import EntryScreen from './EntryScreen'
 import RoomScreen from './RoomScreen'
 import { decideStartup, roomFromSearch, urlWithoutRoom } from './flow'
@@ -21,8 +22,10 @@ function removeRoomParameter() {
 
 export default function App({
   updates = null,
+  appearance,
 }: {
   updates?: AppUpdates | null
+  appearance?: AppearanceController
 }) {
   const pendingRef = useRef({ registration: false, mutation: false })
   const [pending, setPending] = useState(false)
@@ -187,6 +190,7 @@ export default function App({
 
   return (
     <AppShell
+      appearance={appearance}
       status={`Backend: ${backendStatus}`}
       notice={
         updates && (
