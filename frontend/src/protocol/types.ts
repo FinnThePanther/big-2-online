@@ -111,6 +111,8 @@ export interface Member {
   connected: boolean
   kind: MemberKind
   difficulty: Difficulty | null
+  // A bot is playing this disconnected human's turns until they reconnect.
+  stand_in: boolean
 }
 export interface GameState {
   game_id: string

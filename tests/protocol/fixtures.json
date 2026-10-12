@@ -154,7 +154,8 @@
             "ready": false,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-b",
@@ -162,7 +163,8 @@
             "ready": false,
             "connected": false,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           }
         ],
         "rules": {
@@ -187,7 +189,8 @@
             "ready": false,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-b",
@@ -195,7 +198,8 @@
             "ready": false,
             "connected": false,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-c",
@@ -203,7 +207,8 @@
             "ready": true,
             "connected": false,
             "kind": "bot",
-            "difficulty": "easy"
+            "difficulty": "easy",
+            "stand_in": false
           },
           {
             "player_id": "player-d",
@@ -211,7 +216,8 @@
             "ready": true,
             "connected": false,
             "kind": "bot",
-            "difficulty": "hard"
+            "difficulty": "hard",
+            "stand_in": false
           }
         ],
         "rules": {
@@ -236,7 +242,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-b",
@@ -244,7 +251,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-c",
@@ -252,7 +260,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-d",
@@ -260,7 +269,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           }
         ],
         "rules": {
@@ -358,15 +368,17 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-b",
             "display_name": "Åda 🐾",
             "ready": true,
-            "connected": true,
+            "connected": false,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": true
           },
           {
             "player_id": "player-c",
@@ -374,7 +386,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-d",
@@ -382,7 +395,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           }
         ],
         "rules": {
@@ -481,7 +495,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-b",
@@ -489,7 +504,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-c",
@@ -497,7 +513,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-d",
@@ -505,7 +522,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           }
         ],
         "rules": {
@@ -599,7 +617,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-b",
@@ -607,7 +626,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-c",
@@ -615,7 +635,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-d",
@@ -623,7 +644,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           }
         ],
         "rules": {
@@ -673,7 +695,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-b",
@@ -681,7 +704,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-c",
@@ -689,7 +713,8 @@
             "ready": true,
             "connected": true,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           },
           {
             "player_id": "player-d",
@@ -697,7 +722,8 @@
             "ready": true,
             "connected": false,
             "kind": "human",
-            "difficulty": null
+            "difficulty": null,
+            "stand_in": false
           }
         ],
         "rules": {

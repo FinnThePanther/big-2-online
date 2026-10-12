@@ -21,7 +21,7 @@ func stateEvent(kind string, view rooms.PlayerView) protocol.StateEvent {
 		Rules: protocol.Rules{AllowTriplets: view.Rules.AllowTriplets},
 	}
 	for _, member := range view.Members {
-		wire := protocol.Member{PlayerID: member.ID, DisplayName: member.DisplayName, Ready: member.Ready, Connected: member.Connected, Kind: protocol.KindHuman}
+		wire := protocol.Member{PlayerID: member.ID, DisplayName: member.DisplayName, Ready: member.Ready, Connected: member.Connected, Kind: protocol.KindHuman, StandIn: member.StandIn}
 		if member.Kind == rooms.BotMember {
 			wire.Kind = protocol.KindBot
 		}

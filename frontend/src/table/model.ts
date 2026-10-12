@@ -14,6 +14,8 @@ export interface OpponentSeat {
   offline: boolean
   // The bot's difficulty; null for a human.
   bot: Difficulty | null
+  // A bot is playing for this offline human; the seat stays offline.
+  standIn: boolean
   // Ready for a rematch; only ever set once the game is complete.
   ready: boolean
 }
@@ -48,6 +50,7 @@ export function tableModel(
       passed: game.passed[seat],
       offline: members[seat].kind === 'human' && !members[seat].connected,
       bot: members[seat].kind === 'bot' ? members[seat].difficulty : null,
+      standIn: members[seat].kind === 'human' && members[seat].stand_in,
       ready: isReady(game, members, seat),
     }
   })
@@ -90,12 +93,13 @@ function caption(
     return rematchCaption(game, members, rematchPending)
   }
   const { turn } = game
-  if (
-    turn !== -1 &&
-    members[turn].kind === 'human' &&
-    !members[turn].connected
-  ) {
-    return `Waiting for ${members[turn].display_name} to reconnect`
+  if (turn !== -1 && members[turn].kind === 'human') {
+    if (members[turn].stand_in) {
+      return `Bot playing for ${members[turn].display_name}`
+    }
+    if (!members[turn].connected) {
+      return `Waiting for ${members[turn].display_name} to reconnect`
+    }
   }
   if (game.current_play.cards.length > 0) {
     return game.last_player === game.seat
@@ -144,6 +148,7 @@ export function seatLabel(seat: OpponentSeat): string {
   if (seat.bot !== null) parts.push(`${difficultyLabels[seat.bot]} bot`)
   if (seat.active) parts.push('their turn')
   if (seat.passed) parts.push('passed')
+  if (seat.standIn) parts.push('bot playing')
   if (seat.offline) parts.push('offline')
   if (seat.ready) parts.push('ready for rematch')
   return parts.join(', ')

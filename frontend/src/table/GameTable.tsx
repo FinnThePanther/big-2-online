@@ -534,6 +534,7 @@ function Seat({
         <AnimatePresence>
           {seat.passed && <Badge key="passed" kind="passed" enter={enter} />}
         </AnimatePresence>
+        {seat.standIn && <Badge kind="standIn" />}
         {seat.offline && <Badge kind="offline" />}
         {seat.ready && <Badge kind="ready" />}
       </div>
@@ -629,6 +630,8 @@ const badges = {
       />
     ),
   },
+  // Text only: the icon would not fit the seat's width beside the full label.
+  standIn: { text: 'Bot playing', icon: null },
   offline: {
     text: 'Offline',
     // Circle with a slash.
@@ -663,9 +666,11 @@ function Badge({
       }}
       transition={{ duration: seconds(enterMs(reduce)), ease: 'easeOut' }}
     >
-      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-        {icon}
-      </svg>
+      {icon && (
+        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+          {icon}
+        </svg>
+      )}
       {text}
     </motion.span>
   )

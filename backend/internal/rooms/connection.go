@@ -26,7 +26,8 @@ func (c Connection) Identity() Identity {
 }
 
 // ConnectSession atomically replaces ownership and returns a detached safe view.
-// Seamless replacement does not change presence or the room revision.
+// Seamless replacement does not change presence or the room revision. A member
+// who was standing in stops doing so in the same revision as connecting.
 func (m *Manager) ConnectSession(token string) (Connection, PlayerView, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -53,9 +54,9 @@ func (m *Manager) ConnectSession(token string) (Connection, PlayerView, error) {
 	claim := Connection{manager: m, room: r, playerID: record.playerID, generation: m.nextConnection}
 	r.connections[record.playerID] = claim.generation
 	if !r.members[index].Connected {
-		r.members[index].Connected = true
+		r.members[index].Connected, r.members[index].StandIn = true, false
 		r.revision++
-		view.Members[index].Connected = true
+		view.Members[index].Connected, view.Members[index].StandIn = true, false
 		view.RoomRevision = r.revision
 	}
 	return claim, view, nil

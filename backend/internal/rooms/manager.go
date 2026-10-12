@@ -75,7 +75,8 @@ const (
 var botNames = [...]string{"Bot Ace", "Bot King", "Bot Queen", "Bot Jack"}
 
 // Member identifies a trusted caller and their explicit lobby readiness. A bot
-// is always ready and never connected.
+// is always ready and never connected. StandIn is set only on a disconnected
+// human whose turns a bot plays; connecting clears it.
 type Member struct {
 	ID          string
 	DisplayName string
@@ -83,6 +84,16 @@ type Member struct {
 	Connected   bool
 	Kind        MemberKind
 	Difficulty  Difficulty
+	StandIn     bool
+}
+
+// StandInDifficulty is the strength of a bot that plays for a human: the first
+// bot's in member order, or Easy when the room has none.
+func StandInDifficulty(members []Member) Difficulty {
+	if i := slices.IndexFunc(members, func(member Member) bool { return member.Kind == BotMember }); i >= 0 {
+		return members[i].Difficulty
+	}
+	return Easy
 }
 
 // Snapshot is detached from authoritative room state. Members' array positions
@@ -366,10 +377,7 @@ func (r *room) leave(playerID, botID string) error {
 	}
 	if botID != "" {
 		wasHost := playerID == r.hostID
-		difficulty := Easy
-		if i := slices.IndexFunc(r.members, func(member Member) bool { return member.Kind == BotMember }); i >= 0 {
-			difficulty = r.members[i].Difficulty
-		}
+		difficulty := StandInDifficulty(r.members)
 		name, ok := r.freeBotName()
 		if !ok {
 			return fmt.Errorf("no free bot name")
@@ -385,6 +393,7 @@ func (r *room) leave(playerID, botID string) error {
 	r.members = slices.Delete(r.members, index, index+1)
 	r.hostID = r.firstHuman()
 	r.clearReady()
+	r.clearStandIns()
 	r.state, r.gameID, r.gameRevision = nil, "", 0
 	return nil
 }
@@ -517,6 +526,7 @@ func (r *room) returnToLobby() error {
 	}
 	r.revision++
 	r.clearReady()
+	r.clearStandIns()
 	r.state, r.gameID, r.gameRevision = nil, "", 0
 	return nil
 }
@@ -653,6 +663,13 @@ func (r *room) clearReady() {
 		if r.members[index].Kind == HumanMember {
 			r.members[index].Ready = false
 		}
+	}
+}
+
+// clearStandIns ends every stand-in, for a room that is leaving its game.
+func (r *room) clearStandIns() {
+	for index := range r.members {
+		r.members[index].StandIn = false
 	}
 }
 

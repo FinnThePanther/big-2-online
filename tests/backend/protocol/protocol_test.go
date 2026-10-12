@@ -191,6 +191,11 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 	state := func(game protocol.GameState, revision int64) protocol.RoomState {
 		return protocol.RoomState{RoomCode: "ABCDEF", HostID: "player-a", SelfPlayerID: "player-a", Members: members, Started: true, RoomRevision: revision, Game: &game}
 	}
+	// Seat 1 is on turn in the move, disconnected, and played for by a bot.
+	// stand_in is a required member field on every member, true here.
+	moveState := state(move, 10)
+	moveState.Members = append(protocol.List[protocol.Member](nil), members...)
+	moveState.Members[1].Connected, moveState.Members[1].StandIn = false, true
 	recovery := state(reset, 16)
 	recovery.Members = append(protocol.List[protocol.Member](nil), members...)
 	recovery.Members[3].Connected = false
@@ -234,7 +239,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 		{"events", "lobby", protocol.StateEvent{Envelope: envelope(protocol.TypeStateSnapshot), State: lobby}, nil},
 		{"events", "room_updated", protocol.StateEvent{Envelope: envelope(protocol.TypeRoomUpdated), State: withBot}, nil},
 		{"events", "game_started", protocol.StateEvent{Envelope: envelope(protocol.TypeGameStarted), State: state(opening, 9)}, own},
-		{"events", "move", protocol.StateEvent{Envelope: envelope(protocol.TypeStateUpdated), State: state(move, 10)}, append(append([]protocol.Card{}, move.Hand...), protocol.Card{Rank: cards.Three, Suit: cards.Diamonds})},
+		{"events", "move", protocol.StateEvent{Envelope: envelope(protocol.TypeStateUpdated), State: moveState}, append(append([]protocol.Card{}, move.Hand...), protocol.Card{Rank: cards.Three, Suit: cards.Diamonds})},
 		{"events", "trick_reset", protocol.StateEvent{Envelope: envelope(protocol.TypeStateUpdated), State: state(reset, 13)}, move.Hand},
 		{"events", "game_completed", protocol.StateEvent{Envelope: envelope(protocol.TypeGameCompleted), State: state(complete, 58)}, []protocol.Card{{Rank: cards.Two, Suit: cards.Diamonds}}},
 		{"events", "recovery", protocol.StateEvent{Envelope: envelope(protocol.TypeStateSnapshot), State: recovery}, move.Hand},

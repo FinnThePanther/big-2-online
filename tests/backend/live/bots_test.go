@@ -29,7 +29,7 @@ func TestAddAndRemoveBotBroadcastToEveryHumanWithExactMemberFields(t *testing.T)
 	m, sessions := room(t, 2)
 	p := connectCommands(t, m, sessions, serve(t, m, live.Options{}))
 	humans := func(i int) map[string]any {
-		return map[string]any{"player_id": sessions[i].Identity.PlayerID, "display_name": p.states[0].Members[i].DisplayName, "ready": false, "connected": true, "kind": "human", "difficulty": nil}
+		return map[string]any{"player_id": sessions[i].Identity.PlayerID, "display_name": p.states[0].Members[i].DisplayName, "ready": false, "connected": true, "kind": "human", "difficulty": nil, "stand_in": false}
 	}
 
 	p.mutate(t, 0, "add_bot", roomFields(p.states[0].RoomRevision, `,"difficulty":"easy"`), "room_updated")
@@ -39,7 +39,7 @@ func TestAddAndRemoveBotBroadcastToEveryHumanWithExactMemberFields(t *testing.T)
 	bot := p.states[1].Members[2]
 	wantMembers := []map[string]any{
 		humans(0), humans(1),
-		{"player_id": bot.PlayerID, "display_name": "Bot Ace", "ready": true, "connected": false, "kind": "bot", "difficulty": "easy"},
+		{"player_id": bot.PlayerID, "display_name": "Bot Ace", "ready": true, "connected": false, "kind": "bot", "difficulty": "easy", "stand_in": false},
 	}
 	if got := memberObjects(t, raw); !reflect.DeepEqual(got, wantMembers) || bot.PlayerID == "" {
 		t.Fatalf("members after add_bot = %v, want %v", got, wantMembers)
