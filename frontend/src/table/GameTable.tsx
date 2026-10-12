@@ -264,7 +264,7 @@ export default function GameTable({
             </div>
             <div className="you-strip" data-anchor="self">
               <span className="you-label">
-                {winner === game.seat && <Ring enter={enter} />}
+                {winner === game.seat && <Ring enter={enter} kind="result" />}
                 You
               </span>
               {model.self.active && <Badge kind="turn" enter={enter} />}
@@ -546,7 +546,9 @@ function Seat({
   const labelId = useId()
   return (
     <div className="seat" role="group" aria-labelledby={labelId}>
-      {(seat.active || seat.seat === winner) && <Ring enter={enter} />}
+      {(seat.active || seat.seat === winner) && (
+        <Ring enter={enter} kind={seat.seat === winner ? 'result' : 'turn'} />
+      )}
       <span id={labelId} className="seat-label">
         {seatLabel(seat)}
       </span>
@@ -578,11 +580,11 @@ function Seat({
 
 // Outlines the seat to act, and after the game the winner, which is also
 // named in the result text. It fades and scales in when `enter`.
-function Ring({ enter }: { enter: boolean }) {
+function Ring({ enter, kind }: { enter: boolean; kind: 'turn' | 'result' }) {
   const reduce = useReducedMotion()
   return (
     <motion.span
-      className="seat-ring"
+      className={`seat-ring${kind === 'result' ? ' seat-ring-result' : ''}`}
       aria-hidden="true"
       initial={enter ? { opacity: 0, scale: 0.9 } : false}
       animate={{ opacity: 1, scale: 1 }}
