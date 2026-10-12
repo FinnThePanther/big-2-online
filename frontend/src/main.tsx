@@ -1,6 +1,8 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { registerSW } from 'virtual:pwa-register'
 import App from './app/App'
+import { createAppUpdates } from './updates/controller'
 import './index.css'
 
 const root = createRoot(document.getElementById('root')!)
@@ -42,9 +44,13 @@ if (
     ),
   )
 } else {
+  const updates = import.meta.env.PROD
+    ? createAppUpdates({ register: registerSW })
+    : null
+  updates?.start()
   root.render(
     <StrictMode>
-      <App />
+      <App updates={updates} />
     </StrictMode>,
   )
 }

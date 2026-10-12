@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import DifficultyPicker from './DifficultyPicker'
 import { registrationMessage } from './flow'
 import { normalizeDisplayName, normalizeRoomCode } from '../registration/input'
@@ -14,6 +14,7 @@ import type { StoredSession } from '../session/session'
 interface EntryScreenProps {
   initialRoomCode: string
   onRegistered: (session: StoredSession) => void
+  onPendingChange?: (pending: boolean) => void
 }
 
 interface FieldErrors {
@@ -24,6 +25,7 @@ interface FieldErrors {
 export default function EntryScreen({
   initialRoomCode,
   onRegistered,
+  onPendingChange,
 }: EntryScreenProps) {
   const [name, setName] = useState('')
   const [code, setCode] = useState(initialRoomCode)
@@ -32,6 +34,16 @@ export default function EntryScreen({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [alertText, setAlertText] = useState<string | null>(null)
   const inFlight = useRef(false)
+  const mounted = useRef(true)
+  const pendingRef = useRef(onPendingChange)
+  pendingRef.current = onPendingChange
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      pendingRef.current?.(false)
+    }
+  }, [])
   const nameErrorId = useId()
   const codeErrorId = useId()
 
@@ -67,6 +79,7 @@ export default function EntryScreen({
               display_name: displayName,
             }
     inFlight.current = true
+    pendingRef.current?.(true)
     setPending(true)
     let outcome: RegistrationOutcome
     try {
@@ -75,8 +88,12 @@ export default function EntryScreen({
       outcome = { ok: false, error: 'internal_error' }
     } finally {
       inFlight.current = false
-      setPending(false)
+      if (mounted.current) {
+        pendingRef.current?.(false)
+        setPending(false)
+      }
     }
+    if (!mounted.current) return
     if (outcome.ok) {
       onRegistered(outcome.session)
       return
