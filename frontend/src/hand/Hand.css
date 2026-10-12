@@ -48,7 +48,7 @@
 /* Raised so the outline is not covered by the cards painted after it. */
 .hand-card:focus-visible {
   z-index: 1;
-  outline: 3px solid #1d5fd1;
+  outline: 3px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
 

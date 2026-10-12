@@ -1,7 +1,25 @@
 :root {
+  --color-page-bg: #f4f6f1;
+  --color-surface-bg: #ffffff;
+  --color-text: #172a27;
+  --color-text-muted: #4a5f5b;
+  --color-border: #5d716d;
+  --color-accent: #0b4f49;
+  --color-on-accent: #ffffff;
+  --color-error: #a4262c;
+  --color-warning: #7a4a00;
+  --color-focus-ring: #1d5fd1;
+  --color-table-bg: #dfe9e1;
+  --color-table-border: #c3d4c8;
+  --color-card-selection: #0b4f49;
+  --color-game-turn: #0b4f49;
+  --color-game-ready: #0b4f49;
+  --color-game-result: #0b4f49;
+  --color-game-placeholder-border: rgb(23 42 39 / 0.25);
+
   font-family: system-ui, sans-serif;
-  color: #172a27;
-  background: #f4f6f1;
+  color: var(--color-text);
+  background: var(--color-page-bg);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }
@@ -54,9 +72,9 @@ body {
   gap: 0.5rem;
   flex: none;
   padding: 0.5rem 0.75rem;
-  border: 1px solid #5d716d;
+  border: 1px solid var(--color-border);
   border-radius: 0.5rem;
-  background: #fff;
+  background: var(--color-surface-bg);
 }
 
 .update-copy {
@@ -133,7 +151,7 @@ p {
   margin: 0;
   padding: 1rem 0 0;
   border: 0;
-  border-top: 1px solid #5d716d;
+  border-top: 1px solid var(--color-border);
 }
 
 .form-fields .practice > legend {
@@ -158,16 +176,16 @@ p {
   width: 100%;
   min-height: 2.75rem;
   padding: 0.5rem 0.75rem;
-  border: 1px solid #5d716d;
+  border: 1px solid var(--color-border);
   border-radius: 0.5rem;
   font: inherit;
   font-weight: 400;
   color: inherit;
-  background: #fff;
+  background: var(--color-surface-bg);
 }
 
 .field input[aria-invalid='true'] {
-  border-color: #a4262c;
+  border-color: var(--color-error);
 }
 
 .actions {
@@ -179,17 +197,17 @@ p {
 button {
   min-height: 2.75rem;
   padding: 0.5rem 1.25rem;
-  border: 1px solid #0b4f49;
+  border: 1px solid var(--color-accent);
   border-radius: 0.5rem;
   font: inherit;
   font-weight: 600;
-  color: #fff;
-  background: #0b4f49;
+  color: var(--color-on-accent);
+  background: var(--color-accent);
   cursor: pointer;
 }
 
 button.secondary {
-  color: #0b4f49;
+  color: var(--color-accent);
   background: transparent;
 }
 
@@ -202,13 +220,13 @@ button:disabled {
 .form-error {
   margin: 0;
   font-size: 1rem;
-  color: #a4262c;
+  color: var(--color-error);
 }
 
 .note {
   margin: 0;
   font-size: 1rem;
-  color: #4a5f5b;
+  color: var(--color-text-muted);
 }
 
 .room-code {
@@ -232,7 +250,7 @@ button:disabled {
 
 .members li {
   padding: 0.5rem 0.75rem;
-  border: 1px solid #5d716d;
+  border: 1px solid var(--color-border);
   border-radius: 0.5rem;
   font-size: 1rem;
 }
@@ -282,8 +300,8 @@ button.toggle {
 }
 
 button.toggle[aria-pressed='true'] {
-  color: #fff;
-  background: #0b4f49;
+  color: var(--color-on-accent);
+  background: var(--color-accent);
 }
 
 .member-name {
@@ -292,12 +310,12 @@ button.toggle[aria-pressed='true'] {
 
 .badge {
   font-weight: 700;
-  color: #0b4f49;
+  color: var(--color-accent);
 }
 
 .member-state {
   display: block;
-  color: #4a5f5b;
+  color: var(--color-text-muted);
 }
 
 .checkbox {
@@ -337,7 +355,7 @@ button.toggle[aria-pressed='true'] {
    in every engine and it never reads as bracketing them. It is 2px so it
    stays clear of the corner index. */
 .playing-card-selected {
-  outline: 2px solid #0b4f49;
+  outline: 2px solid var(--color-card-selection);
   outline-offset: -2px;
 }
 
@@ -393,10 +411,10 @@ button.header-leave {
   gap: 0.5rem;
   box-sizing: border-box;
   padding: 0.5rem 0.75rem;
-  border: 1px solid #7a4a00;
+  border: 1px solid var(--color-warning);
   border-radius: 0.5rem;
-  color: #7a4a00;
-  background: #fff;
+  color: var(--color-warning);
+  background: var(--color-surface-bg);
 }
 
 .reconnect-strip p {

@@ -32,9 +32,9 @@
   flex-direction: column;
   min-height: 0;
   padding: 0.25rem 0;
-  border: 1px solid #c3d4c8;
+  border: 1px solid var(--color-table-border);
   border-radius: 1.5rem;
-  background: #dfe9e1;
+  background: var(--color-table-bg);
 }
 
 .table-middle {
@@ -76,9 +76,13 @@
 .seat-ring {
   position: absolute;
   inset: 0;
-  border: 3px solid #0b4f49;
+  border: 3px solid var(--color-game-turn);
   border-radius: inherit;
   pointer-events: none;
+}
+
+.seat-ring-result {
+  border-color: var(--color-game-result);
 }
 
 .seat-cards {
@@ -129,18 +133,18 @@
   align-items: center;
   gap: 0.25rem;
   padding: 0 0.375rem;
-  border: 1px solid #4a5f5b;
+  border: 1px solid var(--color-text-muted);
   border-radius: 0.75rem;
   font-weight: 700;
   line-height: 1.125rem;
-  color: #4a5f5b;
+  color: var(--color-text-muted);
   white-space: nowrap;
 }
 
 .badge-turn {
-  border-color: #0b4f49;
-  color: #fff;
-  background: #0b4f49;
+  border-color: var(--color-game-turn);
+  color: var(--color-on-accent);
+  background: var(--color-game-turn);
 }
 
 .badge-offline {
@@ -154,8 +158,8 @@
 }
 
 .badge-ready {
-  border-color: #0b4f49;
-  color: #0b4f49;
+  border-color: var(--color-game-ready);
+  color: var(--color-game-ready);
 }
 
 .you-strip {
@@ -229,7 +233,7 @@
 .trick-placeholder {
   box-sizing: border-box;
   width: var(--trick-card-w);
-  border: 2px dashed rgb(23 42 39 / 0.25);
+  border: 2px dashed var(--color-game-placeholder-border);
   border-radius: 5% / 3.57%;
 }
 
@@ -243,7 +247,7 @@
   font-size: 1.25rem;
   font-weight: 700;
   line-height: 1.5rem;
-  color: #0b4f49;
+  color: var(--color-game-result);
 }
 
 /* The full text for assistive technology; the visible copy below repeats it. */
@@ -334,7 +338,7 @@
   overflow: hidden;
   font-size: 0.875rem;
   line-height: var(--feedback-line-h);
-  color: #4a5f5b;
+  color: var(--color-text-muted);
 }
 
 /* The leave question is a prompt, not a message about the last action. */
@@ -345,12 +349,12 @@
 }
 
 .action-feedback[data-group='not_allowed'] {
-  color: #a4262c;
+  color: var(--color-error);
 }
 
 .action-feedback[data-group='out_of_date'],
 .action-feedback[data-group='not_sent'] {
-  color: #7a4a00;
+  color: var(--color-warning);
 }
 
 .action-feedback svg {
@@ -411,7 +415,7 @@
 /* Unavailable is a dashed outline with muted text, not only a lighter color. */
 .action-row button:disabled {
   border-style: dashed;
-  color: #4a5f5b;
+  color: var(--color-text-muted);
   background: transparent;
   opacity: 1;
 }
@@ -419,5 +423,6 @@
 /* Ready is a confirmed state, not an unavailable one: solid outline, accent text. */
 .action-row button.ready:disabled {
   border-style: solid;
-  color: #0b4f49;
+  border-color: var(--color-game-ready);
+  color: var(--color-game-ready);
 }
