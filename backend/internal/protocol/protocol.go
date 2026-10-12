@@ -19,29 +19,30 @@ const (
 	CloseUnsupportedVersion      = 4002
 	CloseInvalidSession          = 4003
 
-	TypeCreateRoom         = "create_room"
-	TypeJoinRoom           = "join_room"
-	TypeCreatePracticeRoom = "create_practice_room"
-	TypeAuthenticate       = "authenticate"
-	TypeSetReady           = "set_ready"
-	TypeSetRules           = "set_rules"
-	TypeLeaveRoom          = "leave_room"
-	TypeStartGame          = "start_game"
-	TypePlay               = "play"
-	TypePass               = "pass"
-	TypeRequestRematch     = "request_rematch"
-	TypeAddBot             = "add_bot"
-	TypeRemoveBot          = "remove_bot"
-	TypeReturnToLobby      = "return_to_lobby"
-	TypeSyncState          = "sync_state"
-	TypeHeartbeat          = "heartbeat"
-	TypeSessionCreated     = "session_created"
-	TypeCommandResult      = "command_result"
-	TypeStateSnapshot      = "state_snapshot"
-	TypeRoomUpdated        = "room_updated"
-	TypeGameStarted        = "game_started"
-	TypeStateUpdated       = "state_updated"
-	TypeGameCompleted      = "game_completed"
+	TypeCreateRoom            = "create_room"
+	TypeJoinRoom              = "join_room"
+	TypeCreatePracticeRoom    = "create_practice_room"
+	TypeAuthenticate          = "authenticate"
+	TypeSetReady              = "set_ready"
+	TypeSetRules              = "set_rules"
+	TypeLeaveRoom             = "leave_room"
+	TypeStartGame             = "start_game"
+	TypePlay                  = "play"
+	TypePass                  = "pass"
+	TypeRequestRematch        = "request_rematch"
+	TypeAddBot                = "add_bot"
+	TypeRemoveBot             = "remove_bot"
+	TypeReturnToLobby         = "return_to_lobby"
+	TypeRematchWithDifficulty = "rematch_with_difficulty"
+	TypeSyncState             = "sync_state"
+	TypeHeartbeat             = "heartbeat"
+	TypeSessionCreated        = "session_created"
+	TypeCommandResult         = "command_result"
+	TypeStateSnapshot         = "state_snapshot"
+	TypeRoomUpdated           = "room_updated"
+	TypeGameStarted           = "game_started"
+	TypeStateUpdated          = "state_updated"
+	TypeGameCompleted         = "game_completed"
 
 	StatusAccepted = "accepted"
 	StatusRejected = "rejected"
@@ -178,6 +179,12 @@ type RequestRematchCommand struct {
 type ReturnToLobbyCommand struct {
 	Command
 	GameID string `json:"game_id"`
+}
+
+type RematchWithDifficultyCommand struct {
+	Command
+	GameID     string     `json:"game_id"`
+	Difficulty Difficulty `json:"difficulty"`
 }
 
 type SyncStateCommand = Command

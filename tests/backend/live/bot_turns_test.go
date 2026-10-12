@@ -332,6 +332,41 @@ func TestBotsPlayAFullGameThenRematchOverTheWire(t *testing.T) {
 	}
 }
 
+// DEV-130 AC3, AC4: after an Easy-bot game over the wire, the host's
+// rematch_with_difficulty "hard" is accepted privately and answered by exactly
+// one game_started (no room_updated: the next event the host reads is the
+// opener's own state_updated). Every bot keeps its ID, name and seat but now
+// reports "hard", and the bot dealt the 3 of diamonds opens the new game with
+// the pair of 3s that only Hard chooses, where in the Easy game on this same
+// deal it opened with the single 3 of diamonds.
+func TestRematchWithDifficultyBotsOpenAtTheNewDifficultyOverTheWire(t *testing.T) {
+	threeOfDiamonds := protocol.Card{Rank: cards.Three, Suit: cards.Diamonds}
+	br := newBotRoomOf(t, 1, 3, 1, "easy", hardOpenerDeck(), live.Options{BotDelay: func() time.Duration { return time.Millisecond }})
+	human := br.p.clients[0]
+	_, finished := playBotGame(t, br, "easy", []protocol.Card{threeOfDiamonds})
+
+	raw, id := intent("rematch_with_difficulty", `,"game_id":"`+finished.Game.GameID+`","difficulty":"hard"`)
+	send(t, human, raw)
+	intentResult(t, human, "accepted", "", id, br.sessions)
+	started, _ := event(t, human, "game_started")
+	if started.Game.GameID == finished.Game.GameID || started.Game.GameRevision != 1 || started.Game.Turn != 1 {
+		t.Fatalf("rematch state = %+v, want a fresh game opened by the bot at seat 1", started.Game)
+	}
+	for seat, member := range started.Members {
+		old := finished.Members[seat]
+		if member.PlayerID != old.PlayerID || member.DisplayName != old.DisplayName || member.Kind != old.Kind {
+			t.Fatalf("seat %d member = %+v, want %+v unchanged except for difficulty", seat, member, old)
+		}
+		if member.Kind == protocol.KindBot && (member.Difficulty == nil || *member.Difficulty != protocol.DifficultyHard) {
+			t.Fatalf("seat %d bot = %+v, want difficulty hard", seat, member)
+		}
+	}
+	opened := br.next(t, human, started)
+	if want := []protocol.Card{threeOfDiamonds, {Rank: cards.Three, Suit: cards.Clubs}}; !sameCards(opened.Game.CurrentPlay.Cards, want) {
+		t.Fatalf("the rematch opener played %v, want Hard's pair of 3s", opened.Game.CurrentPlay.Cards)
+	}
+}
+
 func sameAction(a, b game.Action) bool {
 	return a.Kind == b.Kind && a.Seat == b.Seat && slices.Equal(a.Cards, b.Cards)
 }
@@ -349,6 +384,28 @@ func wireAction(before, after protocol.RoomState) game.Action {
 }
 
 func playBotGameThenRematch(t *testing.T, br *botRoom, difficulty string, opening []protocol.Card) []game.Action {
+	t.Helper()
+	human := br.p.clients[0]
+	actions, state := playBotGame(t, br, difficulty, opening)
+	finished := state.Game.GameID
+	raw, id := intent("request_rematch", `,"game_id":"`+finished+`"`)
+	send(t, human, raw)
+	intentResult(t, human, "accepted", "", id, br.sessions)
+	started, _ := event(t, human, "game_started")
+	if started.Game.GameID == finished || started.Game.GameRevision != 1 || started.Game.Turn != 1 {
+		t.Fatalf("rematch state = %+v, want a fresh game opened by the bot at seat 1", started.Game)
+	}
+	opened := br.next(t, human, started)
+	if opened.Game.Turn != 2 || !slices.Contains(opened.Game.CurrentPlay.Cards, protocol.Card{Rank: cards.Three, Suit: cards.Diamonds}) {
+		t.Fatalf("the rematch opener did not move on its own: %+v", opened.Game)
+	}
+	return actions
+}
+
+// playBotGame starts the room's game and plays it to the winner's
+// game_completed, checking the opening and the per-move logs on the way. It
+// returns the actions in order and the human's final state.
+func playBotGame(t *testing.T, br *botRoom, difficulty string, opening []protocol.Card) ([]game.Action, protocol.RoomState) {
 	t.Helper()
 	human := br.p.clients[0]
 	br.start(t)
@@ -389,20 +446,7 @@ func playBotGameThenRematch(t *testing.T, br *botRoom, difficulty string, openin
 		return len(botAccepted(rs)) == len(moves)
 	})
 	checkBotMoveLogs(t, records, state, moves)
-
-	finished := state.Game.GameID
-	raw, id := intent("request_rematch", `,"game_id":"`+finished+`"`)
-	send(t, human, raw)
-	intentResult(t, human, "accepted", "", id, br.sessions)
-	started, _ := event(t, human, "game_started")
-	if started.Game.GameID == finished || started.Game.GameRevision != 1 || started.Game.Turn != 1 {
-		t.Fatalf("rematch state = %+v, want a fresh game opened by the bot at seat 1", started.Game)
-	}
-	opened := br.next(t, human, started)
-	if opened.Game.Turn != 2 || !slices.Contains(opened.Game.CurrentPlay.Cards, protocol.Card{Rank: cards.Three, Suit: cards.Diamonds}) {
-		t.Fatalf("the rematch opener did not move on its own: %+v", opened.Game)
-	}
-	return actions
+	return actions, state
 }
 
 func sameCards(got, want []protocol.Card) bool {

@@ -286,3 +286,35 @@ func TestRetainedRematchReplaysTheStartingCommandWithoutRepeating(t *testing.T) 
 	}
 	retained(t, m, claims[3], cmd, first, nil)
 }
+
+// DEV-130 AC5: rematch_with_difficulty is retained like the other mutations. A
+// retry replays the original outcome without starting another game or touching
+// the bots again, and the same ID with another difficulty or game_id is a
+// conflict that changes nothing.
+func TestRetainedRematchWithDifficultyReplaysAndConflictsOnContent(t *testing.T) {
+	tb := newBotTable(t, func() ([]cards.Card, error) { return fixedDeck(), nil }, 1, rooms.Easy, rooms.Easy, rooms.Easy)
+	m := tb.m
+	finished := tb.start(t)
+	tb.finish(t)
+	cmd := rematchWith(finished, rooms.Hard)
+	cmd.ID = historyID
+	first, err := m.Execute(tb.host, cmd)
+	must(t, err)
+	if !first.Changed || first.GameID == finished {
+		t.Fatalf("fixture did not start a new game: %+v", first)
+	}
+
+	retained(t, m, tb.host, cmd, first, nil)
+	for name, conflict := range map[string]rooms.Command{
+		"difficulty": rematchWith(finished, rooms.Easy),
+		"game_id":    rematchWith(first.GameID, rooms.Hard),
+	} {
+		conflict.ID = historyID
+		before := view(t, m)
+		got, err := m.Execute(tb.host, conflict)
+		if !errors.Is(err, rooms.ErrCommandIDConflict) || got.Replay || got.Changed || !reflect.DeepEqual(view(t, m), before) {
+			t.Fatalf("same ID with a different %s = %+v / %v, want an unchanged conflict", name, got, err)
+		}
+	}
+	retained(t, m, tb.host, cmd, first, nil)
+}

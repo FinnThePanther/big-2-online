@@ -24,12 +24,14 @@ const (
 	AddBot
 	RemoveBot
 	ReturnToLobby
+	RematchWithDifficulty
 )
 
 // Command carries typed inputs. Actor identity comes exclusively from Connection.
 // Lobby commands use ExpectedRoomRevision; play/pass use GameID and
 // ExpectedGameRevision, independently of presence-only room changes.
-// RequestRematch and ReturnToLobby use GameID only.
+// RequestRematch and ReturnToLobby use GameID only; RematchWithDifficulty uses
+// GameID and Difficulty.
 type Command struct {
 	// ID enables membership-scoped retry retention. Empty IDs are reserved for
 	// trusted callers that do not need the wire retry guarantee.
@@ -41,7 +43,8 @@ type Command struct {
 	Ready                bool
 	Rules                combinations.Rules
 	Cards                []cards.Card
-	// Difficulty is the new bot's strength for AddBot.
+	// Difficulty is the new bot's strength for AddBot, and every bot's new
+	// strength for RematchWithDifficulty.
 	Difficulty Difficulty
 	// TargetID is the bot's player ID for RemoveBot.
 	TargetID string
@@ -119,7 +122,7 @@ func (m *Manager) Execute(connection Connection, command Command) (CommandResult
 	result, err := m.execute(r, connection.playerID, command)
 	result.CommandID = command.ID
 	// Successful departure ends membership and its retention immediately.
-	if command.ID != "" && command.Kind >= SetReady && command.Kind <= ReturnToLobby && !result.Left {
+	if command.ID != "" && command.Kind >= SetReady && command.Kind <= RematchWithDifficulty && !result.Left {
 		r.retain(connection.playerID, key, command, result, err)
 	}
 	return result, err
@@ -227,6 +230,8 @@ func (m *Manager) execute(r *room, actorID string, command Command) (CommandResu
 		err = m.requestRematch(&candidate, actorID)
 	case ReturnToLobby:
 		err = candidate.returnToLobby()
+	case RematchWithDifficulty:
+		err = m.rematchWithDifficulty(&candidate, actorID, command.Difficulty)
 	case AddBot:
 		if botID, nextPlayerID, err = m.playerID(m.nextPlayerID); err == nil {
 			err = candidate.addBot(botID, command.Difficulty)
@@ -329,7 +334,7 @@ func (r *room) commandPrecondition(playerID string, command Command, current Com
 		if view.Turn != seat {
 			return ErrNotYourTurn
 		}
-	case RequestRematch, ReturnToLobby:
+	case RequestRematch, ReturnToLobby, RematchWithDifficulty:
 		if r.state == nil {
 			return ErrGameNotStarted
 		}
@@ -341,6 +346,15 @@ func (r *room) commandPrecondition(playerID string, command Command, current Com
 		}
 		if command.Kind == ReturnToLobby {
 			return r.requireHost(playerID)
+		}
+		if command.Kind == RematchWithDifficulty {
+			if err := r.requireHost(playerID); err != nil {
+				return err
+			}
+			// Solo means the host is the only human and every other member is a bot.
+			if !r.solo(playerID) || (command.Difficulty != Easy && command.Difficulty != Hard) {
+				return ErrInvalidCommand
+			}
 		}
 	default:
 		return ErrInvalidCommand

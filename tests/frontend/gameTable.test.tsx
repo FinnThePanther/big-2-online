@@ -617,6 +617,207 @@ describe("GameTable rematch", () => {
     });
   });
 
+  // DEV-130 AC7-AC9. A solo room: Bob (seat 1, the local player and host) with
+  // three bots. The client snapshot's host is Bob.
+  describe("Bot difficulty", () => {
+    type Level = "easy" | "hard";
+    const bob = members[1].player_id;
+    const botMember = (seat: number, difficulty: Level): Member => ({
+      player_id: `bot-${seat}`,
+      display_name: `Bot ${seat}`,
+      ready: true,
+      connected: true,
+      kind: "bot",
+      difficulty,
+      stand_in: false,
+    });
+    // Bots in seats 0, 2 and 3, in that order.
+    const soloMembers = (
+      levels: readonly [Level, Level, Level],
+      bobReady = false,
+    ): Member[] => [
+      botMember(0, levels[0]),
+      { ...members[1], ready: bobReady, connected: true },
+      botMember(2, levels[1]),
+      botMember(3, levels[2]),
+    ];
+    const same = (level: Level) => soloMembers([level, level, level]);
+
+    const renderSolo = (
+      roomMembers: Member[],
+      shown: GameState = done,
+      connected = true,
+    ) => {
+      const fake = fakeClient(shown, bob);
+      const props = { client: fake.client };
+      const view = render(
+        <GameTable
+          game={shown}
+          members={roomMembers}
+          connected={connected}
+          {...props}
+        />,
+      );
+      return {
+        ...fake,
+        // Mirrors the app: the snapshot and the props follow the same state.
+        show: (next: {
+          game?: GameState;
+          members?: Member[];
+          connected?: boolean;
+        }) =>
+          view.rerender(
+            <GameTable
+              game={next.game ?? shown}
+              members={next.members ?? roomMembers}
+              connected={next.connected ?? connected}
+              {...props}
+            />,
+          ),
+      };
+    };
+    const picker = () =>
+      screen.queryByRole("group", { name: "Bot difficulty" });
+    const options = () =>
+      within(picker() as HTMLElement).getAllByRole(
+        "button",
+      ) as HTMLButtonElement[];
+    const pressed = () =>
+      options()
+        .filter((option) => option.getAttribute("aria-pressed") === "true")
+        .map((option) => option.textContent);
+    const choose = (name: string) =>
+      act(() =>
+        (
+          within(picker() as HTMLElement).getByRole("button", {
+            name,
+          }) as HTMLButtonElement
+        ).click(),
+      );
+
+    it.each([
+      ["a finished solo game", same("easy"), done, true],
+      ["an unfinished solo game", same("easy"), game, false],
+      [
+        "a finished game with a second human",
+        [{ ...members[0], ready: false }, ...same("easy").slice(1)],
+        done,
+        false,
+      ],
+    ])("shows the picker in %s", (_case, roomMembers, shown, visible) => {
+      renderSolo(roomMembers, shown);
+      expect(picker() !== null).toBe(visible);
+    });
+
+    it("sits directly above the action row, with Back to lobby and Rematch still there", () => {
+      renderSolo(same("easy"));
+      expect(
+        picker()!.compareDocumentPosition(button("Back to lobby")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        picker()!.compareDocumentPosition(button("Rematch")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it.each([
+      ["every bot easy", same("easy"), ["Easy"]],
+      ["every bot hard", same("hard"), ["Hard"]],
+      ["bots that differ", soloMembers(["easy", "hard", "easy"]), []],
+    ])(
+      "preselects the bots' difficulty for %s",
+      (_c, roomMembers, expected) => {
+        renderSolo(roomMembers);
+        expect(options().map((option) => option.textContent)).toEqual([
+          "Easy",
+          "Hard",
+        ]);
+        expect(pressed()).toEqual(expected);
+      },
+    );
+
+    it.each([
+      ["leaves the selection alone", same("easy"), [], "request_rematch"],
+      ["picks the other difficulty", same("easy"), ["Hard"], "hard"],
+      [
+        "returns to the bots' difficulty after trying the other",
+        same("easy"),
+        ["Hard", "Easy"],
+        "request_rematch",
+      ],
+      [
+        "keeps mixed bots when nothing is chosen",
+        soloMembers(["easy", "hard", "easy"]),
+        [],
+        "request_rematch",
+      ],
+      [
+        "sets mixed bots to a difficulty one of them already has",
+        soloMembers(["easy", "hard", "easy"]),
+        ["Easy"],
+        "easy",
+      ],
+    ])(
+      "Rematch that %s sends one command",
+      (_case, roomMembers, taps, expected) => {
+        const { sent } = renderSolo(roomMembers);
+        for (const name of taps) choose(name);
+        expect(sent).toEqual([]);
+
+        act(() => {
+          button("Rematch").click();
+          button("Rematch").click();
+        });
+
+        expect(sent).toEqual([
+          expected === "request_rematch"
+            ? { type: "request_rematch", game_id: done.game_id }
+            : {
+                type: "rematch_with_difficulty",
+                game_id: done.game_id,
+                difficulty: expected,
+              },
+        ]);
+      },
+    );
+
+    it.each([
+      ["a command is pending", () => act(() => button("Rematch").click())],
+      [
+        "this player's rematch is recorded",
+        (t: ReturnType<typeof renderSolo>) =>
+          t.show({ members: soloMembers(["easy", "easy", "easy"], true) }),
+      ],
+      [
+        "the connection is lost",
+        (t: ReturnType<typeof renderSolo>) => t.show({ connected: false }),
+      ],
+    ])("is disabled while %s", (_case, trigger) => {
+      const table = renderSolo(same("easy"));
+      expect(options().every((option) => !option.disabled)).toBe(true);
+
+      trigger(table);
+
+      expect(options().every((option) => option.disabled)).toBe(true);
+    });
+
+    it("starts each finished game from the bots' difficulty, not from an earlier choice", () => {
+      const table = renderSolo(same("easy"));
+      choose("Hard");
+      expect(pressed()).toEqual(["Hard"]);
+
+      // The next game is dealt and the picker leaves; then it ends again with
+      // the bots as they were.
+      const next = { ...game, game_id: "22222222-2222-4222-8222-222222222222" };
+      table.show({ game: next });
+      expect(picker()).toBeNull();
+      table.show({ game: { ...next, turn: -1, complete: true, winner: 3 } });
+
+      expect(pressed()).toEqual(["Easy"]);
+    });
+  });
+
   it("tells the remaining players that a bot took a leaver's seat, in the alert line, until the table moves on", () => {
     const fake = fakeClient(game);
     const view = render(

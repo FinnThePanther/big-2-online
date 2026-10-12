@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef } from 'react'
 import type { GameClient, OutgoingCommand } from '../net/client'
-import type { Card, GameState, Member } from '../protocol/types'
+import type { Card, Difficulty, GameState, Member } from '../protocol/types'
 import {
   actionReducer,
   initialActionState,
@@ -64,7 +64,12 @@ export function useGameActions(
     return () => clearTimeout(timer)
   }, [client, commandId])
 
-  function submit(action: GameAction, cards: readonly Card[]) {
+  // `difficulty` is only for a rematch that also changes the bots.
+  function submit(
+    action: GameAction,
+    cards: readonly Card[],
+    difficulty?: Difficulty,
+  ) {
     if (inFlight.current) {
       return
     }
@@ -77,7 +82,14 @@ export function useGameActions(
     let command: OutgoingCommand | null
     switch (action) {
       case 'rematch':
-        command = { type: 'request_rematch', game_id: live.game_id }
+        command =
+          difficulty === undefined
+            ? { type: 'request_rematch', game_id: live.game_id }
+            : {
+                type: 'rematch_with_difficulty',
+                game_id: live.game_id,
+                difficulty,
+              }
         break
       case 'lobby':
         command = { type: 'return_to_lobby', game_id: live.game_id }
