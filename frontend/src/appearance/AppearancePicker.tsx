@@ -1,0 +1,69 @@
+import { useId, useRef, useSyncExternalStore } from 'react'
+import type { Appearance, AppearanceController, Palette } from './controller'
+
+export default function AppearancePicker({
+  controller,
+}: {
+  controller: AppearanceController
+}) {
+  const snapshot = useSyncExternalStore(
+    controller.subscribe,
+    controller.getSnapshot,
+  )
+  const dialog = useRef<HTMLDialogElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
+  const titleId = useId()
+  return (
+    <>
+      <button
+        ref={opener}
+        type="button"
+        className="secondary header-appearance"
+        aria-haspopup="dialog"
+        onClick={() => dialog.current?.showModal()}
+      >
+        Appearance
+      </button>
+      <dialog
+        ref={dialog}
+        className="appearance-dialog"
+        aria-labelledby={titleId}
+        onClose={() => opener.current?.focus()}
+      >
+        <h2 id={titleId}>Appearance</h2>
+        <label className="field">
+          Palette
+          <select
+            value={snapshot.palette}
+            onChange={(event) =>
+              controller.setPalette(event.target.value as Palette)
+            }
+          >
+            <option value="green">Green</option>
+            <option value="blue">Blue</option>
+            <option value="purple">Purple</option>
+            <option value="red">Red</option>
+            <option value="orange">Orange</option>
+            <option value="monochrome">Monochrome</option>
+          </select>
+        </label>
+        <label className="field">
+          Appearance
+          <select
+            value={snapshot.appearance}
+            onChange={(event) =>
+              controller.setAppearance(event.target.value as Appearance)
+            }
+          >
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+            <option value="system">System</option>
+          </select>
+        </label>
+        <button type="button" onClick={() => dialog.current?.close()}>
+          Close
+        </button>
+      </dialog>
+    </>
+  )
+}

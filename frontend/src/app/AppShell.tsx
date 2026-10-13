@@ -1,16 +1,40 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from 'react'
 import { createPortal } from 'react-dom'
+import AppearancePicker from '../appearance/AppearancePicker'
+import {
+  createAppearanceController,
+  type AppearanceController,
+} from '../appearance/controller'
 
 interface AppShellProps {
   status: ReactNode
   children: ReactNode
   notice?: ReactNode
+  appearance?: AppearanceController
 }
 
 // The element HeaderAction renders into; null outside an AppShell.
 const HeaderSlot = createContext<HTMLElement | null>(null)
 
-export default function AppShell({ status, children, notice }: AppShellProps) {
+export default function AppShell({
+  status,
+  children,
+  notice,
+  appearance,
+}: AppShellProps) {
+  const [controller] = useState(
+    () => appearance ?? createAppearanceController(),
+  )
+  useLayoutEffect(() => {
+    controller.start()
+    return () => controller.stop()
+  }, [controller])
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   return (
     <HeaderSlot.Provider value={slot}>
@@ -20,7 +44,10 @@ export default function AppShell({ status, children, notice }: AppShellProps) {
           <p role="status" className="app-status">
             {status}
           </p>
-          <div className="app-header-action" ref={setSlot} />
+          <div className="app-header-controls">
+            <AppearancePicker controller={controller} />
+            <div className="app-header-action" ref={setSlot} />
+          </div>
         </header>
         {notice}
         <main>{children}</main>

@@ -3,7 +3,12 @@ import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import App from './app/App'
 import { createAppUpdates } from './updates/controller'
+import { createAppearanceController } from './appearance/controller'
 import './index.css'
+import './appearance/palettes.css'
+
+const appearance = createAppearanceController()
+appearance.start()
 
 const root = createRoot(document.getElementById('root')!)
 
@@ -50,7 +55,7 @@ if (
   updates?.start()
   root.render(
     <StrictMode>
-      <App updates={updates} />
+      <App updates={updates} appearance={appearance} />
     </StrictMode>,
   )
 }

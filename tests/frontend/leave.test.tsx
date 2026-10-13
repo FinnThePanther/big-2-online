@@ -284,8 +284,12 @@ describe("what remaining players see when someone leaves", () => {
     const first =
       "Bob left, so the game ended. Share the link to fill the seat.";
     expect(noticeLine(first)).not.toBeNull();
-    // The header button belongs to the board only.
-    expect(within(screen.getByRole("banner")).queryByRole("button")).toBeNull();
+    // The game Leave control belongs to the board only.
+    expect(
+      within(screen.getByRole("banner")).queryByRole("button", {
+        name: "Leave room ABCDEF",
+      }),
+    ).toBeNull();
 
     // Eve takes the seat, the game restarts and finishes, then Cy leaves.
     const refilled = [

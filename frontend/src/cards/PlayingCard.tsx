@@ -1,4 +1,4 @@
-import { cardBackUrl, cardFaceUrl, cardLabel, faceDownLabel } from './cards'
+import { cardFaceUrl, cardLabel, faceDownLabel } from './cards'
 import type { Card } from '../protocol/types'
 
 // The face-down form cannot receive card data, so a hidden card cannot leak.
@@ -11,7 +11,22 @@ export default function PlayingCard(props: PlayingCardProps) {
   if (props.faceDown) {
     return (
       <div className="playing-card" role="img" aria-label={faceDownLabel}>
-        <img src={cardBackUrl} alt="" draggable={false} />
+        <svg
+          className="playing-card-back"
+          aria-hidden="true"
+          focusable="false"
+          viewBox="-120 -168 240 336"
+          preserveAspectRatio="none"
+        >
+          <rect
+            width="239"
+            height="335"
+            x="-119.5"
+            y="-167.5"
+            rx="12"
+            ry="12"
+          />
+        </svg>
       </div>
     )
   }
