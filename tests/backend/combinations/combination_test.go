@@ -103,8 +103,6 @@ func TestClassifyStraightSequences(t *testing.T) {
 		name  string
 		ranks [5]cards.Rank
 	}{
-		{"A-2-3-4-5", [5]cards.Rank{cards.Ace, cards.Two, cards.Three, cards.Four, cards.Five}},
-		{"2-3-4-5-6", [5]cards.Rank{cards.Two, cards.Three, cards.Four, cards.Five, cards.Six}},
 		{"3-4-5-6-7", [5]cards.Rank{cards.Three, cards.Four, cards.Five, cards.Six, cards.Seven}},
 		{"4-5-6-7-8", [5]cards.Rank{cards.Four, cards.Five, cards.Six, cards.Seven, cards.Eight}},
 		{"5-6-7-8-9", [5]cards.Rank{cards.Five, cards.Six, cards.Seven, cards.Eight, cards.Nine}},
@@ -113,6 +111,7 @@ func TestClassifyStraightSequences(t *testing.T) {
 		{"8-9-10-J-Q", [5]cards.Rank{cards.Eight, cards.Nine, cards.Ten, cards.Jack, cards.Queen}},
 		{"9-10-J-Q-K", [5]cards.Rank{cards.Nine, cards.Ten, cards.Jack, cards.Queen, cards.King}},
 		{"10-J-Q-K-A", [5]cards.Rank{cards.Ten, cards.Jack, cards.Queen, cards.King, cards.Ace}},
+		{"J-Q-K-A-2", [5]cards.Rank{cards.Jack, cards.Queen, cards.King, cards.Ace, cards.Two}},
 	}
 	mixed := [5]cards.Suit{cards.Hearts, cards.Diamonds, cards.Clubs, cards.Spades, cards.Hearts}
 	oneSuit := [5]cards.Suit{cards.Clubs, cards.Clubs, cards.Clubs, cards.Clubs, cards.Clubs}
@@ -129,9 +128,10 @@ func TestClassifyStraightSequences(t *testing.T) {
 		name  string
 		ranks [5]cards.Rank
 	}{
-		{"2-A-K-Q-J", [5]cards.Rank{cards.Two, cards.Ace, cards.King, cards.Queen, cards.Jack}},
-		{"3-2-A-K-Q", [5]cards.Rank{cards.Three, cards.Two, cards.Ace, cards.King, cards.Queen}},
-		{"4-3-2-A-K", [5]cards.Rank{cards.Four, cards.Three, cards.Two, cards.Ace, cards.King}},
+		{"Q-K-A-2-3", [5]cards.Rank{cards.Queen, cards.King, cards.Ace, cards.Two, cards.Three}},
+		{"K-A-2-3-4", [5]cards.Rank{cards.King, cards.Ace, cards.Two, cards.Three, cards.Four}},
+		{"A-2-3-4-5", [5]cards.Rank{cards.Ace, cards.Two, cards.Three, cards.Four, cards.Five}},
+		{"2-3-4-5-6", [5]cards.Rank{cards.Two, cards.Three, cards.Four, cards.Five, cards.Six}},
 	}
 	for _, tc := range forbidden {
 		t.Run(tc.name+" mixed suits", func(t *testing.T) {

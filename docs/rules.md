@@ -81,19 +81,20 @@ A five-card hand must match one of these types.
 
 A straight is five cards in a valid rank sequence. The cards must not all have the same suit.
 
-Use this sequence order from highest to lowest:
+A valid rank sequence is five consecutive ranks in the [Rank order](#rank-order). A sequence does not wrap past the 2. Use this sequence order from highest to lowest:
 
-1. 2-3-4-5-6
+1. 2-A-K-Q-J
 2. A-K-Q-J-10
 3. K-Q-J-10-9
 4. Continue downward in sequence.
-5. A-2-3-4-5 is the lowest valid sequence.
+5. 7-6-5-4-3 is the lowest valid sequence.
 
 These sequences are not valid:
 
-- 2-A-K-Q-J
 - 3-2-A-K-Q
 - 4-3-2-A-K
+- 5-4-3-2-A
+- 6-5-4-3-2
 
 #### Flush
 
@@ -139,7 +140,7 @@ Compare the triplet rank.
 
 Compare the five-card type first. If both hands have the same type, use that type's rule:
 
-- **Straight:** First compare the rank sequence using the order listed under [Straight](#straight). If both use the same sequence, compare the suit of the highest-ranked card in that sequence. For this tie-break, use the rank order in [Rank order](#rank-order). The highest-ranked card in both 2-3-4-5-6 and A-2-3-4-5 is the 2. The higher suit wins.
+- **Straight:** First compare the rank sequence using the order listed under [Straight](#straight). If both use the same sequence, compare the suit of the highest-ranked card in that sequence. The higher suit wins.
 - **Flush:** Compare cards from highest to lowest. Compare rank first and suit second until one flush is higher.
 - **Full house:** Compare the rank of the three matching cards.
 - **Four of a kind:** Compare the rank of the four matching cards. The fifth card does not set the hand rank.

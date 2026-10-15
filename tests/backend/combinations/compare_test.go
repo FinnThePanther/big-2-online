@@ -83,11 +83,11 @@ func TestCompareFiveCardTypeOrder(t *testing.T) {
 		name  string
 		cards []cards.Card
 	}{
-		{"straight", []cards.Card{card(cards.Two, cards.Diamonds), card(cards.Three, cards.Clubs), card(cards.Four, cards.Hearts), card(cards.Five, cards.Spades), card(cards.Six, cards.Diamonds)}},
+		{"straight", []cards.Card{card(cards.Jack, cards.Diamonds), card(cards.Queen, cards.Clubs), card(cards.King, cards.Hearts), card(cards.Ace, cards.Diamonds), card(cards.Two, cards.Spades)}},
 		{"flush", []cards.Card{card(cards.Three, cards.Diamonds), card(cards.Five, cards.Diamonds), card(cards.Seven, cards.Diamonds), card(cards.Nine, cards.Diamonds), card(cards.Jack, cards.Diamonds)}},
 		{"full house", []cards.Card{card(cards.Three, cards.Diamonds), card(cards.Three, cards.Clubs), card(cards.Three, cards.Hearts), card(cards.Four, cards.Diamonds), card(cards.Four, cards.Clubs)}},
 		{"four of a kind", []cards.Card{card(cards.Three, cards.Diamonds), card(cards.Three, cards.Clubs), card(cards.Three, cards.Hearts), card(cards.Three, cards.Spades), card(cards.Four, cards.Diamonds)}},
-		{"straight flush", []cards.Card{card(cards.Ace, cards.Clubs), card(cards.Two, cards.Clubs), card(cards.Three, cards.Clubs), card(cards.Four, cards.Clubs), card(cards.Five, cards.Clubs)}},
+		{"straight flush", []cards.Card{card(cards.Three, cards.Diamonds), card(cards.Four, cards.Diamonds), card(cards.Five, cards.Diamonds), card(cards.Six, cards.Diamonds), card(cards.Seven, cards.Diamonds)}},
 	}
 	for i := 0; i+1 < len(hands); i++ {
 		t.Run(hands[i].name+" below "+hands[i+1].name, func(t *testing.T) {
@@ -104,7 +104,6 @@ func TestCompareStraightSequenceOrderAndTies(t *testing.T) {
 		name  string
 		ranks [5]cards.Rank
 	}{
-		{"A-2-3-4-5", [5]cards.Rank{cards.Ace, cards.Two, cards.Three, cards.Four, cards.Five}},
 		{"3-4-5-6-7", [5]cards.Rank{cards.Three, cards.Four, cards.Five, cards.Six, cards.Seven}},
 		{"4-5-6-7-8", [5]cards.Rank{cards.Four, cards.Five, cards.Six, cards.Seven, cards.Eight}},
 		{"5-6-7-8-9", [5]cards.Rank{cards.Five, cards.Six, cards.Seven, cards.Eight, cards.Nine}},
@@ -113,7 +112,7 @@ func TestCompareStraightSequenceOrderAndTies(t *testing.T) {
 		{"8-9-10-J-Q", [5]cards.Rank{cards.Eight, cards.Nine, cards.Ten, cards.Jack, cards.Queen}},
 		{"9-10-J-Q-K", [5]cards.Rank{cards.Nine, cards.Ten, cards.Jack, cards.Queen, cards.King}},
 		{"10-J-Q-K-A", [5]cards.Rank{cards.Ten, cards.Jack, cards.Queen, cards.King, cards.Ace}},
-		{"2-3-4-5-6", [5]cards.Rank{cards.Two, cards.Three, cards.Four, cards.Five, cards.Six}},
+		{"J-Q-K-A-2", [5]cards.Rank{cards.Jack, cards.Queen, cards.King, cards.Ace, cards.Two}},
 	}
 	mixed := [5]cards.Suit{cards.Diamonds, cards.Clubs, cards.Hearts, cards.Spades, cards.Diamonds}
 	flush := [5]cards.Suit{cards.Clubs, cards.Clubs, cards.Clubs, cards.Clubs, cards.Clubs}
@@ -138,8 +137,7 @@ func TestCompareStraightSequenceOrderAndTies(t *testing.T) {
 		a, b []cards.Card
 		want int
 	}{
-		{"lowest sequence uses two suit", []cards.Card{card(cards.Ace, cards.Spades), card(cards.Two, cards.Diamonds), card(cards.Three, cards.Clubs), card(cards.Four, cards.Diamonds), card(cards.Five, cards.Hearts)}, []cards.Card{card(cards.Ace, cards.Diamonds), card(cards.Two, cards.Clubs), card(cards.Three, cards.Hearts), card(cards.Four, cards.Spades), card(cards.Five, cards.Diamonds)}, -1},
-		{"highest sequence uses two suit", []cards.Card{card(cards.Two, cards.Diamonds), card(cards.Three, cards.Clubs), card(cards.Four, cards.Hearts), card(cards.Five, cards.Diamonds), card(cards.Six, cards.Spades)}, []cards.Card{card(cards.Two, cards.Clubs), card(cards.Three, cards.Hearts), card(cards.Four, cards.Diamonds), card(cards.Five, cards.Spades), card(cards.Six, cards.Diamonds)}, -1},
+		{"highest sequence uses two suit", []cards.Card{card(cards.Jack, cards.Spades), card(cards.Queen, cards.Clubs), card(cards.King, cards.Hearts), card(cards.Ace, cards.Spades), card(cards.Two, cards.Diamonds)}, []cards.Card{card(cards.Jack, cards.Diamonds), card(cards.Queen, cards.Hearts), card(cards.King, cards.Diamonds), card(cards.Ace, cards.Clubs), card(cards.Two, cards.Clubs)}, -1},
 		{"ordinary sequence uses high card suit", []cards.Card{card(cards.Three, cards.Spades), card(cards.Four, cards.Diamonds), card(cards.Five, cards.Clubs), card(cards.Six, cards.Hearts), card(cards.Seven, cards.Clubs)}, []cards.Card{card(cards.Three, cards.Diamonds), card(cards.Four, cards.Clubs), card(cards.Five, cards.Hearts), card(cards.Six, cards.Spades), card(cards.Seven, cards.Hearts)}, -1},
 		{"lower cards ignored", []cards.Card{card(cards.Three, cards.Spades), card(cards.Four, cards.Diamonds), card(cards.Five, cards.Clubs), card(cards.Six, cards.Diamonds), card(cards.Seven, cards.Hearts)}, []cards.Card{card(cards.Three, cards.Diamonds), card(cards.Four, cards.Clubs), card(cards.Five, cards.Hearts), card(cards.Six, cards.Spades), card(cards.Seven, cards.Hearts)}, 0},
 		{"straight flush suit", []cards.Card{card(cards.Three, cards.Clubs), card(cards.Four, cards.Clubs), card(cards.Five, cards.Clubs), card(cards.Six, cards.Clubs), card(cards.Seven, cards.Clubs)}, []cards.Card{card(cards.Three, cards.Hearts), card(cards.Four, cards.Hearts), card(cards.Five, cards.Hearts), card(cards.Six, cards.Hearts), card(cards.Seven, cards.Hearts)}, -1},

@@ -18,13 +18,13 @@ func TestLegalCombinationLeadsAndResponses(t *testing.T) {
 			{card(cards.Three, cards.Diamonds), card(cards.Three, cards.Clubs)},
 			{card(cards.Three, cards.Hearts), card(cards.Three, cards.Spades)},
 		}},
-		// The four sequences are lowest, ordinary low, royal, and highest.
-		// Their ranks/suits are disjoint across seats in a real deck.
-		{"special straight ordering", combinations.Straight, [4][]cards.Card{
-			{card(cards.Ace, cards.Diamonds), card(cards.Two, cards.Clubs), card(cards.Three, cards.Diamonds), card(cards.Four, cards.Hearts), card(cards.Five, cards.Spades)},
-			{card(cards.Three, cards.Clubs), card(cards.Four, cards.Diamonds), card(cards.Five, cards.Hearts), card(cards.Six, cards.Spades), card(cards.Seven, cards.Diamonds)},
+		// The four sequences are lowest, ordinary, Ace-high, and 2-high (highest).
+		// Their cards are disjoint across seats in a real deck.
+		{"straight ordering", combinations.Straight, [4][]cards.Card{
+			{card(cards.Three, cards.Diamonds), card(cards.Four, cards.Hearts), card(cards.Five, cards.Spades), card(cards.Six, cards.Clubs), card(cards.Seven, cards.Diamonds)},
+			{card(cards.Nine, cards.Diamonds), card(cards.Ten, cards.Clubs), card(cards.Jack, cards.Hearts), card(cards.Queen, cards.Spades), card(cards.King, cards.Diamonds)},
 			{card(cards.Ten, cards.Diamonds), card(cards.Jack, cards.Clubs), card(cards.Queen, cards.Hearts), card(cards.King, cards.Spades), card(cards.Ace, cards.Clubs)},
-			{card(cards.Two, cards.Diamonds), card(cards.Three, cards.Hearts), card(cards.Four, cards.Spades), card(cards.Five, cards.Diamonds), card(cards.Six, cards.Clubs)},
+			{card(cards.Jack, cards.Diamonds), card(cards.Queen, cards.Clubs), card(cards.King, cards.Hearts), card(cards.Ace, cards.Diamonds), card(cards.Two, cards.Clubs)},
 		}},
 		{"flush", combinations.Flush, [4][]cards.Card{
 			{card(cards.Three, cards.Diamonds), card(cards.Five, cards.Diamonds), card(cards.Seven, cards.Diamonds), card(cards.Nine, cards.Diamonds), card(cards.Jack, cards.Diamonds)},
@@ -59,7 +59,7 @@ func TestFiveCardCategoryResponses(t *testing.T) {
 		leadType, responseType combinations.Type
 	}{
 		{"straight below flush",
-			[]cards.Card{card(cards.Two, cards.Diamonds), card(cards.Three, cards.Diamonds), card(cards.Four, cards.Clubs), card(cards.Five, cards.Hearts), card(cards.Six, cards.Spades)},
+			[]cards.Card{card(cards.Three, cards.Diamonds), card(cards.Four, cards.Clubs), card(cards.Five, cards.Hearts), card(cards.Six, cards.Spades), card(cards.Seven, cards.Spades)},
 			[]cards.Card{card(cards.Three, cards.Clubs), card(cards.Five, cards.Clubs), card(cards.Seven, cards.Clubs), card(cards.Nine, cards.Clubs), card(cards.Jack, cards.Clubs)},
 			combinations.Straight, combinations.Flush},
 		{"flush below full house",
@@ -72,7 +72,7 @@ func TestFiveCardCategoryResponses(t *testing.T) {
 			combinations.FullHouse, combinations.FourOfAKind},
 		{"four of a kind below straight flush",
 			[]cards.Card{card(cards.King, cards.Diamonds), card(cards.King, cards.Clubs), card(cards.King, cards.Hearts), card(cards.King, cards.Spades), card(cards.Three, cards.Diamonds)},
-			[]cards.Card{card(cards.Ace, cards.Clubs), card(cards.Two, cards.Clubs), card(cards.Three, cards.Clubs), card(cards.Four, cards.Clubs), card(cards.Five, cards.Clubs)},
+			[]cards.Card{card(cards.Three, cards.Clubs), card(cards.Four, cards.Clubs), card(cards.Five, cards.Clubs), card(cards.Six, cards.Clubs), card(cards.Seven, cards.Clubs)},
 			combinations.FourOfAKind, combinations.StraightFlush},
 	}
 	for _, tc := range cases {

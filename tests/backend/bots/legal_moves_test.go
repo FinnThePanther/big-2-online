@@ -120,11 +120,11 @@ var (
 	leadPair = fixture{"lead with a pair", newView(3, "4D 4C 9H", false),
 		listOf(3, false, "4D", "4C", "9H", "4D 4C")}
 
-	// A-2-3-4-5 and 2-3-4-5-6 are straights; 2-A-K-Q-J (JH QC KD AS 2D) is not.
-	// 2-3-4-5-6 precedes A-2-3-4-5 because 6S sits before AS in the sorted hand.
-	leadStraights = fixture{"lead with low and wrapping straights", newView(2, "3C 4D 5H 6S JH QC KD AS 2D", false),
+	// J-Q-K-A-2 (JH QC KD AS 2D) is a straight; A-2-3-4-5 and 2-3-4-5-6 wrap
+	// through the 2 and are not.
+	leadStraights = fixture{"lead with the highest straight and no wrapping straights", newView(2, "3C 4D 5H 6S JH QC KD AS 2D", false),
 		listOf(2, false, "3C", "4D", "5H", "6S", "JH", "QC", "KD", "AS", "2D",
-			"3C 4D 5H 6S 2D", "3C 4D 5H AS 2D")}
+			"JH QC KD AS 2D")}
 
 	// One four-of-a-kind per possible kicker; no full house or triplet exists.
 	leadQuads = fixture{"lead with a four-of-a-kind per kicker", newView(0, "7D 7C 7H 7S 9D JC", false),
