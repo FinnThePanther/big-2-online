@@ -162,8 +162,8 @@ func TestHardCountsCardsToChoose(t *testing.T) {
 		{"a full house beats it", "7H 7S 7D JD JC 3C 4C 5H 6S KD AH", false},
 		// 7D 7C 7H 7S with any kicker.
 		{"four of a kind beats it", "7D 7C 7H 7S 3C 4C 5H 6S 9H JD KD", false},
-		// 2D 3C 4C 5H 6S is the highest-ranked straight, above Q-high.
-		{"the straight 2-3-4-5-6 beats it", "2D 3C 4C 5H 6S 7D 9H 9S JD KD AH", false},
+		// JD QS KD AH 2C is the highest-ranked straight, above Q-high.
+		{"the straight J-Q-K-A-2 beats it", "JD QS KD AH 2C 3C 4C 5H 6S 7D 9S", false},
 	}
 	var fiveCardCases []hardCase
 	for _, fc := range fiveCases {
@@ -184,9 +184,9 @@ func TestHardCountsCardsToChoose(t *testing.T) {
 
 	// Plan: single 4D, full house 9D 9C 9H KC KS. Only a straight flush beats a
 	// full house here, and the six unseen hearts are built so that their best
-	// five (a plain flush) lose: with 2H the straight flush AH 2H 3H 4H 5H, in the
-	// lowest window, beats it; with QH instead nothing does. 5S sits on the same
-	// rank as 5H, so the plain straight A-2-3-4-5 the unseen cards make is not a
+	// five (a plain flush) lose: with 3H the straight flush 3H 4H 5H 6H 7H, in the
+	// lowest window, beats it; with AH instead nothing does. 5S sits on the same
+	// rank as 5H, so the plain straight 3-4-5-6-7 the unseen cards make is not a
 	// straight flush and loses; only a per-suit straight flush search finds it.
 	fullHouseHand := "4D 9D 9C 9H KC KS"
 	fullHouseLead, fullHouseSingle := playOf(0, "9D 9C 9H KC KS"), playOf(0, "4D")
@@ -225,8 +225,8 @@ func TestHardCountsCardsToChoose(t *testing.T) {
 		{"five-card boss: the best five of six unseen hearts beat a flush", lead(flushHand, "2H 3H 4H 5H 7H 8H 3C 5C 9C JC TD", [3]int{5, 3, 3}), flushSingle, flushLead},
 		{"five-card boss: the best five of six unseen hearts lose to the flush", lead(flushHand, "QH 3H 4H 5H 7H 8H 3C 5C 9C JC TD", [3]int{5, 3, 3}), flushLead, flushSingle},
 
-		{"five-card boss: a straight flush A-2-3-4-5 is the only threat to a full house", lead(fullHouseHand, "AH 2H 3H 4H 5H 8H 6C 7D 5S JC QD", [3]int{5, 3, 3}), fullHouseSingle, fullHouseLead},
-		{"five-card boss: the same hearts without the straight flush lose to the full house", lead(fullHouseHand, "AH QH 3H 4H 5H 8H 6C 7D 5S JC QD", [3]int{5, 3, 3}), fullHouseLead, fullHouseSingle},
+		{"five-card boss: a straight flush 3-4-5-6-7 is the only threat to a full house", lead(fullHouseHand, "3H 4H 5H 6H 7H QH 6C 7D 5S JC QD", [3]int{5, 3, 3}), fullHouseSingle, fullHouseLead},
+		{"five-card boss: the same hearts without the straight flush lose to the full house", lead(fullHouseHand, "AH 4H 5H 6H 7H QH 6C 7D 5S JC QD", [3]int{5, 3, 3}), fullHouseLead, fullHouseSingle},
 
 		// Respond rule 2. Plan: three singles 8D, AS, 2S. With every 2 played, AS and
 		// 2S are bosses and 8D is not. Hard takes the trick with the boss that holds

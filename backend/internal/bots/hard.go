@@ -208,13 +208,9 @@ func (u unseen) strongestFives(byRank [cards.Two + 1][]cards.Card) [][]cards.Car
 		bySuit[card.Suit] = append(bySuit[card.Suit], card)
 	}
 
-	// The windows are the two that wrap the low Ace and 2, then the eight
-	// ordinary runs from 3-7 through 10-A.
-	windows := [][]cards.Rank{
-		{cards.Ace, cards.Two, cards.Three, cards.Four, cards.Five},
-		{cards.Two, cards.Three, cards.Four, cards.Five, cards.Six},
-	}
-	for rank := cards.Three; rank <= cards.Ten; rank++ {
+	// The windows are the nine runs from 3-7 through J-2.
+	var windows [][]cards.Rank
+	for rank := cards.Three; rank <= cards.Jack; rank++ {
 		windows = append(windows, []cards.Rank{rank, rank + 1, rank + 2, rank + 3, rank + 4})
 	}
 

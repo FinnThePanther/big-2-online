@@ -121,11 +121,11 @@ func isStraight(counts [cards.Two + 1]int) bool {
 			return false
 		}
 	}
-	for start := cards.Three; start <= cards.Ten; start++ {
+	// Sequences follow rank order without wrapping, so J-Q-K-A-2 is the highest.
+	for start := cards.Three; start <= cards.Jack; start++ {
 		if counts[start] == 1 && counts[start+1] == 1 && counts[start+2] == 1 && counts[start+3] == 1 && counts[start+4] == 1 {
 			return true
 		}
 	}
-	return counts[cards.Two] == 1 && (counts[cards.Three] == 1 && counts[cards.Four] == 1 && counts[cards.Five] == 1 &&
-		(counts[cards.Six] == 1 || counts[cards.Ace] == 1))
+	return false
 }

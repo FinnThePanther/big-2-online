@@ -48,10 +48,7 @@ func Compare(a, b Combination, rules Rules) (int, error) {
 	case Triplet:
 		return cmp.Compare(first.Cards[0].Rank, second.Cards[0].Rank), nil
 	case Straight, StraightFlush:
-		if result := cmp.Compare(straightOrder(first.Cards), straightOrder(second.Cards)); result != 0 {
-			return result, nil
-		}
-		return cmp.Compare(straightTieSuit(first.Cards), straightTieSuit(second.Cards)), nil
+		return cards.Compare(highestCard(first.Cards), highestCard(second.Cards)), nil
 	case Flush:
 		slices.SortFunc(first.Cards, func(a, b cards.Card) int { return cards.Compare(b, a) })
 		slices.SortFunc(second.Cards, func(a, b cards.Card) int { return cards.Compare(b, a) })
@@ -79,33 +76,16 @@ func highestSuit(hand []cards.Card) cards.Suit {
 	return highest
 }
 
-// straightOrder ranks the two sequences containing a 2 outside the ordinary windows.
-func straightOrder(hand []cards.Card) int {
-	var high cards.Rank
-	for _, card := range hand {
-		if card.Rank > high {
-			high = card.Rank
-		}
-	}
-	if high != cards.Two {
-		return int(high)
-	}
-	for _, card := range hand {
-		if card.Rank == cards.Six {
-			return int(cards.Two)
-		}
-	}
-	return 0 // A-2-3-4-5 is the lowest sequence.
-}
-
-func straightTieSuit(hand []cards.Card) cards.Suit {
+// highestCard sets a straight's strength: its rank names the sequence, and its
+// suit breaks ties between equal sequences.
+func highestCard(hand []cards.Card) cards.Card {
 	highest := hand[0]
 	for _, card := range hand[1:] {
 		if cards.Compare(card, highest) > 0 {
 			highest = card
 		}
 	}
-	return highest.Suit
+	return highest
 }
 
 func rankWithCount(hand []cards.Card, want int) cards.Rank {
