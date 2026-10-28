@@ -1,5 +1,10 @@
 import { useId, useRef, useSyncExternalStore } from 'react'
-import type { Appearance, AppearanceController, Palette } from './controller'
+import type {
+  Appearance,
+  AppearanceController,
+  MotionPreference,
+  Palette,
+} from './controller'
 
 export default function AppearancePicker({
   controller,
@@ -13,6 +18,7 @@ export default function AppearancePicker({
   const dialog = useRef<HTMLDialogElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const titleId = useId()
+  const motionHelpId = useId()
   return (
     <>
       <button
@@ -22,7 +28,7 @@ export default function AppearancePicker({
         aria-haspopup="dialog"
         onClick={() => dialog.current?.showModal()}
       >
-        Appearance
+        Settings
       </button>
       <dialog
         ref={dialog}
@@ -30,7 +36,7 @@ export default function AppearancePicker({
         aria-labelledby={titleId}
         onClose={() => opener.current?.focus()}
       >
-        <h2 id={titleId}>Appearance</h2>
+        <h2 id={titleId}>Settings</h2>
         <label className="field">
           Palette
           <select
@@ -60,6 +66,24 @@ export default function AppearancePicker({
             <option value="system">System</option>
           </select>
         </label>
+        <label className="field">
+          Reduced motion
+          <select
+            aria-describedby={motionHelpId}
+            value={snapshot.motion}
+            onChange={(event) =>
+              controller.setMotion(event.target.value as MotionPreference)
+            }
+          >
+            <option value="system">System</option>
+            <option value="reduce">Reduce</option>
+            <option value="allow">Allow</option>
+          </select>
+        </label>
+        <p id={motionHelpId}>
+          System follows your device. Reduce limits movement; Allow overrides
+          device reduction.
+        </p>
         <button type="button" onClick={() => dialog.current?.close()}>
           Close
         </button>

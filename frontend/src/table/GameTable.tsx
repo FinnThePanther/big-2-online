@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -11,10 +12,13 @@ import {
   LayoutGroup,
   MotionConfig,
   motion,
-  useReducedMotion,
   type TargetAndTransition,
 } from 'motion/react'
 import { HeaderAction } from '../app/AppShell'
+import {
+  useMotionLayoutRef,
+  useReducedMotionPreference,
+} from '../appearance/MotionPreferences'
 import DifficultyPicker from '../app/DifficultyPicker'
 import PlayingCard from '../cards/PlayingCard'
 import Hand from '../hand/Hand'
@@ -43,8 +47,7 @@ type Place = OpponentSeat['position'] | 'self'
 
 const seconds = (ms: number) => ms / 1000
 // Reduced motion keeps only the fade, so it is shorter.
-const enterMs = (reduce: boolean | null) =>
-  reduce ? motionMs.fast : motionMs.base
+const enterMs = (reduce: boolean) => (reduce ? motionMs.fast : motionMs.base)
 
 // The whole started-game screen. Seat and trick geometry is fixed by
 // GameTable.css so no game state moves anything.
@@ -55,6 +58,7 @@ export default function GameTable({
   connected,
   connectionNotice,
 }: GameTableProps) {
+  const reduce = useReducedMotionPreference()
   // The previous state is stored during render, not read from a mutated ref.
   // `epoch` changes whenever motion must end at once (a snap, or the page
   // returning to the foreground): the motion containers remount and every
@@ -92,9 +96,11 @@ export default function GameTable({
   const settling = useRef({ startedAt: 0, unsettled: false })
   useEffect(() => {
     settling.current.startedAt =
-      transition.kind === 'snap' ? 0 : performance.now()
+      reduce || transition.kind === 'snap' ? 0 : performance.now()
     settling.current.unsettled =
-      transition.kind !== 'snap' && document.visibilityState === 'hidden'
+      !reduce &&
+      transition.kind !== 'snap' &&
+      document.visibilityState === 'hidden'
     // Keyed on the step: a visibility snap does not restart the clock.
   }, [step])
   useEffect(() => {
@@ -119,6 +125,12 @@ export default function GameTable({
     return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [])
   const [exitedStep, setExitedStep] = useState(-1)
+  useLayoutEffect(() => {
+    if (reduce) {
+      setExitedStep(step)
+      settling.current = { startedAt: 0, unsettled: false }
+    }
+  }, [reduce, step])
 
   // Selection stays here, local to the view; the game client never sees it.
   const { selectedKeys, selectedCards, toggle } = useHandSelection(game)
@@ -184,6 +196,7 @@ export default function GameTable({
   const enter = ['play', 'pass', 'reset'].includes(transition.kind)
   // The old trick stays only as an inert exit copy, for this step alone.
   const exiting =
+    !reduce &&
     prev !== null &&
     exitedStep !== step &&
     (transition.kind === 'reset' ||
@@ -199,7 +212,7 @@ export default function GameTable({
   const winner = game.complete ? game.winner : -1
 
   return (
-    <MotionConfig reducedMotion="user">
+    <MotionConfig reducedMotion="never">
       <LayoutGroup>
         <div className="game-table">
           {roomCode !== undefined && (
@@ -440,38 +453,53 @@ function TrickCard({
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
-  const reduce = useReducedMotion()
+  const registerLayout = useMotionLayoutRef()
+  const layoutRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      ref.current = element
+      return registerLayout(element)
+    },
+    [registerLayout],
+  )
+  const reduce = useReducedMotionPreference()
+  const entered = useRef(false)
   const [entrance, setEntrance] = useState<TargetAndTransition>()
   useLayoutEffect(() => {
+    if (reduce) {
+      entered.current = true
+      inner.current!.style.transform = 'none'
+      setEntrance({ x: 0, y: 0, scale: 1, opacity: 1 })
+      return
+    }
+    if (entered.current) return
+    entered.current = true
     const start = from && offsetTo(ref.current!, from)
     if (start) {
       // Motion starts its keyframes on the next frame, so pose the card at the
       // seat now, before the first paint, to avoid a flash at the trick.
       const el = inner.current!
-      if (reduce) {
-        el.style.opacity = '0'
-      } else {
-        el.style.transform = `translate(${start.x}px, ${start.y}px) scale(${start.scale})`
-      }
+      el.style.transform = `translate(${start.x}px, ${start.y}px) scale(${start.scale})`
       setEntrance({
         x: [start.x, 0],
         y: [start.y, 0],
         scale: [start.scale, 1],
-        ...(reduce && { opacity: [0, 1] }),
       })
     }
-  }, [from])
+  }, [from, reduce])
   // Reduced motion drops movement, so a new play fades in instead.
   const fadeIn = reduce && crossfade
   return (
     <motion.div
-      ref={ref}
+      ref={layoutRef}
       className="trick-card"
       layoutId={`${scope}-card-${card.rank}-${card.suit}`}
       initial={fadeIn ? { opacity: 0 } : undefined}
       animate={fadeIn ? { opacity: 1 } : undefined}
       transition={{
-        layout: { duration: seconds(motionMs.slow), ease: 'easeOut' },
+        layout: {
+          duration: reduce ? 0 : seconds(motionMs.slow),
+          ease: 'easeOut',
+        },
         opacity: { duration: seconds(motionMs.fast), ease: 'easeOut' },
       }}
     >
@@ -481,6 +509,9 @@ function TrickCard({
         transition={{
           duration: seconds(reduce ? motionMs.fast : motionMs.slow),
           ease: 'easeOut',
+          x: { duration: reduce ? 0 : seconds(motionMs.slow) },
+          y: { duration: reduce ? 0 : seconds(motionMs.slow) },
+          scale: { duration: reduce ? 0 : seconds(motionMs.slow) },
         }}
       >
         <PlayingCard card={card} />
@@ -503,7 +534,7 @@ function ExitCard({
   onDone: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  const reduce = useReducedMotion()
+  const reduce = useReducedMotionPreference()
   // Unset until measured, so the only animation that runs is the exit itself.
   const [target, setTarget] = useState<TargetAndTransition>()
   useLayoutEffect(() => {
@@ -581,14 +612,18 @@ function Seat({
 // Outlines the seat to act, and after the game the winner, which is also
 // named in the result text. It fades and scales in when `enter`.
 function Ring({ enter, kind }: { enter: boolean; kind: 'turn' | 'result' }) {
-  const reduce = useReducedMotion()
+  const reduce = useReducedMotionPreference()
   return (
     <motion.span
       className={`seat-ring${kind === 'result' ? ' seat-ring-result' : ''}`}
       aria-hidden="true"
-      initial={enter ? { opacity: 0, scale: 0.9 } : false}
-      animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: seconds(enterMs(reduce)), ease: 'easeOut' }}
+      initial={enter ? { opacity: 0, scale: reduce ? 1 : 0.9 } : false}
+      animate={{ opacity: 1, scale: reduce ? [1, 1] : 1 }}
+      transition={{
+        duration: seconds(enterMs(reduce)),
+        ease: 'easeOut',
+        scale: { duration: reduce ? 0 : seconds(motionMs.base) },
+      }}
     />
   )
 }
@@ -597,14 +632,18 @@ function Ring({ enter, kind }: { enter: boolean; kind: 'turn' | 'result' }) {
 // draws the eye, and reduced motion keeps the fade. The accessible text is one
 // string; the visible copy shortens a long winner name but never the verb.
 function TrickResult({ text, enter }: { text: string; enter: boolean }) {
-  const reduce = useReducedMotion()
+  const reduce = useReducedMotionPreference()
   const verb = text.endsWith(' wins') ? ' wins' : ''
   return (
     <motion.div
       className="trick-result"
-      initial={enter ? { opacity: 0, scale: 0.9 } : false}
-      animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: seconds(enterMs(reduce)), ease: 'easeOut' }}
+      initial={enter ? { opacity: 0, scale: reduce ? 1 : 0.9 } : false}
+      animate={{ opacity: 1, scale: reduce ? [1, 1] : 1 }}
+      transition={{
+        duration: seconds(enterMs(reduce)),
+        ease: 'easeOut',
+        scale: { duration: reduce ? 0 : seconds(motionMs.base) },
+      }}
     >
       <p className="trick-result-text">{text}</p>
       <span className="trick-result-visible" aria-hidden="true">
@@ -690,17 +729,23 @@ function Badge({
   enter?: boolean
 }) {
   const { text, icon } = badges[kind]
-  const reduce = useReducedMotion()
+  const reduce = useReducedMotionPreference()
   return (
     <motion.span
       className={`badge-state badge-${kind}`}
-      initial={enter ? { opacity: 0, scale: 0.8 } : false}
-      animate={{ opacity: 1, scale: 1 }}
+      initial={enter ? { opacity: 0, scale: reduce ? 1 : 0.8 } : false}
+      animate={{ opacity: 1, scale: reduce ? [1, 1] : 1 }}
       exit={{
         opacity: 0,
-        transition: { duration: seconds(motionMs.slow) },
+        transition: {
+          duration: seconds(reduce ? motionMs.fast : motionMs.slow),
+        },
       }}
-      transition={{ duration: seconds(enterMs(reduce)), ease: 'easeOut' }}
+      transition={{
+        duration: seconds(enterMs(reduce)),
+        ease: 'easeOut',
+        scale: { duration: reduce ? 0 : seconds(motionMs.base) },
+      }}
     >
       {icon && (
         <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
