@@ -42,12 +42,7 @@ export default function App({
     const store = createSessionStore()
     const invite = inviteFromSearch(window.location.search)
     const linkRoom = invite.kind === 'join' ? invite.roomCode : null
-    return {
-      store,
-      invite,
-      linkRoom,
-      decision: decideStartup(store.load(), linkRoom),
-    }
+    return { store, invite, decision: decideStartup(store.load(), linkRoom) }
   })
   const { store } = start
   const [screen, setScreen] = useState<Screen>(() => {
