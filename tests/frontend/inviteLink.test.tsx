@@ -110,6 +110,9 @@ describe("inviteFromSearch: the assumed API behind invalid-link feedback", () =>
     ["?room=%20%20", { kind: "invalid" }],
     ["?room=%09", { kind: "invalid" }],
     ["?room=+%20", { kind: "invalid" }],
+    // URLSearchParams first-value semantics: the first room parameter wins.
+    ["?room=&room=VALID4", { kind: "invalid" }],
+    ["?room=ABC234&room=ZZZ999", { kind: "join", roomCode: "ABC234" }],
     ["?foo=1", { kind: "none" }],
     ["?other=", { kind: "none" }],
     ["", { kind: "none" }],
@@ -128,6 +131,16 @@ describe("opening an invite link on the entry screen", () => {
     expect(codeField().value).toBe("ABC234");
     // The link is consumed; unrelated parameters stay.
     expect(window.location.search).toBe("?foo=1");
+  });
+
+  it("prefills the first room parameter when several are present (AC1)", async () => {
+    window.history.replaceState(null, "", "/?room=abc234&room=zzz999");
+    render(<App />);
+
+    await screen.findByLabelText(/Room code/);
+    expect(codeField().value).toBe("ABC234");
+    // Consumption removes every room parameter, not just the first.
+    expect(window.location.search).toBe("");
   });
 
   it("joins nothing until a display name and the explicit Join room action (AC2)", async () => {
@@ -168,7 +181,13 @@ describe("opening an invite link on the entry screen", () => {
 });
 
 describe("an unusable invite link (DEV-160 AC3)", () => {
-  it.each(["/?room=", "/?room", "/?room=%20%20", "/?room=+%20"])(
+  it.each([
+    "/?room=",
+    "/?room",
+    "/?room=%20%20",
+    "/?room=+%20",
+    "/?room=&room=VALID4",
+  ])(
     "%s reports the invite link as invalid instead of the plain form",
     async (path) => {
       window.history.replaceState(null, "", path);
@@ -185,6 +204,7 @@ describe("an unusable invite link (DEV-160 AC3)", () => {
   it.each([
     ["/?room=", ""],
     ["/?room=%20%20", ""],
+    ["/?room=&room=valid4", ""],
     ["/?foo=1&room=%20&bar=2", "?foo=1&bar=2"],
   ])(
     "consumes the unusable parameter in %s so a reload does not repeat the notice",
@@ -207,6 +227,18 @@ describe("invite links against a stored session", () => {
     await screen.findByText("Connecting to room ABCDEF…");
     expect(screen.queryByLabelText("Display name")).toBeNull();
     // The same-room link is consumed on restore.
+    expect(window.location.search).toBe("");
+  });
+
+  it("restores over an unusable link and still consumes the parameter", async () => {
+    seedStoredSession();
+    window.history.replaceState(null, "", "/?room=%20");
+    render(<App />);
+
+    // Membership wins: the broken link is a silent no-op, not an alert.
+    await screen.findByText("Connecting to room ABCDEF…");
+    expect(screen.queryByLabelText("Display name")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(window.location.search).toBe("");
   });
 
