@@ -640,37 +640,39 @@ describe("Settings through the real app", () => {
     },
   );
 
-  it("starts a reduced deal at its final spatial pose with clear static selection (not a temporal animation test)", async () => {
+  it("keeps the rendered hand selectable under Reduce without dispatching a game action (semantic state only)", async () => {
     window.localStorage.setItem(SessionStorageKey, JSON.stringify(session));
-    render(<App appearance={controller()} />);
+    const appearance = controller();
+    render(<App appearance={appearance} />);
     await act(async () => {});
     choose("purple", "dark", "Reduce");
     connect(sockets[0], room(1, { ...game, game_revision: 1 }));
     const hand = screen.getByRole("group", { name: "Your hand" });
     const cards = within(hand).getAllByRole("button");
     expect(cards).toHaveLength(game.hand.length);
-    for (const element of hand.querySelectorAll<HTMLElement>("[style]")) {
-      const spatial =
-        element.style.transform.match(
-          /(?:translate|scale|rotate)[^(]*\([^)]+\)/g,
-        ) ?? [];
-      for (const transform of spatial) {
-        const numbers =
-          transform
-            .slice(transform.indexOf("(") + 1, -1)
-            .match(/-?\d+(?:\.\d+)?/g) ?? [];
-        expect(
-          numbers.every(
-            (value) =>
-              Number(value) === (transform.startsWith("scale") ? 1 : 0),
-          ),
-        ).toBe(true);
-      }
-    }
-    act(() => cards[0].click());
-    expect(cards[0].getAttribute("aria-pressed")).toBe("true");
+    expect(appearance.getSnapshot()).toMatchObject({
+      motion: "reduce",
+      resolvedMotion: "reduce",
+    });
+    for (const card of game.hand)
+      expect(
+        within(hand)
+          .getByRole("button", { name: cardLabel(card) })
+          .getAttribute("aria-pressed"),
+      ).toBe("false");
+    expect(button("Play").disabled).toBe(true);
+    const selected = within(hand).getByRole("button", {
+      name: cardLabel(game.hand[0]),
+    });
+    act(() => selected.click());
+    expect(
+      within(hand).getByRole("button", { name: cardLabel(game.hand[0]) }),
+    ).toBe(selected);
+    expect(selected.getAttribute("aria-pressed")).toBe("true");
     expect(button("Play").disabled).toBe(false);
     expect(sockets[0].sent).toHaveLength(1);
+    // Spatial/static visual cues and temporal settling need real-browser
+    // evidence (AC-04/05, N-07); jsdom proves policy/control state only.
   });
 
   it("preserves opt-in update/pending guards through settings changes (mocked worker boundary only)", async () => {

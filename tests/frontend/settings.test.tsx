@@ -15,6 +15,24 @@ import {
 
 const h = installSettingsHarness();
 
+function versionPath(record: Record<string, unknown>) {
+  const paths: string[][] = [];
+  function find(value: Record<string, unknown>, path: string[]) {
+    for (const [key, child] of Object.entries(value)) {
+      if (/^(version|schema_?version|v)$/i.test(key))
+        paths.push([...path, key]);
+      else if (child && typeof child === "object" && !Array.isArray(child))
+        find(child as Record<string, unknown>, [...path, key]);
+    }
+  }
+  find(record, []);
+  expect(
+    paths,
+    "versioned settings record exposes one discriminator",
+  ).toHaveLength(1);
+  return paths[0];
+}
+
 describe("DEV-158 preference restoration and validation (AC-02/03/06/07)", () => {
   it("restores all three UI-produced choices synchronously and never modifies session or unrelated data", () => {
     h.protect();
@@ -162,26 +180,11 @@ describe("DEV-158 preference restoration and validation (AC-02/03/06/07)", () =>
     (invalid) => {
       h.protect();
       const saved = h.produceRecord();
-      // Only the discriminator's spelling is conventional; its valid value is
-      // learned from the UI. It may be nested in the settings record.
-      const version: string[][] = [];
-      function findVersion(value: Record<string, unknown>, path: string[]) {
-        for (const [key, child] of Object.entries(value)) {
-          if (/^(version|schema_?version|v)$/i.test(key))
-            version.push([...path, key]);
-          else if (child && typeof child === "object" && !Array.isArray(child))
-            findVersion(child as Record<string, unknown>, [...path, key]);
-        }
-      }
-      findVersion(saved.record, []);
-      expect(
-        version,
-        "versioned settings record exposes a discriminator",
-      ).toHaveLength(1);
+      const version = versionPath(saved.record);
       h.env.storage.setItem(
         saved.key,
         JSON.stringify(
-          corrupt(saved.record, version[0], invalid, invalid === undefined),
+          corrupt(saved.record, version, invalid, invalid === undefined),
         ),
       );
       const reload = h.mount();
@@ -190,6 +193,46 @@ describe("DEV-158 preference restoration and validation (AC-02/03/06/07)", () =>
       h.expectProtected();
     },
   );
+
+  it("rejects a same-type future version from the UI-produced schema, including positive numeric versions (N-02)", () => {
+    h.protect();
+    const saved = h.produceRecord();
+    const path = versionPath(saved.record);
+    const supported = path.reduce<unknown>(
+      (value, key) => (value as Record<string, unknown>)[key],
+      saved.record,
+    );
+    let future: unknown;
+    if (typeof supported === "number") {
+      future = Math.max(0, supported) + 1;
+      expect(Number.isFinite(future)).toBe(true);
+      expect(future).toBeGreaterThan(supported);
+      expect(future).toBeGreaterThan(0);
+    } else {
+      expect(typeof supported).toBe("string");
+      // Preserve a numeric/version-string format (1, v1, 1.0.0), when present.
+      const text = String(supported);
+      const incremented = text.replace(/\d+(?!.*\d)/, (digits) =>
+        String(Number(digits) + 1).padStart(digits.length, "0"),
+      );
+      future = incremented === text ? `${text}-future` : incremented;
+    }
+    expect(typeof future).toBe(typeof supported);
+    expect(future).not.toEqual(supported);
+    h.env.storage.setItem(
+      saved.key,
+      JSON.stringify(corrupt(saved.record, path, future)),
+    );
+    const reload = h.mount();
+    expectChoices(defaults);
+    expect(reload.appearance.getSnapshot()).toMatchObject({
+      palette: "monochrome",
+      appearance: "system",
+      resolvedAppearance: "light",
+    });
+    expectMotion(reload.appearance, "system", "allow");
+    h.expectProtected();
+  });
 
   it("ignores harmless extra properties while restoring all valid preferences", () => {
     h.protect();
