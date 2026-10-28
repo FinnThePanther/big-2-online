@@ -26,6 +26,12 @@ function devicePreference(initial: boolean) {
     },
   } as unknown as MediaQueryList;
   const matchMedia = vi.fn((query: string) => {
+    if (/^\(prefers-reduced-motion(?:: reduce)?\)$/.test(query))
+      return {
+        matches: false,
+        addEventListener() {},
+        removeEventListener() {},
+      } as unknown as MediaQueryList;
     expect(query).toBe("(prefers-color-scheme: dark)");
     return media;
   });
@@ -40,6 +46,7 @@ function devicePreference(initial: boolean) {
   };
 }
 const controllers: AppearanceController[] = [];
+beforeEach(() => window.localStorage.clear());
 function create(options: Parameters<typeof createAppearanceController>[0]) {
   const controller = createAppearanceController(options);
   controllers.push(controller);
@@ -49,6 +56,7 @@ afterEach(() => {
   for (const controller of controllers.splice(0)) controller.stop();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  window.localStorage.clear();
 });
 const applied = (root: HTMLElement) => ({
   palette: root.dataset.palette,
@@ -82,7 +90,7 @@ describe("appearance browser boundary", () => {
       expect(device.listeners.size).toBe(0);
       expect(root.hasAttribute("data-palette")).toBe(false);
       controller.start();
-      expect(controller.getSnapshot()).toEqual({
+      expect(controller.getSnapshot()).toMatchObject({
         palette: "monochrome",
         appearance: "system",
         resolvedAppearance,
@@ -95,11 +103,10 @@ describe("appearance browser boundary", () => {
     },
   );
 
-  it("keeps palette independent, follows System live, ignores device changes under explicit overrides, and resets a new app", () => {
+  it("keeps palette independent, follows System live, ignores device changes under explicit overrides, and restores a new app", () => {
     const root = document.createElement("div");
     const device = devicePreference(true);
     const controller = create({ root, matchMedia: device.matchMedia });
-    const storageWrite = vi.spyOn(Storage.prototype, "setItem");
     controller.start();
     controller.setPalette("purple");
     expect(applied(root)).toEqual({
@@ -137,18 +144,19 @@ describe("appearance browser boundary", () => {
       appearance: "system",
       resolvedAppearance: "dark",
     });
+    controller.setPalette("purple");
+    controller.setAppearance("light");
     const reload = create({
       root: document.createElement("div"),
       matchMedia: device.matchMedia,
     });
     reload.start();
-    expect(reload.getSnapshot()).toEqual({
-      palette: "monochrome",
-      appearance: "system",
-      resolvedAppearance: "dark",
+    expect(reload.getSnapshot()).toMatchObject({
+      palette: "purple",
+      appearance: "light",
+      resolvedAppearance: "light",
     });
-    expect(storageWrite).not.toHaveBeenCalled();
-    storageWrite.mockRestore();
+    expect(window.localStorage.length).toBeGreaterThan(0);
   });
 
   it("keeps stable snapshots, cleans up observers and can stop/start without duplicate listeners", () => {
