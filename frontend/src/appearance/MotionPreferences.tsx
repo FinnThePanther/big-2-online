@@ -40,6 +40,7 @@ export default function MotionPreferences({
   )
   const reduce = snapshot.resolvedMotion === 'reduce'
   const layoutElements = useRef(new Set<HTMLElement>())
+  const pendingSettlements = useRef(new Set<() => void>())
   const registerLayout = useCallback<RefCallback<HTMLElement>>((element) => {
     if (!element) return
     layoutElements.current.add(element)
@@ -48,17 +49,35 @@ export default function MotionPreferences({
     }
   }, [])
   useLayoutEffect(() => {
+    const pending = pendingSettlements.current
+    return () => {
+      for (const settle of pending) cancelFrame(settle)
+      pending.clear()
+    }
+  }, [])
+  useLayoutEffect(() => {
     if (!reduce) return
-    const settle = () => {
-      for (const element of layoutElements.current) {
-        visualElementStore.get(element)?.projection?.finishAnimation()
+    const targets = Array.from(layoutElements.current, (element) => {
+      const projection = visualElementStore.get(element)?.projection
+      projection?.finishAnimation()
+      const target = projection?.targetDelta
+      return () => {
+        if (
+          layoutElements.current.has(element) &&
+          projection?.targetDelta === target
+        ) {
+          projection?.finishAnimation()
+        }
       }
+    })
+    const settle = () => {
+      pendingSettlements.current.delete(settle)
+      for (const finish of targets) finish()
     }
     // Durations only affect new layouts. Finish active and next-frame queued
-    // projections without clearing shared-layout registrations or remounting.
-    settle()
+    // projections even after a rapid reversal, but leave new Allow layouts alone.
+    pendingSettlements.current.add(settle)
     frame.preRender(settle)
-    return () => cancelFrame(settle)
   }, [reduce])
   return (
     <ReducedMotion.Provider value={reduce}>
