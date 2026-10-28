@@ -46,8 +46,8 @@ interface GameTableProps {
 type Place = OpponentSeat['position'] | 'self'
 
 const seconds = (ms: number) => ms / 1000
-// Reduced motion keeps only the fade, so it is shorter.
-const enterMs = (reduce: boolean) => (reduce ? motionMs.fast : motionMs.base)
+// Enters never run under reduced motion, so only the base duration exists.
+const enterMs = motionMs.base
 
 // The whole started-game screen. Seat and trick geometry is fixed by
 // GameTable.css so no game state moves anything.
@@ -621,7 +621,7 @@ function Ring({ enter, kind }: { enter: boolean; kind: 'turn' | 'result' }) {
       initial={enter ? { opacity: 0, scale: reduce ? 1 : 0.9 } : false}
       animate={{ opacity: 1, scale: reduce ? [1, 1] : 1 }}
       transition={{
-        duration: seconds(enterMs(reduce)),
+        duration: seconds(enterMs),
         ease: 'easeOut',
         scale: { duration: reduce ? 0 : seconds(motionMs.base) },
       }}
@@ -641,7 +641,7 @@ function TrickResult({ text, enter }: { text: string; enter: boolean }) {
       initial={enter ? { opacity: 0, scale: reduce ? 1 : 0.9 } : false}
       animate={{ opacity: 1, scale: reduce ? [1, 1] : 1 }}
       transition={{
-        duration: seconds(enterMs(reduce)),
+        duration: seconds(enterMs),
         ease: 'easeOut',
         scale: { duration: reduce ? 0 : seconds(motionMs.base) },
       }}
@@ -743,7 +743,7 @@ function Badge({
         },
       }}
       transition={{
-        duration: seconds(enterMs(reduce)),
+        duration: seconds(enterMs),
         ease: 'easeOut',
         scale: { duration: reduce ? 0 : seconds(motionMs.base) },
       }}
