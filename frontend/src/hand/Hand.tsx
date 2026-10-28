@@ -1,6 +1,9 @@
 import { useState, type CSSProperties } from 'react'
 import { motion } from 'motion/react'
-import { useReducedMotionPreference } from '../appearance/MotionPreferences'
+import {
+  useMotionLayoutRef,
+  useReducedMotionPreference,
+} from '../appearance/MotionPreferences'
 import PlayingCard from '../cards/PlayingCard'
 import { cardLabel } from '../cards/cards'
 import { cardKey, sortHand, type CardKey } from './model'
@@ -36,6 +39,7 @@ export default function Hand({
 }: HandProps) {
   const sorted = sortHand(cards)
   const reduce = useReducedMotionPreference()
+  const registerLayout = useMotionLayoutRef()
   // A lift is quick; the reflow after cards leave is slower. The slower value
   // lasts until the next tap.
   const [layout, setLayout] = useState<{ count: number; ms: number }>({
@@ -61,6 +65,7 @@ export default function Hand({
           return (
             <motion.button
               key={key}
+              ref={registerLayout}
               layout
               layoutId={`${scope}-card-${key}`}
               transition={{

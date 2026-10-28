@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -14,7 +15,10 @@ import {
   type TargetAndTransition,
 } from 'motion/react'
 import { HeaderAction } from '../app/AppShell'
-import { useReducedMotionPreference } from '../appearance/MotionPreferences'
+import {
+  useMotionLayoutRef,
+  useReducedMotionPreference,
+} from '../appearance/MotionPreferences'
 import DifficultyPicker from '../app/DifficultyPicker'
 import PlayingCard from '../cards/PlayingCard'
 import Hand from '../hand/Hand'
@@ -449,6 +453,14 @@ function TrickCard({
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
+  const registerLayout = useMotionLayoutRef()
+  const layoutRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      ref.current = element
+      return registerLayout(element)
+    },
+    [registerLayout],
+  )
   const reduce = useReducedMotionPreference()
   const entered = useRef(false)
   const [entrance, setEntrance] = useState<TargetAndTransition>()
@@ -478,7 +490,7 @@ function TrickCard({
   const fadeIn = reduce && crossfade
   return (
     <motion.div
-      ref={ref}
+      ref={layoutRef}
       className="trick-card"
       layoutId={`${scope}-card-${card.rank}-${card.suit}`}
       initial={fadeIn ? { opacity: 0 } : undefined}

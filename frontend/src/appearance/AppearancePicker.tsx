@@ -18,6 +18,7 @@ export default function AppearancePicker({
   const dialog = useRef<HTMLDialogElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const titleId = useId()
+  const motionHelpId = useId()
   return (
     <>
       <button
@@ -68,6 +69,7 @@ export default function AppearancePicker({
         <label className="field">
           Reduced motion
           <select
+            aria-describedby={motionHelpId}
             value={snapshot.motion}
             onChange={(event) =>
               controller.setMotion(event.target.value as MotionPreference)
@@ -78,6 +80,10 @@ export default function AppearancePicker({
             <option value="allow">Allow</option>
           </select>
         </label>
+        <p id={motionHelpId}>
+          System follows your device. Reduce limits movement; Allow overrides
+          device reduction.
+        </p>
         <button type="button" onClick={() => dialog.current?.close()}>
           Close
         </button>
