@@ -11,9 +11,22 @@ export function cardKey(card: Card): CardKey {
   return `${card.rank}-${card.suit}`
 }
 
-// The wire enums already ascend in game order, so rank then suit is low to high.
-export function sortHand(cards: readonly Card[]): Card[] {
-  return [...cards].sort((a, b) => a.rank - b.rank || a.suit - b.suit)
+export type HandSortMode = 'rank' | 'suit'
+
+// The wire enums already ascend in game order, so ascending compares are low
+// to high in either mode. 'rank' keeps the classic order (rank, then suit on
+// ties). 'suit' groups by suit — diamonds, clubs, hearts, spades — then ranks
+// ascending within each suit. One deck has no duplicate cards, so both
+// orders are total and no tie rule is needed.
+export function sortHand(
+  cards: readonly Card[],
+  mode: HandSortMode = 'rank',
+): Card[] {
+  const compare =
+    mode === 'suit'
+      ? (a: Card, b: Card) => a.suit - b.suit || a.rank - b.rank
+      : (a: Card, b: Card) => a.rank - b.rank || a.suit - b.suit
+  return [...cards].sort(compare)
 }
 
 export function toggleSelection(
