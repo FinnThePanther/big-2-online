@@ -4,6 +4,13 @@
    changes below through its layout projection, so no CSS transition is set. */
 .hand {
   --hand-visible: 0.36;
+  /* Card width: 13 cards, each but the last showing 36%, fill the row.
+     GameTable.css repeats this formula so trick cards match; keep them equal. */
+  --hand-card-w: min(6rem, calc(100cqw / (1 + 12 * var(--hand-visible))));
+  --hand-card-h: calc(var(--hand-card-w) * 1.4);
+  /* The row reserves this much room above the cards for the select lift; the
+     sort chips pad against it so their gaps read even, not equal. */
+  --hand-lift: calc(var(--hand-card-h) * 0.22);
   container-type: inline-size;
 }
 
@@ -12,9 +19,11 @@
    style. The selected chip differs by weight and border, not hue alone. */
 .hand-sort {
   display: flex;
-  justify-content: flex-end;
+  justify-content: center;
   gap: 0.375rem;
-  padding: 0 0.25rem 0.375rem;
+  /* The gap below the chips already includes the row's invisible lift
+     headroom, so the top pads by the same total to look even. */
+  padding: calc(var(--hand-lift) + 0.375rem) 0.25rem 0.375rem;
 }
 
 .hand-sort-option {
@@ -53,11 +62,6 @@
 }
 
 .hand-row {
-  /* Card width: 13 cards, each but the last showing 36%, fill the row.
-     GameTable.css repeats this formula so trick cards match; keep them equal. */
-  --hand-card-w: min(6rem, calc(100cqw / (1 + 12 * var(--hand-visible))));
-  --hand-card-h: calc(var(--hand-card-w) * 1.4);
-  --hand-lift: calc(var(--hand-card-h) * 0.22);
   /* Spacing loosens to 0.75 card widths, then the row narrows. */
   --hand-step: min(
     calc(var(--hand-card-w) * 0.75),
