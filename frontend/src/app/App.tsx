@@ -3,7 +3,7 @@ import AppShell from './AppShell'
 import type { AppearanceController } from '../appearance/controller'
 import EntryScreen from './EntryScreen'
 import RoomScreen from './RoomScreen'
-import { decideStartup, roomFromSearch, urlWithoutRoom } from './flow'
+import { decideStartup, inviteFromSearch, urlWithoutRoom } from './flow'
 import { createSessionStore } from '../session/session'
 import type { StoredSession } from '../session/session'
 import type { AppUpdates } from '../updates/controller'
@@ -12,7 +12,7 @@ import UpdateNotice from '../updates/UpdateNotice'
 type BackendStatus = 'Checking' | 'Connected' | 'Disconnected'
 
 type Screen =
-  | { kind: 'entry'; roomCode: string }
+  | { kind: 'entry'; roomCode: string; invalidInvite: boolean }
   | { kind: 'conflict'; session: StoredSession; roomCode: string }
   | { kind: 'room'; session: StoredSession }
 
@@ -40,8 +40,9 @@ export default function App({
   const [backendStatus, setBackendStatus] = useState<BackendStatus>('Checking')
   const [start] = useState(() => {
     const store = createSessionStore()
-    const linkRoom = roomFromSearch(window.location.search)
-    return { store, linkRoom, decision: decideStartup(store.load(), linkRoom) }
+    const invite = inviteFromSearch(window.location.search)
+    const linkRoom = invite.kind === 'join' ? invite.roomCode : null
+    return { store, invite, decision: decideStartup(store.load(), linkRoom) }
   })
   const { store } = start
   const [screen, setScreen] = useState<Screen>(() => {
@@ -56,7 +57,11 @@ export default function App({
           roomCode: decision.roomCode,
         }
       case 'entry':
-        return { kind: 'entry', roomCode: decision.roomCode ?? '' }
+        return {
+          kind: 'entry',
+          roomCode: decision.roomCode ?? '',
+          invalidInvite: start.invite.kind === 'invalid',
+        }
     }
   })
   const session = screen.kind === 'entry' ? null : screen.session
@@ -71,16 +76,17 @@ export default function App({
     [session],
   )
 
-  // A conflicting link is consumed only after the user chooses.
+  // Any invite parameter — usable or not — is consumed so a reload does not
+  // repeat it. A conflicting link is consumed only after the user chooses.
   useEffect(() => {
-    if (start.linkRoom !== null && start.decision.kind !== 'conflict') {
+    if (start.invite.kind !== 'none' && start.decision.kind !== 'conflict') {
       removeRoomParameter()
     }
   }, [start])
 
   const showEntry = useCallback((roomCode = '') => {
     currentSession.current = null
-    setScreen({ kind: 'entry', roomCode })
+    setScreen({ kind: 'entry', roomCode, invalidInvite: false })
   }, [])
 
   const handleRegistered = useCallback(
@@ -139,6 +145,7 @@ export default function App({
         <EntryScreen
           key={screen.roomCode}
           initialRoomCode={screen.roomCode}
+          invalidInvite={screen.invalidInvite}
           onRegistered={handleRegistered}
           onPendingChange={registrationPending}
         />

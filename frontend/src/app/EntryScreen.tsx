@@ -13,6 +13,7 @@ import type { StoredSession } from '../session/session'
 
 interface EntryScreenProps {
   initialRoomCode: string
+  invalidInvite?: boolean
   onRegistered: (session: StoredSession) => void
   onPendingChange?: (pending: boolean) => void
 }
@@ -24,6 +25,7 @@ interface FieldErrors {
 
 export default function EntryScreen({
   initialRoomCode,
+  invalidInvite = false,
   onRegistered,
   onPendingChange,
 }: EntryScreenProps) {
@@ -32,7 +34,11 @@ export default function EntryScreen({
   const [difficulty, setDifficulty] = useState<Difficulty>(difficulties[0])
   const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
-  const [alertText, setAlertText] = useState<string | null>(null)
+  const [alertText, setAlertText] = useState<string | null>(
+    invalidInvite
+      ? 'That invite link is invalid. Check the link, or enter a room code below.'
+      : null,
+  )
   const inFlight = useRef(false)
   const mounted = useRef(true)
   const pendingRef = useRef(onPendingChange)
