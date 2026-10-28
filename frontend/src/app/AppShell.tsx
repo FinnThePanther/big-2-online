@@ -7,6 +7,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import AppearancePicker from '../appearance/AppearancePicker'
+import MotionPreferences from '../appearance/MotionPreferences'
 import {
   createAppearanceController,
   type AppearanceController,
@@ -37,22 +38,24 @@ export default function AppShell({
   }, [controller])
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   return (
-    <HeaderSlot.Provider value={slot}>
-      <div className="app-shell">
-        <header className="app-header">
-          <h1>Big 2 Online</h1>
-          <p role="status" className="app-status">
-            {status}
-          </p>
-          <div className="app-header-controls">
-            <AppearancePicker controller={controller} />
-            <div className="app-header-action" ref={setSlot} />
-          </div>
-        </header>
-        {notice}
-        <main>{children}</main>
-      </div>
-    </HeaderSlot.Provider>
+    <MotionPreferences controller={controller}>
+      <HeaderSlot.Provider value={slot}>
+        <div className="app-shell">
+          <header className="app-header">
+            <h1>Big 2 Online</h1>
+            <p role="status" className="app-status">
+              {status}
+            </p>
+            <div className="app-header-controls">
+              <AppearancePicker controller={controller} />
+              <div className="app-header-action" ref={setSlot} />
+            </div>
+          </header>
+          {notice}
+          <main>{children}</main>
+        </div>
+      </HeaderSlot.Provider>
+    </MotionPreferences>
   )
 }
 

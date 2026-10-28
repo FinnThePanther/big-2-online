@@ -4,6 +4,7 @@ import { registerSW } from 'virtual:pwa-register'
 import App from './app/App'
 import { createAppUpdates } from './updates/controller'
 import { createAppearanceController } from './appearance/controller'
+import MotionPreferences from './appearance/MotionPreferences'
 import './index.css'
 import './appearance/palettes.css'
 
@@ -20,7 +21,9 @@ if (
   void import('./cards/CardsPreview').then(({ default: CardsPreview }) =>
     root.render(
       <StrictMode>
-        <CardsPreview />
+        <MotionPreferences controller={appearance}>
+          <CardsPreview />
+        </MotionPreferences>
       </StrictMode>,
     ),
   )
@@ -32,7 +35,9 @@ if (
   void import('./hand/HandPreview').then(({ default: HandPreview }) =>
     root.render(
       <StrictMode>
-        <HandPreview />
+        <MotionPreferences controller={appearance}>
+          <HandPreview />
+        </MotionPreferences>
       </StrictMode>,
     ),
   )
@@ -44,7 +49,9 @@ if (
   void import('./table/TablePreview').then(({ default: TablePreview }) =>
     root.render(
       <StrictMode>
-        <TablePreview />
+        <MotionPreferences controller={appearance}>
+          <TablePreview />
+        </MotionPreferences>
       </StrictMode>,
     ),
   )

@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
+import { useReducedMotionPreference } from '../appearance/MotionPreferences'
 import PlayingCard from '../cards/PlayingCard'
 import { cardLabel } from '../cards/cards'
 import { cardKey, sortHand, type CardKey } from './model'
@@ -34,7 +35,7 @@ export default function Hand({
   disabled = false,
 }: HandProps) {
   const sorted = sortHand(cards)
-  const reduce = useReducedMotion()
+  const reduce = useReducedMotionPreference()
   // A lift is quick; the reflow after cards leave is slower. The slower value
   // lasts until the next tap.
   const [layout, setLayout] = useState<{ count: number; ms: number }>({
@@ -63,7 +64,10 @@ export default function Hand({
               layout
               layoutId={`${scope}-card-${key}`}
               transition={{
-                layout: { duration: layout.ms / 1000, ease: 'easeOut' },
+                layout: {
+                  duration: reduce ? 0 : layout.ms / 1000,
+                  ease: 'easeOut',
+                },
               }}
               type="button"
               className="hand-card"
@@ -79,12 +83,16 @@ export default function Hand({
               }}
             >
               <motion.div
-                initial={deal ? { y: '110%', opacity: 0 } : false}
-                animate={{ y: 0, opacity: 1 }}
+                initial={deal && !reduce ? { y: '110%', opacity: 0 } : false}
+                animate={{ y: reduce ? [0, 0] : 0, opacity: 1 }}
                 transition={{
                   duration: (reduce ? motionMs.fast : motionMs.base) / 1000,
                   delay: reduce ? 0 : index * dealStaggerS,
                   ease: 'easeOut',
+                  y: {
+                    duration: reduce ? 0 : motionMs.base / 1000,
+                    delay: reduce ? 0 : index * dealStaggerS,
+                  },
                 }}
               >
                 <PlayingCard card={card} selected={selected} />
