@@ -3,13 +3,24 @@ import type { RegistrationFailure } from '../registration/registration'
 import type { CloseInfo } from '../net/client'
 import type { StoredSession } from '../session/session'
 
-export function roomFromSearch(search: string): string | null {
-  const room = new URLSearchParams(search).get('room')
-  if (room === null) {
-    return null
+export type InviteFromSearch =
+  { kind: 'none' } | { kind: 'join'; roomCode: string } | { kind: 'invalid' }
+
+// A `room` parameter that is present but normalizes to nothing is distinct
+// from no parameter at all: the link was an invite and should not fail
+// silently.
+export function inviteFromSearch(search: string): InviteFromSearch {
+  const params = new URLSearchParams(search)
+  if (!params.has('room')) {
+    return { kind: 'none' }
   }
-  const code = normalizeRoomCode(room)
-  return code === '' ? null : code
+  const roomCode = normalizeRoomCode(params.get('room') ?? '')
+  return roomCode === '' ? { kind: 'invalid' } : { kind: 'join', roomCode }
+}
+
+export function roomFromSearch(search: string): string | null {
+  const invite = inviteFromSearch(search)
+  return invite.kind === 'join' ? invite.roomCode : null
 }
 
 // Removes only the `room` parameter; path, other parameters, and hash stay.
