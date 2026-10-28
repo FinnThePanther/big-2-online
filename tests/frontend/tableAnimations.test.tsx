@@ -427,6 +427,37 @@ describe("DEV-159: card and turn animations", () => {
     expect(exitCard.getAttribute("aria-hidden")).toBe("true");
   });
 
+  it("the winning play animates the result ring and trick-result text in", () => {
+    const { show } = renderTable(
+      state({
+        turn: 2,
+        current_play: single(c(5, 2)),
+        last_player: 1,
+        hand_counts: [10, 3, 1, 8],
+      }),
+    );
+
+    // Seat 2 plays out and wins: an animated +1 play step that completes the game.
+    show(
+      state({
+        game_revision: 6,
+        turn: -1,
+        current_play: single(c(9, 1)),
+        last_player: 2,
+        hand_counts: [10, 3, 0, 8],
+        complete: true,
+        winner: 2,
+      }),
+    );
+
+    expect(screen.getByText("Cy wins")).toBeTruthy();
+    // The result ring and result text enter like badges do: a non-false initial.
+    const ring = document.querySelector(".seat-ring-result");
+    expect(propsOf(ring).initial).toEqual({ opacity: 0, scale: 0.9 });
+    const result = document.querySelector(".trick-result");
+    expect(propsOf(result).initial).toEqual({ opacity: 0, scale: 0.9 });
+  });
+
   it("staggers the deal-in of a fresh revision-1 game", () => {
     renderTable(
       state({
@@ -658,6 +689,37 @@ describe("DEV-159: card and turn animations", () => {
       // Contract item 7: under reduced motion, no badge/ring enters.
       for (const initial of enteringProps()) {
         expect(initial).toBe(false);
+      }
+    });
+
+    it("suppresses result ring and trick-result enters on the winning play", () => {
+      const { show } = renderTable(
+        state({
+          turn: 2,
+          current_play: single(c(5, 2)),
+          last_player: 1,
+          hand_counts: [10, 3, 1, 8],
+        }),
+        true,
+      );
+
+      show(
+        state({
+          game_revision: 6,
+          turn: -1,
+          current_play: single(c(9, 1)),
+          last_player: 2,
+          hand_counts: [10, 3, 0, 8],
+          complete: true,
+          winner: 2,
+        }),
+      );
+
+      // Contract item 7 covers the result surface too: no enters under reduce.
+      for (const element of document.querySelectorAll(
+        ".seat-ring-result, .trick-result",
+      )) {
+        expect(propsOf(element).initial).toBe(false);
       }
     });
   });
