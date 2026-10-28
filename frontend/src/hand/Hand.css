@@ -7,6 +7,51 @@
   container-type: inline-size;
 }
 
+/* Rank/suit ordering chips anchored to the hand itself. Real radios keep
+   group keyboard semantics for free; the hidden input leaves the chip to
+   style. The selected chip differs by weight and border, not hue alone. */
+.hand-sort {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.375rem;
+  padding: 0 0.25rem 0.375rem;
+}
+
+.hand-sort-option {
+  position: relative;
+}
+
+.hand-sort-option input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+}
+
+.hand-sort-option span {
+  display: inline-block;
+  min-width: 3rem;
+  padding: 0.3rem 0.625rem;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  text-align: center;
+  color: var(--color-text-muted);
+}
+
+.hand-sort-option input:checked + span {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-weight: 600;
+}
+
+.hand-sort-option input:focus-visible + span {
+  outline: 3px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
 .hand-row {
   /* Card width: 13 cards, each but the last showing 36%, fill the row.
      GameTable.css repeats this formula so trick cards match; keep them equal. */

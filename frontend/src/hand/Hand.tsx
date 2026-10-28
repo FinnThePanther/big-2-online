@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react'
+import { useId, useState, type CSSProperties } from 'react'
 import { motion } from 'motion/react'
 import {
   useMotionLayoutRef,
@@ -6,7 +6,8 @@ import {
 } from '../appearance/MotionPreferences'
 import PlayingCard from '../cards/PlayingCard'
 import { cardLabel } from '../cards/cards'
-import { cardKey, sortHand, type CardKey } from './model'
+import { cardKey, sortHand, type CardKey, type HandSortMode } from './model'
+import { useHandSortMode } from './sortPreference'
 import type { Card } from '../protocol/types'
 import { motionMs } from '../table/motion'
 import './Hand.css'
@@ -37,7 +38,9 @@ export default function Hand({
   deal = false,
   disabled = false,
 }: HandProps) {
-  const sorted = sortHand(cards)
+  const [sortMode, setSortMode] = useHandSortMode()
+  const sortGroupName = useId()
+  const sorted = sortHand(cards, sortMode)
   const reduce = useReducedMotionPreference()
   const registerLayout = useMotionLayoutRef()
   // A lift is quick; the reflow after cards leave is slower. The slower value
@@ -55,6 +58,22 @@ export default function Hand({
       role="group"
       aria-label={sorted.length === 0 ? 'Your hand, 0 cards' : 'Your hand'}
     >
+      {sorted.length > 1 && (
+        <div className="hand-sort" role="radiogroup" aria-label="Sort hand">
+          {(['rank', 'suit'] as readonly HandSortMode[]).map((value) => (
+            <label key={value} className="hand-sort-option">
+              <input
+                type="radio"
+                name={sortGroupName}
+                value={value}
+                checked={sortMode === value}
+                onChange={() => setSortMode(value)}
+              />
+              <span>{value === 'rank' ? 'Rank' : 'Suit'}</span>
+            </label>
+          ))}
+        </div>
+      )}
       <div
         className="hand-row"
         style={{ '--n': sorted.length } as CSSProperties}
