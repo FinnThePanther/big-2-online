@@ -192,8 +192,9 @@ export default function GameTable({
       : (model.opponents.find((o) => o.seat === seatIndex)?.position ?? null)
   const trick = game.current_play.cards
   const scope = String(epoch)
-  // Badges and rings enter only for an animated step, never on a snap or mount.
-  const enter = ['play', 'pass', 'reset'].includes(transition.kind)
+  // Badges and rings enter only for an animated step, never on a snap or
+  // mount — and never under reduced motion, where they appear statically.
+  const enter = !reduce && ['play', 'pass', 'reset'].includes(transition.kind)
   // The old trick stays only as an inert exit copy, for this step alone.
   const exiting =
     !reduce &&
