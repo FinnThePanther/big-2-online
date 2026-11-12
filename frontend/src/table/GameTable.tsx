@@ -234,9 +234,6 @@ export default function GameTable({
             <div className="table-middle">
               <Seat seat={seat('left')} {...seatProps} winner={winner} />
               <div className="trick-area">
-                {model.result !== null && (
-                  <TrickResult text={model.result} enter={enter} />
-                )}
                 <div className="trick-stage">
                   {exiting.length > 0 && (
                     <div className="trick-exit">
@@ -270,6 +267,9 @@ export default function GameTable({
                     </div>
                   )}
                 </div>
+                {model.result !== null && (
+                  <TrickResult text={model.result} enter={enter} />
+                )}
                 <p className="trick-caption" role="status">
                   {model.caption}
                 </p>

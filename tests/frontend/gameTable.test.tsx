@@ -438,6 +438,8 @@ describe("GameTable rematch", () => {
     const { sent, emit, deliver } = renderCompleted();
 
     expect(screen.getByText("Dee wins")).toBeTruthy();
+    // The disabled hand has nothing to sort, so its chips give way (DEV-301).
+    expect(screen.queryByRole("radiogroup", { name: "Sort hand" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Pass" })).toBeNull();
     for (const card of hand) {
@@ -496,6 +498,7 @@ describe("GameTable rematch", () => {
     deliver("game_started", fresh, unready);
 
     expect(screen.queryByText("Dee wins")).toBeNull();
+    expect(screen.getByRole("radiogroup", { name: "Sort hand" })).toBeTruthy();
     expect(screen.queryByText("Ready")).toBeNull();
     expect(screen.queryByRole("button", { name: "Rematch" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Ready \u2713" })).toBeNull();

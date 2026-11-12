@@ -237,17 +237,24 @@
   border-radius: 5% / 3.57%;
 }
 
-/* The result sits in the free space above the cards, so it covers no seat and
-   the area keeps its height. One line: a long name is cut with an ellipsis,
-   and the verb after it is not. */
+/* The result takes the caption's first line, so the area keeps its height and
+   nothing spills over a seat when the board is short. One line: a long name
+   is cut with an ellipsis, and the verb after it is not. The negative margin
+   cancels the area's gap, as the caption's two lines sit flush. */
 .trick-result {
-  position: absolute;
-  bottom: calc(100% + 0.25rem);
   width: 100%;
+  margin-bottom: -0.25rem;
   font-size: 1.25rem;
   font-weight: 700;
-  line-height: 1.5rem;
+  line-height: var(--caption-line-h);
   color: var(--color-game-result);
+}
+
+/* Under a result the caption keeps one line; the full text stays readable to
+   assistive technology. */
+.trick-result + .trick-caption {
+  height: var(--caption-line-h);
+  -webkit-line-clamp: 1;
 }
 
 /* The full text for assistive technology; the visible copy below repeats it. */

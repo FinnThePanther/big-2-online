@@ -91,7 +91,11 @@ interface Fixture {
   offline?: number
   // Seats already ready for a rematch.
   ready?: readonly number[]
+  // Every opponent is a bot: a practice game, as the real server names them.
+  bots?: boolean
 }
+
+const botNames = ['You', 'Bot Ace', 'Bot King', 'Bot Queen']
 
 const fixtures: readonly Fixture[] = [
   {
@@ -200,6 +204,12 @@ const fixtures: readonly Fixture[] = [
     ready: [1],
     offline: 2,
   },
+  {
+    label: '8g Practice, Bot King wins, bots ready',
+    game: completed(2),
+    ready: [1, 2, 3],
+    bots: true,
+  },
 ]
 
 // Collapsed by default so the controls leave the board visible at phone width.
@@ -252,16 +262,18 @@ export default function TablePreview() {
   const [long, setLong] = useState(false)
   // Bumping this restarts the fixture with a fresh fake client.
   const [reset, setReset] = useState(0)
-  const { game: state, offline, ready } = fixtures[index]
-  const members: Member[] = (long ? longNames : names).map((name, seat) => ({
-    player_id: `preview-player-${seat}`,
-    display_name: name,
-    ready: ready?.includes(seat) ?? false,
-    connected: seat !== offline,
-    kind: 'human',
-    difficulty: null,
-    stand_in: false,
-  }))
+  const { game: state, offline, ready, bots } = fixtures[index]
+  const members: Member[] = (bots ? botNames : long ? longNames : names).map(
+    (name, seat) => ({
+      player_id: `preview-player-${seat}`,
+      display_name: name,
+      ready: ready?.includes(seat) ?? false,
+      connected: seat !== offline,
+      kind: bots && seat !== 0 ? 'bot' : 'human',
+      difficulty: bots && seat !== 0 ? 'hard' : null,
+      stand_in: false,
+    }),
+  )
 
   useEffect(() => {
     void preloadCardImages()

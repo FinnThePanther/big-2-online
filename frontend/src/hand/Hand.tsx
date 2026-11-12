@@ -22,6 +22,7 @@ interface HandProps {
   // Rise the cards in from below, once, on mount.
   deal?: boolean
   // The cards stay visible but cannot be tapped, focused or shown selected.
+  // The sort chips hide, which gives their height back to the table.
   disabled?: boolean
 }
 
@@ -58,7 +59,7 @@ export default function Hand({
       role="group"
       aria-label={sorted.length === 0 ? 'Your hand, 0 cards' : 'Your hand'}
     >
-      {sorted.length > 1 && (
+      {!disabled && sorted.length > 1 && (
         <div className="hand-sort" role="radiogroup" aria-label="Sort hand">
           {(['rank', 'suit'] as readonly HandSortMode[]).map((value) => (
             <label key={value} className="hand-sort-option">
