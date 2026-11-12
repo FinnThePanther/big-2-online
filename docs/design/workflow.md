@@ -26,6 +26,19 @@ Use `390 × 844` CSS pixels as the main V0 portrait review size.
 
 This size is the main visual review target. It is not a fixed layout size. The UI must still use responsive layout rules.
 
+### Short review sizes
+
+A phone browser keeps part of the screen for its own bars. The page then gets less height than the full screen. For game board work, also review at these sizes:
+
+| Size        | Source                                                                      |
+| ----------- | --------------------------------------------------------------------------- |
+| `390 × 690` | A current iPhone in Chrome, measured in DEV-301.                            |
+| `375 × 550` | An iPhone SE class phone in a browser. This is the smallest supported size. |
+
+Each size is the page viewport in CSS pixels, with the app header included. The table preview (`/?table-preview`) renders the app header, so a preview viewport size equals the size in the app.
+
+The `375 × 550` size is an estimate. Replace it when a real device session measures the viewport.
+
 Later issues can add smaller or larger review sizes when needed.
 
 ## Steps

@@ -5,6 +5,7 @@ import {
   type CSSProperties,
 } from 'react'
 import GameTable from './GameTable'
+import AppShell from '../app/AppShell'
 import { createPreviewClient, type PreviewAnswer } from './previewClient'
 import { preloadCardImages } from '../cards/cards'
 import type { OutgoingCommand } from '../net/client'
@@ -279,15 +280,17 @@ export default function TablePreview() {
     void preloadCardImages()
   }, [])
 
+  // The real shell, header included, so a preview viewport size is the size the
+  // board gets in the app.
   return (
-    <div className="app-shell">
-      <main>
+    <>
+      <AppShell status={null}>
         <PreviewBoard
           key={`${index}-${long}-${reset}`}
           initial={state}
           members={members}
         />
-      </main>
+      </AppShell>
       <div style={{ ...corner, left: 0 }}>
         <details style={panel} data-preview-controls>
           <summary>State</summary>
@@ -330,7 +333,7 @@ export default function TablePreview() {
           </div>
         </details>
       </div>
-    </div>
+    </>
   )
 }
 
