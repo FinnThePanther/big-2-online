@@ -577,7 +577,11 @@ function Seat({
 }) {
   const labelId = useId()
   return (
-    <div className="seat" role="group" aria-labelledby={labelId}>
+    <div
+      className={`seat${seat.position === 'top' ? ' seat-top' : ''}`}
+      role="group"
+      aria-labelledby={labelId}
+    >
       {(seat.active || seat.seat === winner) && (
         <Ring enter={enter} kind={seat.seat === winner ? 'result' : 'turn'} />
       )}

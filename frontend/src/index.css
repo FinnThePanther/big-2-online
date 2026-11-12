@@ -368,18 +368,18 @@ button.toggle[aria-pressed='true'] {
 
 /* The game board owns the viewport, so the shell's chrome steps aside. Only the
    header's action stays: one row above the board, which fills the rest. */
+/* The board fills the viewport and grows past it only when a short screen
+   cannot fit its fixed regions; the page then scrolls instead of overlapping. */
 .app-shell:has(.game-table) {
   gap: 0;
   width: 100%;
-  height: 100dvh;
-  min-height: 0;
+  min-height: 100dvh;
   padding: 0;
 }
 
 .app-shell:has(.game-table) main {
   display: flex;
   flex-direction: column;
-  min-height: 0;
 }
 
 .app-shell:has(.game-table) .app-header {
@@ -403,7 +403,6 @@ button.toggle[aria-pressed='true'] {
 .app-shell:has(.game-table) .game-table {
   flex: 1;
   height: auto;
-  min-height: 0;
   padding-top: 0.25rem;
 }
 

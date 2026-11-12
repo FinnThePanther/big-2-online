@@ -26,6 +26,13 @@
   padding: calc(var(--hand-lift) + 0.375rem) 0.25rem 0.375rem;
 }
 
+/* A short screen needs the height more than even gaps (DEV-302). */
+@media (max-height: 600px) {
+  .hand-sort {
+    padding: 0.25rem;
+  }
+}
+
 .hand-sort-option {
   position: relative;
 }

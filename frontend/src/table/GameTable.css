@@ -30,19 +30,19 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  min-height: 0;
   padding: 0.25rem 0;
   border: 1px solid var(--color-table-border);
   border-radius: 1.5rem;
   background: var(--color-table-bg);
 }
 
+/* No min-height override: the row never shrinks below the trick area and the
+   side seats. Below that height the page scrolls rather than overlap text. */
 .table-middle {
   display: grid;
   flex: 1;
   grid-template-columns: var(--seat-w) minmax(0, 1fr) var(--seat-w);
   align-items: center;
-  min-height: 0;
 }
 
 /* Opponent seat: a fixed block whose size ignores name, count and state. */
@@ -60,6 +60,34 @@
   border-radius: 0.5rem;
   font-size: 0.875rem;
   line-height: 1.25rem;
+}
+
+/* The top seat has the board's width to spare, so it lays out in one row and
+   gives its height to the trick. The width is fixed and the content starts at
+   the left, so a badge that comes or goes moves nothing before it. */
+.seat-top {
+  flex-direction: row;
+  gap: 0.5rem;
+  width: min(100% - 1rem, 20rem);
+}
+
+.seat-top .seat-cards,
+.seat-top .seat-badges {
+  flex: none;
+}
+
+/* One line in this row, bot or not; a long name is cut with an ellipsis. */
+.seat-top .seat-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seat-top .seat-badges {
+  flex-direction: row;
+  height: 1.25rem;
 }
 
 /* Visually hidden; read by assistive technology only. */
