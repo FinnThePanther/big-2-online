@@ -119,13 +119,12 @@ func (s State) Apply(action Action) (State, error) {
 		}
 		next.data.Passed[action.Seat] = true
 		next.data.PassCount++
-		if next.data.PassCount == 3 {
+		next.data.Turn = next.data.nextActive(action.Seat)
+		// Play is back at the last player, so everyone else has passed.
+		if next.data.Turn == next.data.LastPlayer {
 			next.data.CurrentPlay = combinations.Combination{}
 			next.data.Passed = [4]bool{}
 			next.data.PassCount = 0
-			next.data.Turn = next.data.LastPlayer
-		} else {
-			next.data.Turn = (action.Seat + 1) % len(next.data.Hands)
 		}
 		return next, nil
 	}
@@ -182,9 +181,18 @@ func (s State) Apply(action Action) (State, error) {
 		next.data.Winner = action.Seat
 		next.data.Turn = -1
 	} else {
-		next.data.Turn = (action.Seat + 1) % len(next.data.Hands)
+		next.data.Turn = next.data.nextActive(action.Seat)
 	}
 	return next, nil
+}
+
+// nextActive returns the first seat after seat that has not passed this trick.
+func (s Snapshot) nextActive(seat int) int {
+	next := (seat + 1) % len(s.Passed)
+	for s.Passed[next] {
+		next = (next + 1) % len(s.Passed)
+	}
+	return next
 }
 
 // Snapshot returns a detached view of the game.

@@ -287,7 +287,6 @@ func TestPlayRejectionReasons(t *testing.T) {
 		{"opening without 3D", nil, play(0, fourD), game.ReasonMissingThreeOfDiamonds},
 		{"pair against a single", []game.Action{lead}, play(1, eightD, eightC), game.ReasonCardCountMismatch},
 		{"lower single", []game.Action{lead, pass(1), play(2, fourH)}, play(3, threeS), game.ReasonDoesNotBeat},
-		{"play after passing", []game.Action{lead, pass(1), play(2, fourH), play(3, fiveC), play(0, sixD)}, play(1, nineD), game.ReasonAlreadyPassed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := newGame(t, deck, combinations.Rules{})
@@ -317,26 +316,29 @@ func TestPassLockoutAndTrickReset(t *testing.T) {
 		response.LastPlayer != 2 || !slices.Equal(response.CurrentPlay.Cards, []cards.Card{card(cards.Four, cards.Hearts)}) {
 		t.Fatalf("response after prior pass = %+v", response)
 	}
-	state = apply(t, state, game.Action{Kind: game.Pass, Seat: 3})
-	if got := snapshot(t, state); got.Turn != 0 || got.PassCount != 1 {
-		t.Fatalf("D pass state = %+v", got)
+	// Seat 1 passed, so a later play skips it, and it cannot act out of turn.
+	state = apply(t, state, game.Action{Kind: game.Play, Seat: 3, Cards: []cards.Card{card(cards.Five, cards.Spades)}})
+	state = apply(t, state, game.Action{Kind: game.Play, Seat: 0, Cards: []cards.Card{card(cards.Six, cards.Diamonds)}})
+	if got := snapshot(t, state); got.Turn != 2 || got.Passed != [4]bool{false, true, false, false} {
+		t.Fatalf("play before a passed seat = %+v", got)
 	}
+	rejected(t, state, game.Action{Kind: game.Play, Seat: 1, Cards: []cards.Card{card(cards.Seven, cards.Clubs)}})
+	rejected(t, state, game.Action{Kind: game.Pass, Seat: 1})
+	state = apply(t, state, game.Action{Kind: game.Pass, Seat: 2})
+	state = apply(t, state, game.Action{Kind: game.Play, Seat: 3, Cards: []cards.Card{card(cards.Seven, cards.Spades)}})
+	// Seats 1 and 2 already passed, so seat 0's pass ends the trick at once.
 	state = apply(t, state, game.Action{Kind: game.Pass, Seat: 0})
-	if got := snapshot(t, state); got.Turn != 1 || got.PassCount != 2 {
-		t.Fatalf("A pass state = %+v", got)
-	}
-	rejected(t, state, game.Action{Kind: game.Play, Seat: 1, Cards: []cards.Card{card(cards.Five, cards.Clubs)}})
-	state = apply(t, state, game.Action{Kind: game.Pass, Seat: 1})
 	reset := snapshot(t, state)
-	if reset.Turn != 2 || reset.PassCount != 0 || reset.Passed != [4]bool{} ||
+	if reset.Turn != 3 || reset.PassCount != 0 || reset.Passed != [4]bool{} ||
 		reset.CurrentPlay.Type != combinations.Invalid || len(reset.CurrentPlay.Cards) != 0 ||
-		reset.LastPlayer != 2 || reset.Opening {
+		reset.LastPlayer != 3 || reset.Opening {
 		t.Fatalf("reset state = %+v", reset)
 	}
-	rejected(t, state, game.Action{Kind: game.Pass, Seat: 2})
-	state = apply(t, state, game.Action{Kind: game.Play, Seat: 2, Cards: []cards.Card{card(cards.Three, cards.Hearts)}})
+	rejected(t, state, game.Action{Kind: game.Pass, Seat: 3})
+	// Everyone is back in for the new trick.
 	state = apply(t, state, game.Action{Kind: game.Play, Seat: 3, Cards: []cards.Card{card(cards.Three, cards.Spades)}})
-	if got := snapshot(t, state); got.Turn != 0 || got.LastPlayer != 3 || got.CurrentPlay.Type != combinations.Single {
+	state = apply(t, state, game.Action{Kind: game.Play, Seat: 0, Cards: []cards.Card{card(cards.Four, cards.Diamonds)}})
+	if got := snapshot(t, state); got.Turn != 1 || got.LastPlayer != 0 || got.CurrentPlay.Type != combinations.Single {
 		t.Fatalf("post-reset lead and wrap = %+v", got)
 	}
 }

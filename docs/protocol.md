@@ -173,7 +173,7 @@ The complete examples `events.accepted`, `.accepted_lobby`, `.rejected`, and `.u
 
 | Reason                      | Meaning                                                                                   |
 | --------------------------- | ----------------------------------------------------------------------------------------- |
-| `already_passed`            | The seat already passed in the current trick                                              |
+| `already_passed`            | The seat already passed in the current trick. Not sent now, because turns skip that seat  |
 | `invalid_card_count`        | The selection is not 1, 2, 3, or 5 cards                                                  |
 | `triplets_disabled`         | The selection is a standalone triplet and the room's rules disable triplets               |
 | `not_a_combination`         | The cards form no legal combination, including duplicate cards and invalid ranks or suits |

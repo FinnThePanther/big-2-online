@@ -432,8 +432,8 @@ func TestGameMutationsResetCompleteAndRecoverWithoutPrivateLeaks(t *testing.T) {
 	p.unchanged(t) // Also proves winning play emitted only game_completed.
 }
 
-// DEV-107: every engine reason crosses the wire as its snake_case string, and a
-// retained rejection replays it. Cards are {rank, suit} with 3 = rank 1 and
+// DEV-107: every reason a game can reach crosses the wire as its snake_case
+// string, and a retained rejection replays it. Cards are {rank, suit} with 3 = rank 1 and
 // diamonds = suit 1. Seat 0 holds 3D 3C 3H 4D 4C 5D 5C 5H 6D 6C 7D 7C 7H, seat 1
 // 3S 4H 4S 5S 6H 6S 7S 8D 8C 8H 8S 9D 9C, seat 2 starts 9H 9S, and seat 3 starts
 // QS. Triplets stay off, the room default.
@@ -502,7 +502,6 @@ func TestInvalidPlayRejectionsCarryTheirReasonOnTheWire(t *testing.T) {
 	accept(3, "play", card(10, 4))
 	expect(0, "does_not_beat", card(2, 1))
 	accept(0, "pass")
-	expect(1, "already_passed", card(1, 4))
 
 	// The game has moved on, so only a retained result can still say why.
 	replayWire(t, p, 0, firstRaw, firstID, first)

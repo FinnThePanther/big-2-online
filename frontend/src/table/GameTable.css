@@ -448,8 +448,9 @@
   touch-action: manipulation;
 }
 
-/* The one rematch control fills the row the two buttons share. */
-.action-row button.rematch {
+/* A control that is alone in the row fills the space the two buttons share. */
+.action-row button.rematch,
+.action-row button.passed {
   width: min(18.75rem, 100%);
 }
 

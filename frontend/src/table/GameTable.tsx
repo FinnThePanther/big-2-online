@@ -385,6 +385,10 @@ export default function GameTable({
                     }
                   />
                 </>
+              ) : model.self.passed && !model.self.active ? (
+                <button type="button" className="passed" disabled>
+                  Passed until next round
+                </button>
               ) : (
                 <>
                   <ActionButton

@@ -283,6 +283,14 @@ describe("GameTable", () => {
       expect(button("Pass").disabled).toBe(true);
     });
 
+    it("shows one disabled button in place of Play and Pass after the local player passes", () => {
+      renderTable({ passed: [false, true, true, false] });
+
+      expect(button("Passed until next round").disabled).toBe(true);
+      expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Pass" })).toBeNull();
+    });
+
     it("keeps the selection and shows the reason after an invalid play is rejected", async () => {
       const user = userEvent.setup();
       const { sent, emit } = renderTable(myTurn);
