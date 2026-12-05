@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from 'react'
+import { useEffect, useId, useReducer, useRef, useState } from 'react'
 import DifficultyPicker from './DifficultyPicker'
 import { commandReducer, initialCommandState, lobbyView } from './lobby'
 import type { GameClient, OutgoingCommand } from '../net/client'
@@ -29,7 +29,11 @@ export default function LobbyPanel({
   connected: boolean
 }) {
   const [state, dispatch] = useReducer(commandReducer, initialCommandState)
-  const [confirmingLeave, setConfirmingLeave] = useState(false)
+  // Leaving is confirmed in a dialog, so the question never moves the lobby.
+  const leaveDialog = useRef<HTMLDialogElement>(null)
+  const leaveButton = useRef<HTMLButtonElement>(null)
+  const stayButton = useRef<HTMLButtonElement>(null)
+  const leaveTitleId = useId()
   const [difficulty, setDifficulty] = useState<Difficulty>(difficulties[0])
   const view = lobbyView(room)
   const locked = state.pending !== null || !connected
@@ -192,52 +196,53 @@ export default function LobbyPanel({
             Start game
           </button>
         )}
-        {!confirmingLeave && (
-          <button
-            type="button"
-            className="secondary"
-            disabled={locked}
-            onClick={() => {
-              dispatch({ kind: 'interact' })
-              setConfirmingLeave(true)
-            }}
-          >
-            Leave room
-          </button>
-        )}
+        <button
+          ref={leaveButton}
+          type="button"
+          className="secondary"
+          disabled={locked}
+          onClick={() => {
+            dispatch({ kind: 'interact' })
+            leaveDialog.current?.showModal()
+            stayButton.current?.focus()
+          }}
+        >
+          Leave room
+        </button>
       </div>
 
-      {confirmingLeave && (
-        <div className="panel">
-          <p>Leave room {room.room_code}? Your seat will be given up.</p>
-          <div className="actions">
-            <button
-              type="button"
-              disabled={locked}
-              onClick={() => {
-                setConfirmingLeave(false)
-                send((expected) => ({
-                  type: TypeLeaveRoom,
-                  expected_room_revision: expected,
-                }))
-              }}
-            >
-              Leave
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={locked}
-              onClick={() => {
-                dispatch({ kind: 'interact' })
-                setConfirmingLeave(false)
-              }}
-            >
-              Stay
-            </button>
-          </div>
+      <dialog
+        ref={leaveDialog}
+        className="appearance-dialog"
+        aria-labelledby={leaveTitleId}
+        onClose={() => leaveButton.current?.focus()}
+      >
+        <h2 id={leaveTitleId}>Leave room {room.room_code}?</h2>
+        <p>Your seat will be given up.</p>
+        <div className="actions">
+          <button
+            type="button"
+            disabled={locked}
+            onClick={() => {
+              leaveDialog.current?.close()
+              send((expected) => ({
+                type: TypeLeaveRoom,
+                expected_room_revision: expected,
+              }))
+            }}
+          >
+            Leave
+          </button>
+          <button
+            ref={stayButton}
+            type="button"
+            className="secondary"
+            onClick={() => leaveDialog.current?.close()}
+          >
+            Stay
+          </button>
         </div>
-      )}
+      </dialog>
 
       {state.error !== null && (
         <p role="alert" className="form-error">

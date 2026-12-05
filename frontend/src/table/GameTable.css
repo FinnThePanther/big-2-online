@@ -416,6 +416,12 @@
   margin-bottom: 0.25rem;
 }
 
+/* Keeps its space, above the leave question, so the board does not resize. */
+.table-actions .picker-hidden {
+  order: -1;
+  visibility: hidden;
+}
+
 .table-actions .bot-picker button {
   min-height: 2.75rem;
   touch-action: manipulation;
