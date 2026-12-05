@@ -145,7 +145,7 @@ const c = (rank: Rank, suit: Suit): Card => ({ rank, suit });
 const single = (card: Card) => ({ type: 1 as const, cards: [card] });
 const noPlay = { type: 0 as const, cards: [] };
 
-// Local seat 1 (Bob): seat 2 sits right, seat 3 top, seat 0 left.
+// Local seat 1 (Bob): seat 2 sits left, seat 3 top, seat 0 right.
 const members: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, seat) => ({
   player_id: `00000000-0000-4000-8000-00000000000${seat}`,
   display_name: name,
@@ -331,9 +331,9 @@ describe("DEV-159: card and turn animations", () => {
       }),
     );
 
-    // Seat 2 is on the right; its seat back is the anchor the card flies from.
+    // Seat 2 is on the left; its seat back is the anchor the card flies from.
     const seat = screen.getByRole("group", { name: /^Cy,/ });
-    expect(seat.querySelector('[data-anchor="right"]')).toBeTruthy();
+    expect(seat.querySelector('[data-anchor="left"]')).toBeTruthy();
     const [trickCard] = liveTrickCards();
     const inner = trickCard.firstElementChild;
     const animate = propsOf(inner).animate as {
@@ -341,12 +341,12 @@ describe("DEV-159: card and turn animations", () => {
       y: number[];
       scale: number[];
     };
-    const from = anchorCenter("right");
+    const from = anchorCenter("left");
     expect(animate.x[1]).toBe(0);
     expect(animate.y[1]).toBe(0);
     expect(animate.x[0]).toBeCloseTo(from.x - trickCenter.x);
     expect(animate.y[0]).toBeCloseTo(from.y - trickCenter.y);
-    expect(animate.x[0]).toBeGreaterThan(0);
+    expect(animate.x[0]).toBeLessThan(0);
     expect(propsOf(inner).transition?.x?.duration).toBeGreaterThan(0);
   });
 
@@ -418,11 +418,11 @@ describe("DEV-159: card and turn animations", () => {
       y?: number;
     };
     expect(animate.opacity).toBe(0);
-    // Seat 2 (the winner) anchors on the right.
-    const from = anchorCenter("right");
+    // Seat 2 (the winner) anchors on the left.
+    const from = anchorCenter("left");
     expect(animate.x).toBeCloseTo(from.x - trickCenter.x);
     expect(animate.y).toBeCloseTo(from.y - trickCenter.y);
-    expect(animate.x).toBeGreaterThan(0);
+    expect(animate.x).toBeLessThan(0);
     expect(propsOf(exitCard).transition?.duration).toBeGreaterThan(0);
     expect(exitCard.getAttribute("aria-hidden")).toBe("true");
   });

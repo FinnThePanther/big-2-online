@@ -29,7 +29,7 @@ const members: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, seat) => ({
 const hand = [c(1, 1), c(10, 3), c(13, 4)];
 const trick = [c(6, 1), c(6, 2)];
 
-// Local seat is 1 (Bob), so Cy is right, Dee is top and Ann is left. Dee made
+// Local seat is 1 (Bob), so Cy is left, Dee is top and Ann is right. Dee made
 // the pair of eights; it is Ann's turn; Cy has passed and is offline.
 const game: GameState = {
   game_id: "11111111-1111-4111-8111-111111111111",
