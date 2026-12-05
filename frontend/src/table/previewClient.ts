@@ -296,8 +296,8 @@ const deck: readonly Card[] = ([1, 2, 3, 4] as const).flatMap((suit) =>
 )
 
 // What the server's next state would show after `seat` plays `cards` (null
-// for a pass). Passed flags last until the trick resets, on a third pass, and
-// then the last player leads.
+// for a pass). Turns skip passed seats until play is back at the last player,
+// who then leads a new trick.
 function apply(
   current: GameState,
   seat: number,
@@ -316,7 +316,7 @@ function apply(
           ? current.hand.filter((card) => !played.has(key(card)))
           : current.hand,
       hand_counts: counts,
-      turn: won ? -1 : (seat + 1) % 4,
+      turn: won ? -1 : nextActive(seat, current.passed),
       current_play: {
         type: cards.length === 5 ? 4 : (cards.length as 1),
         cards,
@@ -327,23 +327,31 @@ function apply(
       winner: won ? seat : -1,
     }
   }
-  if (current.pass_count + 1 === 3) {
+  const passed = [...current.passed] as [boolean, boolean, boolean, boolean]
+  passed[seat] = true
+  const turn = nextActive(seat, passed)
+  if (turn === current.last_player) {
     return {
       ...next,
-      turn: current.last_player,
+      turn,
       current_play: { type: 0, cards: [] },
       passed: [false, false, false, false],
       pass_count: 0,
     }
   }
-  const passed = [...current.passed] as [boolean, boolean, boolean, boolean]
-  passed[seat] = true
   return {
     ...next,
-    turn: (seat + 1) % 4,
+    turn,
     passed,
     pass_count: current.pass_count + 1,
   }
+}
+
+// The first seat after `seat` that has not passed this trick.
+function nextActive(seat: number, passed: readonly boolean[]): number {
+  let next = (seat + 1) % 4
+  while (passed[next]) next = (next + 1) % 4
+  return next
 }
 
 const key = (card: Card) => `${card.rank}-${card.suit}`

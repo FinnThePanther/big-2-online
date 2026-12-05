@@ -29,7 +29,7 @@ const members: Member[] = ["Ann", "Bob", "Cy", "Dee"].map((name, seat) => ({
 const hand = [c(1, 1), c(10, 3), c(13, 4)];
 const trick = [c(6, 1), c(6, 2)];
 
-// Local seat is 1 (Bob), so Cy is right, Dee is top and Ann is left. Dee made
+// Local seat is 1 (Bob), so Cy is left, Dee is top and Ann is right. Dee made
 // the pair of eights; it is Ann's turn; Cy has passed and is offline.
 const game: GameState = {
   game_id: "11111111-1111-4111-8111-111111111111",
@@ -281,6 +281,14 @@ describe("GameTable", () => {
 
       expect(button("Play").disabled).toBe(true);
       expect(button("Pass").disabled).toBe(true);
+    });
+
+    it("shows one disabled button in place of Play and Pass after the local player passes", () => {
+      renderTable({ passed: [false, true, true, false] });
+
+      expect(button("Passed until next round").disabled).toBe(true);
+      expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Pass" })).toBeNull();
     });
 
     it("keeps the selection and shows the reason after an invalid play is rejected", async () => {

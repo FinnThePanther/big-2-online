@@ -64,7 +64,7 @@ const game = (seat: number, overrides: Partial<GameState> = {}): GameState => ({
   ...overrides,
 });
 
-// Hand-checked from AC6: rel 1 is right, rel 2 is top, rel 3 is left.
+// Play runs clockwise: rel 1 is left, rel 2 is top, rel 3 is right.
 const rotations = [
   { local: 0, seats: [1, 2, 3] },
   { local: 1, seats: [2, 3, 0] },
@@ -74,14 +74,14 @@ const rotations = [
 
 describe("tableModel opponents", () => {
   it.each(rotations)(
-    "places seats $seats right, top, left for local seat $local with their names and counts",
+    "places seats $seats left, top, right for local seat $local with their names and counts",
     ({ local, seats }) => {
       const model = tableModel(game(local), members);
 
       expect(model.opponents.map((o) => o.position)).toEqual([
-        "right",
-        "top",
         "left",
+        "top",
+        "right",
       ]);
       expect(model.opponents.map((o) => o.seat)).toEqual(seats);
       expect(model.opponents.map((o) => o.name)).toEqual(

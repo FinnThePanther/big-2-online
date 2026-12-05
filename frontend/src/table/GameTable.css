@@ -416,6 +416,12 @@
   margin-bottom: 0.25rem;
 }
 
+/* Keeps its space, above the leave question, so the board does not resize. */
+.table-actions .picker-hidden {
+  order: -1;
+  visibility: hidden;
+}
+
 .table-actions .bot-picker button {
   min-height: 2.75rem;
   touch-action: manipulation;
@@ -442,8 +448,9 @@
   touch-action: manipulation;
 }
 
-/* The one rematch control fills the row the two buttons share. */
-.action-row button.rematch {
+/* A control that is alone in the row fills the space the two buttons share. */
+.action-row button.rematch,
+.action-row button.passed {
   width: min(18.75rem, 100%);
 }
 

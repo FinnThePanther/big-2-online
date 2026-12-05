@@ -48,7 +48,7 @@ body {
 .app-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
 }
@@ -56,6 +56,15 @@ body {
 .app-status {
   margin: 0;
   font-size: 1rem;
+}
+
+/* A phone has no room for all three in one row, so the status goes below the
+   title and the controls. */
+@media (max-width: 36rem) {
+  .app-status {
+    order: 1;
+    width: 100%;
+  }
 }
 
 .app-header-action:empty {

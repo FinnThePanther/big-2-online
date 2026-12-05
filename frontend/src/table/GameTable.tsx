@@ -316,14 +316,16 @@ export default function GameTable({
                 )}
               </p>
             )}
-            {game.complete && practice && !confirmingLeave && (
-              <DifficultyPicker
-                value={selectedDifficulty}
-                onChange={(difficulty) =>
-                  setChoice({ gameId: game.game_id, difficulty })
-                }
-                disabled={model.self.ready || pending !== null || !connected}
-              />
+            {game.complete && practice && (
+              <div className={confirmingLeave ? 'picker-hidden' : undefined}>
+                <DifficultyPicker
+                  value={selectedDifficulty}
+                  onChange={(difficulty) =>
+                    setChoice({ gameId: game.game_id, difficulty })
+                  }
+                  disabled={model.self.ready || pending !== null || !connected}
+                />
+              </div>
             )}
             <div className="action-row">
               {confirmingLeave ? (
@@ -383,6 +385,10 @@ export default function GameTable({
                     }
                   />
                 </>
+              ) : model.self.passed && !model.self.active ? (
+                <button type="button" className="passed" disabled>
+                  Passed until next round
+                </button>
               ) : (
                 <>
                   <ActionButton

@@ -28,9 +28,9 @@ export interface TableModel {
   caption: string
 }
 
-// Play runs anticlockwise: the next seat in turn order sits on the right, then
-// across the table, then on the left.
-const positions: readonly SeatPosition[] = ['right', 'top', 'left']
+// Play runs clockwise: the next seat in turn order sits on the left, then
+// across the table, then on the right.
+const positions: readonly SeatPosition[] = ['left', 'top', 'right']
 
 // Seat i is members[i]. Positions are relative to the local seat, so they never
 // change during a game.

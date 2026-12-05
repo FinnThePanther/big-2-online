@@ -48,7 +48,7 @@ const straight = {
 }
 const single = { type: 1 as const, cards: [c(12, 3)] }
 
-// The local player is seat 0, so seat 1 is right, 2 is top and 3 is left. Only
+// The local player is seat 0, so seat 1 is left, 2 is top and 3 is right. Only
 // the start of the game is at revision 1, which plays the deal; every other
 // fixture mounts mid-game and shows without motion.
 function game(overrides: Partial<GameState>): GameState {

@@ -150,7 +150,7 @@ Compare the five-card type first. If both hands have the same type, use that typ
 
 When a trick is empty, its lead player must play a legal combination. The lead player cannot pass.
 
-After a play, each active player can play a higher legal play or pass. Follow the fixed seat order. A player who passes cannot play again in the current trick. A player who passed earlier may pass again after another player makes a successful play.
+After a play, each active player can play a higher legal play or pass. Follow the fixed seat order. A player who passes is out of the current trick, and turns skip that player until the trick resets.
 
 For the first play of the game, use the opening-play rule: the play must contain the 3 of Diamonds. After a trick resets, the leader can play any legal combination.
 
@@ -158,13 +158,11 @@ For the first play of the game, use the opening-play rule: the play must contain
 
 A player can pass after another player has made a play. A player cannot pass when leading an empty trick.
 
-After a player passes, that player cannot play again in the same trick. If another player later makes a successful play, a player who passed earlier may pass again. That pass counts after the latest successful play.
+A pass lasts until the trick resets. After a player passes, that player gets no more turns in the same trick, even if another player later makes a successful play.
 
 ## Trick reset
 
-After a successful play, reset the pass count to zero. Only passes made after the most recent successful play count toward ending the trick. Earlier passes do not carry forward after another player makes a successful play.
-
-The trick ends after every other active player passes after the most recent successful play. For example:
+The trick ends when every player except the one who made the last successful play has passed. For example:
 
 ```text
 A plays
@@ -172,12 +170,11 @@ B passes
 C plays higher
 D passes
 A passes
-B passes
 The trick ends.
 C leads the next trick.
 ```
 
-B's first pass does not count after C's successful play.
+B passed earlier in the trick, so B's turn is skipped.
 
 The player who made the last successful play leads the new trick. The new trick has no combination restriction. Its leader can play any legal combination.
 
