@@ -225,7 +225,15 @@ func (b *botRoom) next(t *testing.T, c *websocket.Conn, prev protocol.RoomState)
 	if g.Complete {
 		want = "game_completed"
 	}
-	if e.Type != want || g.GameRevision != prev.Game.GameRevision+1 {
+	if e.Type != want {
+		t.Fatalf("want %s, got %s", want, raw)
+	}
+	fastForwarded := g.Complete && prev.Game.HandCounts[prev.Game.Seat] == 0
+	if fastForwarded {
+		if g.GameRevision < prev.Game.GameRevision+1 {
+			t.Fatalf("want %s at game revision >= %d, got %s", want, prev.Game.GameRevision+1, raw)
+		}
+	} else if g.GameRevision != prev.Game.GameRevision+1 {
 		t.Fatalf("want %s at game revision %d, got %s", want, prev.Game.GameRevision+1, raw)
 	}
 	privatePayload(t, raw, append(slices.Clone([]protocol.Card(g.Hand)), g.CurrentPlay.Cards...), b.sessions)
@@ -325,7 +333,7 @@ func TestBotsPlayAFullGameThenRematchOverTheWire(t *testing.T) {
 			if tc.replay == nil {
 				return
 			}
-			if want := replayGame(t, tc.deck, tc.replay); !slices.EqualFunc(wire, want, sameAction) {
+			if want := replayGame(t, tc.deck, tc.replay); len(wire) > len(want) || !slices.EqualFunc(wire, want[:len(wire)], sameAction) {
 				t.Fatalf("the wire game's actions differ from the %s replay:\nwire   %v\nreplay %v", tc.difficulty, wire, want)
 			}
 		})
@@ -414,6 +422,7 @@ func playBotGame(t *testing.T, br *botRoom, difficulty string, opening []protoco
 
 	var actions []game.Action
 	var moves []botMove
+	fastForwarded := 0
 	for !state.Game.Complete {
 		before := state
 		if state.Game.Turn == state.Game.Seat {
@@ -426,6 +435,10 @@ func playBotGame(t *testing.T, br *botRoom, difficulty string, opening []protoco
 			continue
 		}
 		state = br.next(t, human, before)
+		if state.Game.Complete && state.Game.GameRevision > before.Game.GameRevision+1 {
+			fastForwarded += int(state.Game.GameRevision - before.Game.GameRevision)
+			continue
+		}
 		moves = append(moves, botMove{before, state})
 		actions = append(actions, wireAction(before, state))
 	}
@@ -433,8 +446,8 @@ func playBotGame(t *testing.T, br *botRoom, difficulty string, opening []protoco
 	if len(moves) == 0 || moves[0].before.Game.Turn != 1 || !sameCards(moves[0].after.Game.CurrentPlay.Cards, opening) {
 		t.Fatalf("the %s bot holding the 3 of diamonds did not open with %v after start_game: %+v", difficulty, opening, moves)
 	}
-	if state.Game.Winner < 0 || state.Game.Winner > 3 || !lookup(t, br.m, state.RoomCode).Game.Complete {
-		t.Fatalf("finished game = %+v, want a winner and a complete room", state.Game)
+	if state.Game.Winner < 0 || state.Game.Winner > 3 || len(state.Game.Placements) != 4 || !lookup(t, br.m, state.RoomCode).Game.Complete {
+		t.Fatalf("finished game = %+v, want a winner, 4 placements, and a complete room", state.Game)
 	}
 	for _, member := range state.Members {
 		if member.Kind == protocol.KindBot && (!member.Ready || member.Difficulty == nil || string(*member.Difficulty) != difficulty) {
@@ -443,7 +456,7 @@ func playBotGame(t *testing.T, br *botRoom, difficulty string, opening []protoco
 	}
 
 	records := waitForLog(t, br.logs, "a log line per bot move", func(rs []record) bool {
-		return len(botAccepted(rs)) == len(moves)
+		return len(botAccepted(rs)) == len(moves)+fastForwarded
 	})
 	checkBotMoveLogs(t, records, state, moves)
 	return actions, state
@@ -527,8 +540,13 @@ func checkBotMoveLogs(t *testing.T, records []record, final protocol.RoomState, 
 			must(t, err)
 			var logged []protocol.Card
 			must(t, json.Unmarshal(encoded, &logged))
-			if !slices.Equal(logged, []protocol.Card(after.Game.CurrentPlay.Cards)) {
-				t.Fatalf("move %d logged cards %v, want the public play %v", i, logged, after.Game.CurrentPlay.Cards)
+			wantCount := before.Game.HandCounts[actor] - after.Game.HandCounts[actor]
+			if len(after.Game.CurrentPlay.Cards) > 0 {
+				if !slices.Equal(logged, []protocol.Card(after.Game.CurrentPlay.Cards)) {
+					t.Fatalf("move %d logged cards %v, want the public play %v", i, logged, after.Game.CurrentPlay.Cards)
+				}
+			} else if len(logged) != wantCount {
+				t.Fatalf("move %d logged %d cards %v on immediate trick reset, want %d", i, len(logged), logged, wantCount)
 			}
 		}
 	}
@@ -902,5 +920,86 @@ func TestAuthenticatingIntoAPracticeGameSchedulesTheWaitingBotOnce(t *testing.T)
 				t.Fatalf("after the bot moved: game %+v, want revision 2 with seat 2 to move", moved.Game)
 			}
 		})
+	}
+}
+
+// When the sole human finishes in a practice game, every remaining active seat
+// is a bot. The server resolves all remaining bot turns synchronously without
+// scheduling timers and delivers one final game_completed event with all four
+// placements.
+func TestPracticeFastForwardsBotsImmediatelyAfterHumanFinishes(t *testing.T) {
+	// Give seat 0 three unbeatable hands (quad 2s with 3D, quad Aces, triplet Kings)
+	// so every bot must pass after each play and seat 0 finishes 1st cleanly.
+	plays := [][]protocol.Card{
+		{{Rank: cards.Two, Suit: cards.Diamonds}, {Rank: cards.Two, Suit: cards.Clubs}, {Rank: cards.Two, Suit: cards.Hearts}, {Rank: cards.Two, Suit: cards.Spades}, {Rank: cards.Three, Suit: cards.Diamonds}},
+		{{Rank: cards.Ace, Suit: cards.Diamonds}, {Rank: cards.Ace, Suit: cards.Clubs}, {Rank: cards.Ace, Suit: cards.Hearts}, {Rank: cards.Ace, Suit: cards.Spades}, {Rank: cards.Four, Suit: cards.Diamonds}},
+		{{Rank: cards.King, Suit: cards.Diamonds}, {Rank: cards.King, Suit: cards.Clubs}, {Rank: cards.King, Suit: cards.Hearts}},
+	}
+	var seatZero []cards.Card
+	for _, play := range plays {
+		for _, c := range play {
+			seatZero = append(seatZero, cards.Card(c))
+		}
+	}
+	rest := slices.DeleteFunc(cards.NewDeck(), func(c cards.Card) bool { return slices.Contains(seatZero, c) })
+	deck := make([]cards.Card, 52)
+	for i, c := range seatZero {
+		deck[4*i] = c
+	}
+	for i, c := range rest {
+		deck[4*(i/3)+(i%3)+1] = c
+	}
+	m := rooms.New(rooms.Options{NewDeck: func() ([]cards.Card, error) { return slices.Clone(deck), nil }})
+	session, err := m.CreateSession("Host")
+	must(t, err)
+	timers := &fakeTimers{}
+	url := serve(t, m, live.Options{AfterFunc: timers.AfterFunc, BotDelay: func() time.Duration { return time.Hour }})
+
+	c := dial(t, url, nil)
+	state, _ := authenticate(t, c, session.Token)
+	raw, id := intent("set_rules", roomFields(state.RoomRevision, `,"rules":{"allow_triplets":true}`))
+	send(t, c, raw)
+	intentResult(t, c, "accepted", "", id, []rooms.Session{session})
+	state, _ = event(t, c, "room_updated")
+	for range 3 {
+		raw, id := intent("add_bot", roomFields(state.RoomRevision, `,"difficulty":"hard"`))
+		send(t, c, raw)
+		intentResult(t, c, "accepted", "", id, []rooms.Session{session})
+		state, _ = event(t, c, "room_updated")
+	}
+	raw, id = intent("set_ready", roomFields(state.RoomRevision, `,"ready":true`))
+	send(t, c, raw)
+	intentResult(t, c, "accepted", "", id, []rooms.Session{session})
+	state, _ = event(t, c, "room_updated")
+	raw, id = intent("start_game", roomFields(state.RoomRevision, ""))
+	send(t, c, raw)
+	intentResult(t, c, "accepted", "", id, []rooms.Session{session})
+	state, _ = event(t, c, "game_started")
+
+	// Seat 0 plays 5 + 5 + 3 cards; bots pass between plays 1 and 2 via fake timers.
+	for n, play := range plays {
+		encoded, err := json.Marshal(play)
+		must(t, err)
+		raw, id := intent("play", gameFields(state, `,"cards":`+string(encoded)))
+		send(t, c, raw)
+		intentResult(t, c, "accepted", "", id, []rooms.Session{session})
+		state, _ = event(t, c, "state_updated")
+		if n < len(plays)-1 {
+			for state.Game.Turn != 0 {
+				timers.fire(timers.total() - 1)
+				state, _ = event(t, c, "state_updated")
+			}
+		}
+	}
+	// After seat 0's 3rd play, zero extra timers should be needed: fast-forward
+	// completes the bots synchronously and delivers one game_completed event.
+	beforeTimers := timers.total()
+	completed, _ := event(t, c, "game_completed")
+	if timers.total() != beforeTimers {
+		t.Fatalf("fast-forward scheduled %d bot timer(s), want 0", timers.total()-beforeTimers)
+	}
+	g := completed.Game
+	if g == nil || !g.Complete || g.Winner != 0 || len(g.Placements) != 4 || g.Placements[0] != 0 || g.GameRevision <= state.Game.GameRevision+1 {
+		t.Fatalf("fast-forwarded game_completed = %+v, want complete with seat 0 first and 4 placements past rev %d", g, state.Game.GameRevision)
 	}
 }

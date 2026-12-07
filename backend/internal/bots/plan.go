@@ -17,10 +17,10 @@ const dangerCount = 2
 // contains a 2.
 const holdTwosAbove = 2
 
-// opponentInDanger reports whether any opponent holds dangerCount cards or fewer.
+// opponentInDanger reports whether any active opponent holds dangerCount cards or fewer.
 func opponentInDanger(view game.PlayerView) bool {
 	for seat, count := range view.HandCounts {
-		if seat != view.Seat && count <= dangerCount {
+		if seat != view.Seat && count > 0 && count <= dangerCount {
 			return true
 		}
 	}

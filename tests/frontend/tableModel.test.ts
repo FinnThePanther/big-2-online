@@ -61,6 +61,7 @@ const game = (seat: number, overrides: Partial<GameState> = {}): GameState => ({
   pass_count: 0,
   complete: false,
   winner: -1,
+  placements: [],
   ...overrides,
 });
 
@@ -121,6 +122,7 @@ describe("tableModel opponents", () => {
         active: local === 2,
         passed: local === 1 || local === 3,
         ready: false,
+        placement: null,
       });
     },
   );
@@ -363,6 +365,7 @@ describe("seatLabel", () => {
     position: "top",
     name: "Bob",
     count: 7,
+    placement: null,
     active: false,
     passed: false,
     offline: false,
@@ -420,5 +423,60 @@ describe("seatLabel", () => {
 
     expect(label).toContain("bot playing");
     expect(label).toContain("offline");
+  });
+
+  it("shows finish placement instead of zero cards, and keeps card count for 4th", () => {
+    expect(seatLabel(seat({ name: "Ann", count: 0, placement: 1 }))).toBe(
+      "Ann, 1st",
+    );
+    expect(seatLabel(seat({ name: "Dee", count: 3, placement: 4 }))).toBe(
+      "Dee, 4th, 3 cards",
+    );
+  });
+});
+
+describe("tableModel placements", () => {
+  it("reports per-seat placements mid-game and suppresses passed on finished seats", () => {
+    const model = tableModel(
+      game(0, {
+        hand: [],
+        hand_counts: [0, 4, 0, 5],
+        turn: 1,
+        passed: [true, false, true, false],
+        placements: [2, 0],
+      }),
+      members,
+    );
+
+    expect(model.self.placement).toBe(2);
+    expect(model.self.passed).toBe(false);
+    expect(model.opponents.map((o) => [o.seat, o.placement, o.passed])).toEqual(
+      [
+        [1, null, false],
+        [2, 1, false],
+        [3, null, false],
+      ],
+    );
+    expect(model.standings).toEqual([]);
+  });
+
+  it("builds ordered 1st-4th standings once the game is complete", () => {
+    const model = tableModel(
+      game(1, {
+        complete: true,
+        turn: -1,
+        winner: 3,
+        hand_counts: [0, 4, 0, 0],
+        placements: [3, 0, 2, 1],
+      }),
+      members,
+    );
+
+    expect(model.standings).toEqual([
+      { seat: 3, place: 1, name: "Dee", self: false, cardsLeft: 0 },
+      { seat: 0, place: 2, name: "Ann", self: false, cardsLeft: 0 },
+      { seat: 2, place: 3, name: "Cy", self: false, cardsLeft: 0 },
+      { seat: 1, place: 4, name: "You", self: true, cardsLeft: 4 },
+    ]);
   });
 });

@@ -22,6 +22,7 @@ type PlayerView struct {
 	PassCount   int
 	Complete    bool
 	Winner      int
+	Placements  []int
 	// Played lists every card that is in no seat's hand, ascending. It is
 	// public information: all seats saw each of those cards played.
 	Played []cards.Card
@@ -45,6 +46,7 @@ func (s State) ViewFor(seat int) (PlayerView, error) {
 		LastPlayer: s.data.LastPlayer, Opening: s.data.Opening,
 		Passed: s.data.Passed, PassCount: s.data.PassCount,
 		Complete: s.data.Complete, Winner: s.data.Winner,
+		Placements: slices.Clone(s.data.Placements),
 	}
 	for index, hand := range s.data.Hands {
 		view.HandCounts[index] = len(hand)

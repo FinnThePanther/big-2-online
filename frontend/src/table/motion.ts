@@ -39,7 +39,13 @@ export function planTransition(
     prev.current_play.cards.length > 0 &&
     next.current_play.cards.length === 0
   ) {
-    return { kind: 'reset', seat: actor, winner: prev.last_player, turn }
+    // A play that leaves no other active unpassed responder resets immediately
+    // with the actor as winner; a pass-triggered reset keeps prev.last_player.
+    const winner =
+      next.hand_counts[actor] < prev.hand_counts[actor]
+        ? actor
+        : prev.last_player
+    return { kind: 'reset', seat: actor, winner, turn }
   }
   if (
     next.current_play.cards.length > 0 &&

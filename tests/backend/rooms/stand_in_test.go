@@ -231,16 +231,26 @@ func standInWinsTheGame(t *testing.T) (*rooms.Manager, []rooms.Session, []rooms.
 	command := func(kind rooms.CommandKind, selected ...cards.Card) rooms.Command {
 		return rooms.Command{Kind: kind, GameID: gameID, ExpectedGameRevision: view(t, m).GameRevision, Cards: selected}
 	}
-	for rankIndex, rank := range ranks {
-		if _, err := m.ExecuteBot(code, stand, command(rooms.Play, cards.Card{Rank: rank, Suit: cards.Diamonds})); err != nil {
-			t.Fatal(err)
-		}
-		if rankIndex == len(ranks)-1 {
-			break
-		}
-		for seat := 1; seat < 4; seat++ {
-			if _, err := m.Execute(claims[seat], command(rooms.Pass)); err != nil {
+	suits := []cards.Suit{cards.Diamonds, cards.Clubs, cards.Hearts}
+	for seat, suit := range suits {
+		for rankIndex, rank := range ranks {
+			play := command(rooms.Play, cards.Card{Rank: rank, Suit: suit})
+			var err error
+			if seat == 0 {
+				_, err = m.ExecuteBot(code, stand, play)
+			} else {
+				_, err = m.Execute(claims[seat], play)
+			}
+			if err != nil {
 				t.Fatal(err)
+			}
+			if seat == 2 && rankIndex == len(ranks)-1 {
+				break
+			}
+			for other := seat + 1; other < 4; other++ {
+				if _, err := m.Execute(claims[other], command(rooms.Pass)); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 	}

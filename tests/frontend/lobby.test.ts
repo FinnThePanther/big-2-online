@@ -229,7 +229,7 @@ describe("lobbyErrorMessage", () => {
 });
 
 describe("commandReducer", () => {
-  const base = { version: 2, type: "command_result" } as const;
+  const base = { version: 3, type: "command_result" } as const;
   const context = {
     room_code: "ABCDEF",
     room_revision: 3,
@@ -332,6 +332,7 @@ describe("departureNotice", () => {
     pass_count: 0,
     complete,
     winner: complete ? 0 : -1,
+    placements: complete ? [0, 1, 2, 3] : [],
   });
   // Names are deliberately not alphabetical, and Ann is not unique: players are
   // matched by id, and names come out in the previous member order.

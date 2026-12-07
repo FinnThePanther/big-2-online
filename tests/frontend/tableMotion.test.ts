@@ -31,6 +31,7 @@ const base: GameState = {
   pass_count: 0,
   complete: false,
   winner: -1,
+  placements: [],
 };
 const state = (overrides: Partial<GameState>): GameState => ({
   ...base,
@@ -233,6 +234,29 @@ const cases: Case[] = [
       last_player: 2,
     }),
     expected: { kind: "reset", seat: 1, winner: 2, turn: 2 },
+  },
+  {
+    // Seat 2 finished earlier; seat 0 passed; seat 3 finished on 9D; seat 1
+    // beats it and still holds cards, resetting the trick immediately to seat 1.
+    name: "resets toward the actor when a play triggers an immediate trick reset",
+    prev: state({
+      hand_counts: [5, 4, 0, 0],
+      turn: 1,
+      current_play: single(c(7, 1)),
+      last_player: 3,
+      passed: [true, false, false, false],
+      pass_count: 1,
+      placements: [2, 3],
+    }),
+    next: state({
+      game_revision: 6,
+      hand_counts: [5, 3, 0, 0],
+      turn: 1,
+      current_play: emptyPlay,
+      last_player: 1,
+      placements: [2, 3],
+    }),
+    expected: { kind: "reset", seat: 1, winner: 1, turn: 1 },
   },
   {
     name: "snaps when the trick changed but the actor's hand count did not",

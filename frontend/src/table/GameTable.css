@@ -114,9 +114,43 @@
 }
 
 .seat-cards {
+  position: relative;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 0.375rem;
+}
+
+/* Keep the card-back and count box intact for layout stability and transitions,
+   while showing a bold rank medallion in its place once the seat finishes. */
+.seat-cards-finished .seat-back,
+.seat-cards-finished .seat-count {
+  visibility: hidden;
+}
+
+.seat-medallion {
+  position: absolute;
+  inset: 0.25rem 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  padding: 0 0.375rem;
+  border: 2px solid var(--color-border);
+  border-radius: 0.625rem;
+  background: var(--color-surface-bg);
+  color: var(--color-text);
+  font-size: 0.9375rem;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.seat-medallion-first {
+  border-color: var(--color-game-result);
+  background: var(--color-game-result);
+  color: var(--color-on-accent);
 }
 
 .seat-back {
@@ -190,6 +224,96 @@
   color: var(--color-game-ready);
 }
 
+.badge-place {
+  padding: 0.0625rem 0.5rem;
+  border-width: 1.5px;
+  border-color: var(--color-border);
+  background: var(--color-surface-bg);
+  color: var(--color-text);
+  font-size: 0.8125rem;
+}
+
+.badge-place-first {
+  border-color: var(--color-game-result);
+  color: var(--color-on-accent);
+  background: var(--color-game-result);
+}
+
+/* Compact 1st–4th podium list in the center of the board once the game ends. */
+.standings {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: min(100%, 14.5rem);
+  margin: 0.375rem 0 0;
+  padding: 0.375rem 0.5rem;
+  list-style: none;
+  border: 1.5px solid var(--color-table-border);
+  border-radius: 0.75rem;
+  background: var(--color-surface-bg);
+}
+
+.standing-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  min-height: 1.5rem;
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.375rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.standing-row-self {
+  outline: 1.5px solid var(--color-border);
+  font-weight: 700;
+}
+
+.standing-row-first {
+  font-weight: 700;
+}
+
+.standing-rank {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+  min-width: 2.5rem;
+  padding: 0.0625rem 0.3125rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 800;
+  line-height: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
+.standing-rank-first {
+  border-color: var(--color-game-result);
+  background: var(--color-game-result);
+  color: var(--color-on-accent);
+}
+
+.standing-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.standing-cards {
+  flex: none;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .you-strip {
   display: flex;
   align-items: center;
@@ -209,7 +333,8 @@
   font-weight: 700;
 }
 
-/* Cards plus a two-line caption; the height is the same for every state. */
+/* Cards plus a two-line caption; min-height keeps the active board steady while
+   allowing the compact final standings card to fit cleanly without overlapping. */
 .trick-area {
   position: relative;
   display: flex;
@@ -218,7 +343,7 @@
   justify-content: center;
   gap: 0.25rem;
   min-width: 0;
-  height: calc(var(--trick-card-h) + 0.25rem + 2 * var(--caption-line-h));
+  min-height: calc(var(--trick-card-h) + 0.25rem + 2 * var(--caption-line-h));
 }
 
 /* Same size as the cards or placeholder inside it. Exit copies sit over it
@@ -278,9 +403,10 @@
   color: var(--color-game-result);
 }
 
-/* Under a result the caption keeps one line; the full text stays readable to
-   assistive technology. */
-.trick-result + .trick-caption {
+/* Under a result or standings list the caption keeps one line; the full text
+   stays readable to assistive technology. */
+.trick-result + .trick-caption,
+.standings + .trick-caption {
   height: var(--caption-line-h);
   -webkit-line-clamp: 1;
 }

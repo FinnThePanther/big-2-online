@@ -12,7 +12,7 @@ The browser client layer (`frontend/src/net/`) is wired into app startup: the PW
 
 Authenticated `set_ready`, `set_rules`, `add_bot`, `remove_bot`, `leave_room`, `start_game`, `play`, `pass`, `request_rematch`, `rematch_with_difficulty`, and `return_to_lobby` execute through the authoritative room manager and game engine. Active ownership, game identity, applicable expected revision, and legality are checked atomically with commit. Private results precede sender state events; changed transactions send complete player-specific events in room-revision order, including when output overflow triggers presence cleanup. Structural validation checks nested card objects, numeric enum values, UUID syntax, required/duplicate/unknown fields, JSON types, and revision ranges.
 
-The server plays bot turns itself, with no client command. About 0.8 to 1.6 seconds after a committed change leaves a bot on turn, the server applies the bot's play or pass; each human then receives the normal `state_updated`, or `game_completed` for a winning move, with the next `game_revision` and no `command_result`. A pending bot move is dropped if the game changes first. A stand-in (see the disconnect policy) is played the same way: while a member has `stand_in: true`, the server applies that seat's plays and passes after the same bot delay, with the same state events and no `command_result`. A game started over HTTP (a practice room) has no commit to drive its bots, so an accepted `authenticate` into a game that is waiting on a bot, with no bot move already pending, schedules that bot's move the same way; an `authenticate` never replaces a pending move.
+The server plays bot turns itself, with no client command. About 0.8 to 1.6 seconds after a committed change leaves a bot on turn, the server applies the bot's play or pass; each human then receives the normal `state_updated`, or `game_completed` for the final completing move, with the next `game_revision` and no `command_result`. When a commit or resume leaves only `bot` members holding cards (no active human or stand-in seat remains), the server fast-forwards the remaining bot turns immediately and emits a single `game_completed` event with the final `game_revision`. A pending bot move is dropped if the game changes first. A stand-in (see the disconnect policy) is played the same way: while a member has `stand_in: true`, the server applies that seat's plays and passes after the same bot delay, with the same state events and no `command_result`. A game started over HTTP (a practice room) has no commit to drive its bots, so an accepted `authenticate` into a game that is waiting on a bot, with no bot move already pending, schedules that bot's move the same way; an `authenticate` never replaces a pending move.
 
 Terminal mutation outcomes are retained across transport loss, reconnect, and socket replacement for the membership lifetime. Identical retries return the original private result followed by a fresh player-specific snapshot, without reapplying the mutation or broadcasting another state event. Changed content under a retained UUID returns a private `command_id_conflict` result only. Authentication and `sync_state` recover current state without retaining mutation outcomes.
 
@@ -22,7 +22,7 @@ Use UTF-8 JSON objects with snake_case fields. Every application message has the
 
 | Field     | Type                 | Meaning                            |
 | --------- | -------------------- | ---------------------------------- |
-| `version` | integer, exactly `2` | Protocol version                   |
+| `version` | integer, exactly `3` | Protocol version                   |
 | `type`    | string               | Message discriminator listed below |
 
 Every client request/command, except the `heartbeat` echo, additionally requires `command_id`, a client-generated UUID string. IDs correlate private results. Generate a new ID for new intent and preserve the original ID/content when retrying an uncertain authenticated mutation.
@@ -58,7 +58,7 @@ A `session_created` response has these required fields in addition to `version` 
 
 For example, `registration_requests.create_room` and `registration_responses.create_room` in the [shared fixture file](../tests/protocol/fixtures.json) are a complete request/response pair. The corresponding `.join_room` and `.create_practice_room` entries demonstrate joining and practice creation. Fixture tokens are synthetic.
 
-Request bodies are validated as strictly as WebSocket commands: valid UTF-8, one JSON object without duplicate keys, exactly the listed keys with string fields (`difficulty` must be `"easy"` or `"hard"`, otherwise `invalid_message`), and the same precedence (`unsupported_version` for any integer version other than 2). A `type` other than `create_room`, `join_room`, or `create_practice_room`, including WebSocket command types, is `unknown_command`; sending another registration type to a route is `invalid_message`. Display names are trimmed and must contain 1–32 code points with no control characters, otherwise `invalid_message`. A successful join sends one complete player-specific `room_updated` to every other connected member of the room; create and practice creation send no event.
+Request bodies are validated as strictly as WebSocket commands: valid UTF-8, one JSON object without duplicate keys, exactly the listed keys with string fields (`difficulty` must be `"easy"` or `"hard"`, otherwise `invalid_message`), and the same precedence (`unsupported_version` for any integer version other than 3). A `type` other than `create_room`, `join_room`, or `create_practice_room`, including WebSocket command types, is `unknown_command`; sending another registration type to a route is `invalid_message`. Display names are trimmed and must contain 1–32 code points with no control characters, otherwise `invalid_message`. A successful join sends one complete player-specific `room_updated` to every other connected member of the room; create and practice creation send no event.
 
 Registration failures use the same rejected `command_result` shape as WebSocket errors: correlate a valid command ID when possible, otherwise use `command_id: null`; unavailable room/game context is explicitly null. Applicable HTTP status mappings are:
 
@@ -81,7 +81,7 @@ On an active socket, repeated `authenticate` for the same membership is a recove
 
 Browser Origin must be a valid HTTP(S) origin whose host and port match the upgrade request, or an exact configured `WS_ALLOWED_ORIGINS` entry. Malformed, `null`, and unlisted origins receive HTTP 403 before upgrade. Requests without Origin are accepted subject to authentication. The optional environment allowlist is comma-separated, trims surrounding entry whitespace, and rejects empty entries, wildcards, userinfo, paths (including trailing `/`), query, and fragment; invalid configuration fails startup. A reverse proxy must preserve public Host and browser Origin, or explicitly allow the exact public origin. Forwarded headers do not establish trust. Vite's `/api/ws` and `/api` proxies preserve both headers while forwarding to the Go routes. Registration `POST` requests use the same check and allowlist, with rejection as HTTP 403 before the body is decoded.
 
-Every command requires `version: 2`, its listed `type`, and a UUID `command_id`; only the `heartbeat` echo has no `command_id`. No client-supplied room/player/seat identity is accepted: the server derives the actor and membership from the authenticated session. The one client-supplied player ID is `remove_bot.player_id`, which names the target of the host's command, never the actor.
+Every command requires `version: 3`, its listed `type`, and a UUID `command_id`; only the `heartbeat` echo has no `command_id`. No client-supplied room/player/seat identity is accepted: the server derives the actor and membership from the authenticated session. The one client-supplied player ID is `remove_bot.player_id`, which names the target of the host's command, never the actor.
 
 | `type`                    | Additional required fields                                                        | Preconditions and accepted outcome                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -110,7 +110,7 @@ Each `commands.<type>` entry in the [fixtures](../tests/protocol/fixtures.json) 
 
 ## Command results and errors
 
-`command_result` is private to the requesting connection. It never replaces authoritative client state. All fields below are required in addition to `version: 2` and `type: "command_result"`:
+`command_result` is private to the requesting connection. It never replaces authoritative client state. All fields below are required in addition to `version: 3` and `type: "command_result"`:
 
 | Field           | Type                         | Meaning                                                                               |
 | --------------- | ---------------------------- | ------------------------------------------------------------------------------------- |
@@ -127,7 +127,7 @@ There is one Error shape across both transports: required `code` (one of the sta
 | Code                  | Meaning                                                                                                                                                                                                                                                                                                                                                                    |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `invalid_message`     | Malformed JSON, duplicate keys, missing/unknown fields, wrong types, invalid UUID/ranges/enums/name, an `add_bot` `difficulty` other than `"easy"` or `"hard"`, a `remove_bot` target that is not a bot in the room, a `rematch_with_difficulty` `difficulty` other than `"easy"` or `"hard"` or sent in a room that is not solo, or other structural constraint violation |
-| `unsupported_version` | Message version other than 2                                                                                                                                                                                                                                                                                                                                               |
+| `unsupported_version` | Message version other than 3                                                                                                                                                                                                                                                                                                                                               |
 | `unknown_command`     | Unsupported command discriminator for the transport                                                                                                                                                                                                                                                                                                                        |
 | `invalid_session`     | Authentication required or credential missing, malformed, unknown, revoked, expired-room, or invalidated by restart                                                                                                                                                                                                                                                        |
 | `room_not_found`      | Registration references an unknown room                                                                                                                                                                                                                                                                                                                                    |
@@ -151,7 +151,7 @@ The complete examples `events.accepted`, `.accepted_lobby`, `.rejected`, and `.u
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "type": "command_result",
   "command_id": null,
   "status": "rejected",
@@ -190,7 +190,7 @@ Other well-formed command rejections keep the authenticated socket usable. Malfo
 
 ## Complete player-specific state
 
-Every state event has required `version: 2`, `type` from the table, and `state`: RoomState. These are complete replacements, not patches.
+Every state event has required `version: 3`, `type` from the table, and `state`: RoomState. These are complete replacements, not patches.
 
 | `type`           | Occasion                                                                                                                                             |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -235,10 +235,11 @@ GameState fields are all required:
 | `opening`       | boolean                    | Whether opening-play requirement still applies                        |
 | `passed`        | exactly four booleans      | Passed flags indexed by seat                                          |
 | `pass_count`    | integer 0–3                | Passes after most recent successful play                              |
-| `complete`      | boolean                    | Game ended after first empty hand                                     |
-| `winner`        | integer 0–3 or -1          | Winner; -1 before completion                                          |
+| `complete`      | boolean                    | Game ended after three seats emptied their hands                      |
+| `winner`        | integer 0–3 or -1          | First-place seat (`placements[0]`); -1 before completion              |
+| `placements`    | integer array (0–4 seats)  | Finished seats in order (1st to 4th); empty before any seat finishes  |
 
-A Combination has required `type` (numeric CombinationType) and `cards` (Card array). A Card has required numeric `rank` and `suit` from the tables below. State must preserve domain sentinels, trick-reset behavior, and game completion behavior; it does not calculate scores or placements.
+A Combination has required `type` (numeric CombinationType) and `cards` (Card array). A Card has required numeric `rank` and `suit` from the tables below. State must preserve domain sentinels, trick-reset behavior, finish placements, and game completion behavior; it does not calculate scores.
 
 Use safe player projections, never serialize full internal room/game snapshots. No state payload includes opponent hands, session tokens, or credential digests. Opponents' remaining cards stay hidden even after completion. Public current-play cards are visible to all recipients.
 
@@ -320,14 +321,14 @@ The server detects a dead client with a JSON heartbeat, not WebSocket protocol P
 
 | Direction       | Shape                                                          |
 | --------------- | -------------------------------------------------------------- |
-| Server → client | `{"version":2,"type":"heartbeat","payload":"<opaque string>"}` |
-| Client → server | `{"version":2,"type":"heartbeat","payload":"<same string>"}`   |
+| Server → client | `{"version":3,"type":"heartbeat","payload":"<opaque string>"}` |
+| Client → server | `{"version":3,"type":"heartbeat","payload":"<same string>"}`   |
 
 - After authentication, the server sends a heartbeat every 20 seconds, but only when none is outstanding. The payload is an opaque non-empty string that is fresh for each heartbeat; clients must not interpret it. A heartbeat goes through the same FIFO output queue as every other message and counts toward its 32-message bound.
 - The client answers each heartbeat immediately from its message handler with an echo carrying the identical payload. The echo has exactly the keys `version`, `type`, and `payload`, and no `command_id`. It is not a command: it gets no `command_result`, changes no revision, is not retained or deduplicated, and writes no log line. The client does not deliver heartbeats to the UI.
 - Only an echo with the outstanding payload received within 10 seconds of the send satisfies the check. Application traffic, other payloads, late echoes, and echoes with nothing outstanding do not, and are otherwise ignored.
 - If no matching echo arrives in time, the server closes the connection with 1001, logs `connection closed` with `reason=heartbeat_timeout`, and publishes the presence change as for any disconnect. A dead client is therefore noticed within 30 seconds.
-- Validation follows the usual precedence. An unauthenticated heartbeat is `invalid_session` and closes 4003; a version other than 2 is `unsupported_version` and closes 4002. A malformed echo (missing, non-string, or empty `payload`, or any extra key including `command_id`) gets a rejected `invalid_message` result, correlated only by a valid `command_id` if one is present and `null` otherwise, and the socket stays open.
+- Validation follows the usual precedence. An unauthenticated heartbeat is `invalid_session` and closes 4003; a version other than 3 is `unsupported_version` and closes 4002. A malformed echo (missing, non-string, or empty `payload`, or any extra key including `command_id`) gets a rejected `invalid_message` result, correlated only by a valid `command_id` if one is present and `null` otherwise, and the socket stays open.
 
 ## Browser client recovery
 

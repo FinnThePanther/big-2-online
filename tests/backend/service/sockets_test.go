@@ -123,7 +123,7 @@ func authenticateSocket(t *testing.T, conn *websocket.Conn, token string) {
 		t.Fatal(err)
 	}
 	if err := conn.WriteJSON(map[string]any{
-		"version": 2, "type": "authenticate", "command_id": "a7b046be-0726-4c76-a4d1-6f8658901870", "session_token": token,
+		"version": 3, "type": "authenticate", "command_id": "a7b046be-0726-4c76-a4d1-6f8658901870", "session_token": token,
 	}); err != nil {
 		t.Fatal(err)
 	}

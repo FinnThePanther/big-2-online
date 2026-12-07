@@ -133,7 +133,7 @@ func newUnseen(view game.PlayerView) unseen {
 	}
 	slices.SortFunc(result.cards, cards.Compare)
 	for seat, count := range view.HandCounts {
-		if seat != view.Seat {
+		if seat != view.Seat && count > 0 {
 			result.maxOpponent = max(result.maxOpponent, count)
 			result.minOpponent = min(result.minOpponent, count)
 		}

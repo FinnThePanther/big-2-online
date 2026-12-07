@@ -50,7 +50,7 @@ func startHeartbeatClient(conn *websocket.Conn, echo func(payload string) []stri
 			h.heartbeats <- raw
 			for _, payload := range echo(frame.Payload) {
 				quoted, _ := json.Marshal(payload)
-				h.write(`{"version":2,"type":"heartbeat","payload":` + string(quoted) + `}`)
+				h.write(`{"version":3,"type":"heartbeat","payload":` + string(quoted) + `}`)
 			}
 		}
 	}()
@@ -186,9 +186,9 @@ func TestEchoedHeartbeatsKeepConnectionWithoutCommandSideEffects(t *testing.T) {
 		var frame map[string]json.RawMessage
 		must(t, json.Unmarshal(client.next(t, client.heartbeats), &frame))
 		var payload string
-		if len(frame) != 3 || string(frame["version"]) != "2" || string(frame["type"]) != `"heartbeat"` ||
+		if len(frame) != 3 || string(frame["version"]) != "3" || string(frame["type"]) != `"heartbeat"` ||
 			json.Unmarshal(frame["payload"], &payload) != nil || payload == "" || payloads[payload] {
-			t.Fatalf("heartbeat is not exactly a v2 frame with a fresh payload: %v", frame)
+			t.Fatalf("heartbeat is not exactly a v3 frame with a fresh payload: %v", frame)
 		}
 		payloads[payload] = true
 	}

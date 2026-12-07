@@ -1,5 +1,5 @@
 // V0 wire representations. These declarations do not validate runtime input.
-export const Version = 2
+export const Version = 3
 export const MaxMessageBytes = 16384
 export const MaxRevision = 9007199254740991
 export const AuthenticationTimeoutSeconds = 5
@@ -130,6 +130,7 @@ export interface GameState {
   pass_count: number
   complete: boolean
   winner: number
+  placements: readonly number[]
 }
 export interface RoomState {
   room_code: string

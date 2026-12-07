@@ -118,7 +118,7 @@ describe("Practice group on the entry screen", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe("/api/rooms/practice");
     expect(calls[0].body).toEqual({
-      version: 2,
+      version: 3,
       type: "create_practice_room",
       command_id: expect.any(String),
       display_name: "Ada",

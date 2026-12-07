@@ -77,7 +77,13 @@ func (s *Server) logGameLocked(kind string, result rooms.CommandResult) {
 	case protocol.TypeGameStarted:
 		s.log(slog.LevelInfo, "game started", append(attrs, slog.Bool("allow_triplets", game.Rules.AllowTriplets))...)
 	case protocol.TypeGameCompleted:
-		s.log(slog.LevelInfo, "game completed", append(attrs, slog.String("winner", result.Views[0].Members[game.Winner].ID))...)
+		placements := make([]string, len(game.Placements))
+		for i, seat := range game.Placements {
+			placements[i] = result.Views[0].Members[seat].ID
+		}
+		s.log(slog.LevelInfo, "game completed", append(attrs,
+			slog.String("winner", result.Views[0].Members[game.Winner].ID),
+			slog.Any("placements", placements))...)
 	}
 }
 

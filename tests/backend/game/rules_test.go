@@ -1,6 +1,7 @@
 package game_test
 
 import (
+	"slices"
 	"testing"
 
 	"big2online/backend/internal/cards"
@@ -135,7 +136,8 @@ func TestDefaultRulesCompleteGameWinsOnResponse(t *testing.T) {
 		{game.Action{Kind: game.Play, Seat: 2, Cards: flushLead}, combinations.Flush, 3},
 		{game.Action{Kind: game.Pass, Seat: 3}, combinations.Flush, 0},
 		{game.Action{Kind: game.Pass, Seat: 0}, combinations.Flush, 1},
-		{game.Action{Kind: game.Play, Seat: 1, Cards: winningResponse}, combinations.FullHouse, -1},
+		// Seat 1 empties its hand on a response (1st place); seat 2 can still respond.
+		{game.Action{Kind: game.Play, Seat: 1, Cards: winningResponse}, combinations.FullHouse, 2},
 	}
 	var successful [4]bool
 	for i, step := range actions {
@@ -153,19 +155,39 @@ func TestDefaultRulesCompleteGameWinsOnResponse(t *testing.T) {
 			len(got.CurrentPlay.Cards) != 0 || got.LastPlayer != step.wantTurn || got.Opening) {
 			t.Fatalf("action %d did not reset to its last successful player: %+v", i, got)
 		}
-		if i < len(actions)-1 && (got.Complete || got.Winner != -1) {
-			t.Fatalf("game completed before final response at action %d: %+v", i, got)
+		if got.Complete || got.Winner != -1 {
+			t.Fatalf("game completed with only one empty hand at action %d: %+v", i, got)
 		}
 	}
 	if successful != [4]bool{true, true, true, true} {
 		t.Fatalf("successful seats = %v, want all four", successful)
 	}
-	won := snapshot(t, state)
-	for _, seat := range []int{0, 2, 3} {
-		if len(won.Hands[seat]) == 0 {
-			t.Errorf("nonwinner seat %d unexpectedly emptied its hand", seat)
+	firstOut := snapshot(t, state)
+	if !slices.Equal(firstOut.Placements, []int{1}) || len(firstOut.Hands[1]) != 0 {
+		t.Fatalf("after 1st finish = %+v, want seat 1 placed 1st with empty hand", firstOut)
+	}
+	// Seat 2 passes (seats 0 and 3 already passed), so trick resets and seat 2 leads next.
+	state = apply(t, state, game.Action{Kind: game.Pass, Seat: 2})
+	// Seat 2 plays its remaining 2 singles to finish 2nd; seat 3 and seat 0 pass each.
+	for len(snapshot(t, state).Hands[2]) > 0 {
+		c := snapshot(t, state).Hands[2][0]
+		state = apply(t, state, game.Action{Kind: game.Play, Seat: 2, Cards: []cards.Card{c}})
+		state = apply(t, state, game.Action{Kind: game.Pass, Seat: 3})
+		state = apply(t, state, game.Action{Kind: game.Pass, Seat: 0})
+	}
+	// Seat 3 leads one card at a time while seat 0 passes, finishing 3rd and completing the game.
+	for !snapshot(t, state).Complete {
+		cur := snapshot(t, state)
+		if cur.Turn == 3 {
+			state = apply(t, state, game.Action{Kind: game.Play, Seat: 3, Cards: []cards.Card{cur.Hands[3][0]}})
+		} else {
+			state = apply(t, state, game.Action{Kind: game.Pass, Seat: 0})
 		}
 	}
-	rejected(t, state, game.Action{Kind: game.Pass, Seat: 2})
-	rejected(t, state, game.Action{Kind: game.Play, Seat: 2, Cards: []cards.Card{won.Hands[2][0]}})
+	won := snapshot(t, state)
+	if !won.Complete || won.Winner != 1 || !slices.Equal(won.Placements, []int{1, 2, 3, 0}) || len(won.Hands[0]) == 0 {
+		t.Fatalf("final completed state = %+v, want placements [1 2 3 0]", won)
+	}
+	rejected(t, state, game.Action{Kind: game.Pass, Seat: 0})
+	rejected(t, state, game.Action{Kind: game.Play, Seat: 0, Cards: []cards.Card{won.Hands[0][0]}})
 }

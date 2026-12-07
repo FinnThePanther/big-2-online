@@ -179,8 +179,9 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 	reset := move
 	reset.GameRevision, reset.Turn, reset.CurrentPlay = 5, 0, protocol.Combination{}
 	complete := reset
-	complete.GameRevision, complete.Hand, complete.HandCounts = 50, nil, [4]int{0, 13, 13, 13}
-	complete.Turn, complete.Complete, complete.Winner = -1, true, 0
+	complete.GameRevision, complete.Hand, complete.HandCounts = 50, nil, [4]int{0, 0, 0, 13}
+	complete.Turn, complete.LastPlayer, complete.Complete, complete.Winner = -1, 2, true, 0
+	complete.Placements = protocol.List[int]{0, 1, 2, 3}
 	complete.CurrentPlay = protocol.Combination{Type: combinations.Single, Cards: protocol.List[protocol.Card]{{Rank: cards.Two, Suit: cards.Diamonds}}}
 	members := protocol.List[protocol.Member]{
 		human("player-a", "Åda 🐾", true, true),

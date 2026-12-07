@@ -84,6 +84,7 @@ const gameState = (complete: boolean): GameState => ({
   pass_count: 0,
   complete,
   winner: complete ? 0 : -1,
+  placements: complete ? [0, 1, 2, 3] : [],
 });
 // Ann is the viewer. Each call states the revision, which only ever grows.
 const room = (
@@ -117,7 +118,7 @@ function mount(initial: RoomState) {
   const socket = () => sockets[sockets.length - 1] as FakeSocket;
   const deliver = (frame: Record<string, unknown>) =>
     act(() =>
-      socket().onmessage?.({ data: JSON.stringify({ version: 2, ...frame }) }),
+      socket().onmessage?.({ data: JSON.stringify({ version: 3, ...frame }) }),
     );
   const state = (type: string, next: RoomState) =>
     deliver({ type, state: next });

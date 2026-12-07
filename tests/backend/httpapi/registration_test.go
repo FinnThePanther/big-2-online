@@ -128,7 +128,7 @@ func requireCreated(t *testing.T, response *http.Response, raw []byte, commandID
 	}
 	requireJSONNoStore(t, response)
 	fields := object(t, raw, "version", "type", "command_id", "session_token", "room_code", "player_id")
-	if string(fields["version"]) != "2" || text(t, fields, "type") != "session_created" || text(t, fields, "command_id") != commandID {
+	if string(fields["version"]) != "3" || text(t, fields, "type") != "session_created" || text(t, fields, "command_id") != commandID {
 		t.Fatalf("wrong session_created envelope or correlation: %s", raw)
 	}
 	c := created{text(t, fields, "session_token"), text(t, fields, "room_code"), text(t, fields, "player_id")}
@@ -145,7 +145,7 @@ func requireRejected(t *testing.T, response *http.Response, raw []byte, status i
 	}
 	requireJSONNoStore(t, response)
 	fields := object(t, raw, "version", "type", "command_id", "status", "room_code", "room_revision", "game_id", "game_revision", "error")
-	if string(fields["version"]) != "2" || text(t, fields, "type") != "command_result" || text(t, fields, "status") != "rejected" {
+	if string(fields["version"]) != "3" || text(t, fields, "type") != "command_result" || text(t, fields, "status") != "rejected" {
 		t.Errorf("not a rejected command_result: %s", raw)
 	}
 	for _, key := range []string{"room_code", "room_revision", "game_id", "game_revision"} {
@@ -235,7 +235,7 @@ func authenticateRaw(t *testing.T, conn *websocket.Conn, token string) (rooms.Sn
 	t.Helper()
 	encoded, err := json.Marshal(token)
 	must(t, err)
-	must(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"version":2,"type":"authenticate","command_id":"`+createID+`","session_token":`+string(encoded)+`}`)))
+	must(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"version":3,"type":"authenticate","command_id":"`+createID+`","session_token":`+string(encoded)+`}`)))
 	if kind, _, raw := readSocket(t, conn); kind != "command_result/accepted" {
 		t.Fatalf("authenticate result = %s", raw)
 	}
@@ -250,7 +250,7 @@ func TestCreateRoomRegistersUnreadyHostWhoseTokenAuthenticates(t *testing.T) {
 	server, manager := registrationServer(t, rooms.Options{}, live.Options{})
 
 	// No Origin header: non-browser clients are accepted (AC5).
-	body := `{"version":2,"type":"create_room","command_id":"` + createID + `","display_name":"  Åda 🐾 "}`
+	body := `{"version":3,"type":"create_room","command_id":"` + createID + `","display_name":"  Åda 🐾 "}`
 	response, raw := post(t, server, registrationRequest{path: "/rooms", body: body})
 	session := requireCreated(t, response, raw, createID)
 
@@ -287,7 +287,7 @@ func TestCreatePracticeRoomReturnsASessionIntoAStartedGameWithThreeBots(t *testi
 			return func() bool { return true }
 		}})
 
-	body := `{"version":2,"type":"create_practice_room","command_id":"` + practiceID + `","display_name":"  Åda 🐾 ","difficulty":"easy"}`
+	body := `{"version":3,"type":"create_practice_room","command_id":"` + practiceID + `","display_name":"  Åda 🐾 ","difficulty":"easy"}`
 	response, raw := post(t, server, registrationRequest{path: "/rooms/practice", body: body})
 	session := requireCreated(t, response, raw, practiceID)
 	if scheduled.Load() != 0 {
@@ -324,7 +324,7 @@ func TestCreatePracticeRoomReturnsASessionIntoAStartedGameWithThreeBots(t *testi
 func TestCreatePracticeRoomAtHardDifficultySeatsThreeHardBots(t *testing.T) {
 	server, _ := registrationServer(t, rooms.Options{}, live.Options{AfterFunc: func(time.Duration, func()) func() bool { return func() bool { return true } }})
 
-	body := `{"version":2,"type":"create_practice_room","command_id":"` + practiceID + `","display_name":"Ada","difficulty":"hard"}`
+	body := `{"version":3,"type":"create_practice_room","command_id":"` + practiceID + `","display_name":"Ada","difficulty":"hard"}`
 	response, raw := post(t, server, registrationRequest{path: "/rooms/practice", body: body})
 	session := requireCreated(t, response, raw, practiceID)
 
@@ -350,7 +350,7 @@ func TestJoinRoomAppendsUnreadyMemberAndNotifiesConnectedMembersOnce(t *testing.
 	authenticate(t, hostSocket, host.Token)
 
 	// Lowercase, whitespace-padded code and charset parameter on Content-Type.
-	body := `{"version":2,"type":"join_room","command_id":"` + joinID + `","room_code":" \t` + strings.ToLower(host.Identity.RoomCode) + ` ","display_name":" Guest "}`
+	body := `{"version":3,"type":"join_room","command_id":"` + joinID + `","room_code":" \t` + strings.ToLower(host.Identity.RoomCode) + ` ","display_name":" Guest "}`
 	response, raw := post(t, server, registrationRequest{path: "/rooms/join", body: body, contentType: "application/json; charset=utf-8"})
 	joined := requireCreated(t, response, raw, joinID)
 	if joined.roomCode != host.Identity.RoomCode || joined.playerID == host.Identity.PlayerID || joined.token == host.Token {
@@ -383,10 +383,10 @@ func TestJoinRoomAppendsUnreadyMemberAndNotifiesConnectedMembersOnce(t *testing.
 	requireQuiet("accepted join (beyond its one room_updated)")
 
 	// Rejected registrations and a create in another room must not notify.
-	rejected := `{"version":2,"type":"join_room","command_id":"` + joinID + `","room_code":"` + host.Identity.RoomCode + `","display_name":"   "}`
+	rejected := `{"version":3,"type":"join_room","command_id":"` + joinID + `","room_code":"` + host.Identity.RoomCode + `","display_name":"   "}`
 	response, raw = post(t, server, registrationRequest{path: "/rooms/join", body: rejected})
 	requireRejected(t, response, raw, http.StatusBadRequest, "invalid_message", nil, false)
-	response, raw = post(t, server, registrationRequest{path: "/rooms", body: `{"version":2,"type":"create_room","command_id":"` + createID + `","display_name":"Other"}`})
+	response, raw = post(t, server, registrationRequest{path: "/rooms", body: `{"version":3,"type":"create_room","command_id":"` + createID + `","display_name":"Other"}`})
 	requireCreated(t, response, raw, createID)
 	requireQuiet("rejected join and unrelated create")
 }
@@ -428,14 +428,14 @@ func TestRegistrationRejectionsUseResultShapeAndCreateNoMembership(t *testing.T)
 
 	ptr := func(s string) *string { return &s }
 	create := func(fields string) string {
-		return `{"version":2,"type":"create_room","command_id":"` + createID + `"` + fields + `}`
+		return `{"version":3,"type":"create_room","command_id":"` + createID + `"` + fields + `}`
 	}
 	join := func(code, fields string) string {
-		return `{"version":2,"type":"join_room","command_id":"` + joinID + `","room_code":"` + code + `"` + fields + `}`
+		return `{"version":3,"type":"join_room","command_id":"` + joinID + `","room_code":"` + code + `"` + fields + `}`
 	}
 	validJoin := join(open.Identity.RoomCode, `,"display_name":"Late"`)
 	practice := func(fields string) string {
-		return `{"version":2,"type":"create_practice_room","command_id":"` + practiceID + `"` + fields + `}`
+		return `{"version":3,"type":"create_practice_room","command_id":"` + practiceID + `"` + fields + `}`
 	}
 	const bad, notFound = http.StatusBadRequest, http.StatusNotFound
 	cases := []rejectionCase{
@@ -446,16 +446,16 @@ func TestRegistrationRejectionsUseResultShapeAndCreateNoMembership(t *testing.T)
 		{name: "extra key", path: "/rooms/join", body: join(open.Identity.RoomCode, `,"display_name":"Late","admin":true`), status: bad, code: "invalid_message", commandID: ptr(joinID)},
 		{name: "wrong-case key is not display_name", path: "/rooms", body: create(`,"Display_Name":"Late"`), status: bad, code: "invalid_message", commandID: ptr(createID)},
 		{name: "missing display_name", path: "/rooms", body: create(""), status: bad, code: "invalid_message", commandID: ptr(createID)},
-		{name: "missing room_code", path: "/rooms/join", body: `{"version":2,"type":"join_room","command_id":"` + joinID + `","display_name":"Late"}`, status: bad, code: "invalid_message", commandID: ptr(joinID)},
+		{name: "missing room_code", path: "/rooms/join", body: `{"version":3,"type":"join_room","command_id":"` + joinID + `","display_name":"Late"}`, status: bad, code: "invalid_message", commandID: ptr(joinID)},
 		{name: "non-string display_name", path: "/rooms", body: create(`,"display_name":7`), status: bad, code: "invalid_message", commandID: ptr(createID)},
-		{name: "null room_code", path: "/rooms/join", body: `{"version":2,"type":"join_room","command_id":"` + joinID + `","room_code":null,"display_name":"Late"}`, status: bad, code: "invalid_message", commandID: ptr(joinID)},
-		{name: "non-UUID command_id", path: "/rooms", body: `{"version":2,"type":"create_room","command_id":"not-a-uuid","display_name":"Late"}`, status: bad, code: "invalid_message"},
-		{name: "missing command_id", path: "/rooms", body: `{"version":2,"type":"create_room","display_name":"Late"}`, status: bad, code: "invalid_message"},
+		{name: "null room_code", path: "/rooms/join", body: `{"version":3,"type":"join_room","command_id":"` + joinID + `","room_code":null,"display_name":"Late"}`, status: bad, code: "invalid_message", commandID: ptr(joinID)},
+		{name: "non-UUID command_id", path: "/rooms", body: `{"version":3,"type":"create_room","command_id":"not-a-uuid","display_name":"Late"}`, status: bad, code: "invalid_message"},
+		{name: "missing command_id", path: "/rooms", body: `{"version":3,"type":"create_room","display_name":"Late"}`, status: bad, code: "invalid_message"},
 		{name: "string version", path: "/rooms", body: `{"version":"1","type":"create_room","command_id":"` + createID + `","display_name":"Late"}`, status: bad, code: "invalid_message", commandID: ptr(createID)},
 		{name: "version 1", path: "/rooms", body: `{"version":1,"type":"create_room","command_id":"` + createID + `","display_name":"Late"}`, status: bad, code: "unsupported_version", commandID: ptr(createID)},
 		{name: "version precedence over shape", path: "/rooms", body: `{"version":1,"type":"create_room","command_id":"` + createID + `","extra":1}`, status: bad, code: "unsupported_version", commandID: ptr(createID)},
-		{name: "unknown type", path: "/rooms", body: `{"version":2,"type":"delete_room","command_id":"` + createID + `","display_name":"Late"}`, status: bad, code: "unknown_command", commandID: ptr(createID)},
-		{name: "websocket-only type", path: "/rooms", body: `{"version":2,"type":"authenticate","command_id":"` + createID + `","session_token":"x"}`, status: bad, code: "unknown_command", commandID: ptr(createID)},
+		{name: "unknown type", path: "/rooms", body: `{"version":3,"type":"delete_room","command_id":"` + createID + `","display_name":"Late"}`, status: bad, code: "unknown_command", commandID: ptr(createID)},
+		{name: "websocket-only type", path: "/rooms", body: `{"version":3,"type":"authenticate","command_id":"` + createID + `","session_token":"x"}`, status: bad, code: "unknown_command", commandID: ptr(createID)},
 		{name: "create_room posted to join route", path: "/rooms/join", body: create(`,"display_name":"Late"`), status: bad, code: "invalid_message", commandID: ptr(createID)},
 		{name: "join_room posted to create route", path: "/rooms", body: validJoin, status: bad, code: "invalid_message", commandID: ptr(joinID)},
 		// The practice route accepts only the strings "easy" and "hard"; anything else, including the removed "medium", is a shape error.
@@ -516,8 +516,8 @@ func TestRegistrationRejectionsUseResultShapeAndCreateNoMembership(t *testing.T)
 func TestRegistrationInternalFailureIsGenericAndCorrelated(t *testing.T) {
 	server, _ := registrationServer(t, rooms.Options{GenerateToken: func() (string, error) { return "", errors.New("entropy device /dev/secret-failure") }}, live.Options{})
 	for _, tc := range []struct{ path, id, body string }{
-		{"/rooms", createID, `{"version":2,"type":"create_room","command_id":"` + createID + `","display_name":"Ada"}`},
-		{"/rooms/practice", practiceID, `{"version":2,"type":"create_practice_room","command_id":"` + practiceID + `","display_name":"Ada","difficulty":"easy"}`},
+		{"/rooms", createID, `{"version":3,"type":"create_room","command_id":"` + createID + `","display_name":"Ada"}`},
+		{"/rooms/practice", practiceID, `{"version":3,"type":"create_practice_room","command_id":"` + practiceID + `","display_name":"Ada","difficulty":"easy"}`},
 	} {
 		response, raw := post(t, server, registrationRequest{path: tc.path, body: tc.body})
 		requireRejected(t, response, raw, http.StatusInternalServerError, "internal_error", &tc.id, true)
@@ -548,7 +548,7 @@ func TestRegistrationAppliesWebSocketOriginPolicyBeforeDecoding(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := lookup(t, manager, code)
-			join := `{"version":2,"type":"join_room","command_id":"` + joinID + `","room_code":"` + code + `","display_name":"Late"}`
+			join := `{"version":3,"type":"join_room","command_id":"` + joinID + `","room_code":"` + code + `","display_name":"Late"}`
 			response, raw := post(t, server, registrationRequest{path: "/rooms/join", body: join, origin: tc.origin})
 			if tc.accepted {
 				requireCreated(t, response, raw, joinID)

@@ -503,22 +503,26 @@ func TestReplacementBotStaysForTheRematchAndCanBeRemovedFromTheLobby(t *testing.
 			t.Fatalf("members after the mid-game leave = %+v, want a bot in the leaver's seat 3", members)
 		}
 		bot := view(t, m).Members[3]
-		// Seat 0 leads each diamond and the others pass, as in playToCompletion; the bot passes through ExecuteBot.
-		for rankIndex, rank := range ranks {
-			current := view(t, m)
-			_, err := m.Execute(claims[0], rooms.Command{Kind: rooms.Play, GameID: started.GameID, ExpectedGameRevision: current.GameRevision, Cards: []cards.Card{{Rank: rank, Suit: cards.Diamonds}}})
-			must(t, err)
-			if rankIndex == len(ranks)-1 {
-				break
-			}
-			for seat := 1; seat < 4; seat++ {
-				pass := rooms.Command{Kind: rooms.Pass, GameID: started.GameID, ExpectedGameRevision: view(t, m).GameRevision}
-				if seat == 3 {
-					_, err = m.ExecuteBot(code, bot.ID, pass)
-				} else {
-					_, err = m.Execute(claims[seat], pass)
-				}
+		// Seats 0, 1, and 2 empty their suits while remaining active seats pass;
+		// the replacement bot passes through ExecuteBot.
+		suits := []cards.Suit{cards.Diamonds, cards.Clubs, cards.Hearts}
+		for seat, suit := range suits {
+			for rankIndex, rank := range ranks {
+				current := view(t, m)
+				_, err := m.Execute(claims[seat], rooms.Command{Kind: rooms.Play, GameID: started.GameID, ExpectedGameRevision: current.GameRevision, Cards: []cards.Card{{Rank: rank, Suit: suit}}})
 				must(t, err)
+				if seat == 2 && rankIndex == len(ranks)-1 {
+					break
+				}
+				for other := seat + 1; other < 4; other++ {
+					pass := rooms.Command{Kind: rooms.Pass, GameID: started.GameID, ExpectedGameRevision: view(t, m).GameRevision}
+					if other == 3 {
+						_, err = m.ExecuteBot(code, bot.ID, pass)
+					} else {
+						_, err = m.Execute(claims[other], pass)
+					}
+					must(t, err)
+				}
 			}
 		}
 		if got := view(t, m); !got.Game.Complete || got.Members[3] != bot || bot.Kind != rooms.BotMember || !bot.Ready {

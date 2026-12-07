@@ -407,27 +407,48 @@ func TestStateAndSnapshotIsolation(t *testing.T) {
 }
 
 func TestCompleteGameReplayAndTerminalRejection(t *testing.T) {
-	first := []cards.Card{
-		card(cards.Three, cards.Diamonds), card(cards.Three, cards.Clubs), card(cards.Three, cards.Hearts),
-		card(cards.Four, cards.Diamonds), card(cards.Four, cards.Clubs),
-	}
-	second := []cards.Card{
-		card(cards.Five, cards.Diamonds), card(cards.Five, cards.Clubs), card(cards.Five, cards.Hearts),
-		card(cards.Six, cards.Diamonds), card(cards.Six, cards.Clubs),
-	}
-	third := []cards.Card{
-		card(cards.Seven, cards.Diamonds), card(cards.Seven, cards.Clubs), card(cards.Seven, cards.Hearts),
-	}
-	seatZero := append(append(slices.Clone(first), second...), third...)
-	baseDeck := deckWithSeatZero(t, seatZero...)
-	deck := append(slices.Clone(baseDeck[50:]), baseDeck[:50]...)
+	// Seat 2 finishes 1st, seat 3 finishes 2nd, seat 0 finishes 3rd, and seat 1
+	// takes 4th automatically.
+	var hands [4][]cards.Card
+	// Seat 2 (starts with 3D): 5 + 5 + 3 cards
+	s2p1 := []cards.Card{card(cards.Three, cards.Diamonds), card(cards.Three, cards.Clubs), card(cards.Three, cards.Hearts), card(cards.Four, cards.Diamonds), card(cards.Four, cards.Clubs)}
+	s2p2 := []cards.Card{card(cards.Five, cards.Diamonds), card(cards.Five, cards.Clubs), card(cards.Five, cards.Hearts), card(cards.Six, cards.Diamonds), card(cards.Six, cards.Clubs)}
+	s2p3 := []cards.Card{card(cards.Seven, cards.Diamonds), card(cards.Seven, cards.Clubs), card(cards.Seven, cards.Hearts)}
+	hands[2] = slices.Concat(s2p1, s2p2, s2p3)
+	// Seat 3: 5 + 5 + 3 cards
+	s3p1 := []cards.Card{card(cards.Eight, cards.Diamonds), card(cards.Eight, cards.Clubs), card(cards.Eight, cards.Hearts), card(cards.Nine, cards.Diamonds), card(cards.Nine, cards.Clubs)}
+	s3p2 := []cards.Card{card(cards.Ten, cards.Diamonds), card(cards.Ten, cards.Clubs), card(cards.Ten, cards.Hearts), card(cards.Jack, cards.Diamonds), card(cards.Jack, cards.Clubs)}
+	s3p3 := []cards.Card{card(cards.Queen, cards.Diamonds), card(cards.Queen, cards.Clubs), card(cards.Queen, cards.Hearts)}
+	hands[3] = slices.Concat(s3p1, s3p2, s3p3)
+	// Seat 0: 5 + 5 + 3 cards (flush, flush, triplet of Aces)
+	s0p1 := []cards.Card{card(cards.Three, cards.Spades), card(cards.Four, cards.Spades), card(cards.Five, cards.Spades), card(cards.Six, cards.Spades), card(cards.Eight, cards.Spades)}
+	s0p2 := []cards.Card{card(cards.Nine, cards.Spades), card(cards.Ten, cards.Spades), card(cards.Jack, cards.Spades), card(cards.Queen, cards.Spades), card(cards.Two, cards.Spades)}
+	s0p3 := []cards.Card{card(cards.Ace, cards.Diamonds), card(cards.Ace, cards.Clubs), card(cards.Ace, cards.Hearts)}
+	hands[0] = slices.Concat(s0p1, s0p2, s0p3)
+
+	deck := deckWithHands(t, hands)
 	rules := combinations.Rules{AllowTriplets: true}
 	actions := []game.Action{
-		{Kind: game.Play, Seat: 2, Cards: first},
+		// Seat 2 empties hand for 1st; remaining active seats pass so seat 3 leads next.
+		{Kind: game.Play, Seat: 2, Cards: s2p1},
 		{Kind: game.Pass, Seat: 3}, {Kind: game.Pass, Seat: 0}, {Kind: game.Pass, Seat: 1},
-		{Kind: game.Play, Seat: 2, Cards: second},
+		{Kind: game.Play, Seat: 2, Cards: s2p2},
 		{Kind: game.Pass, Seat: 3}, {Kind: game.Pass, Seat: 0}, {Kind: game.Pass, Seat: 1},
-		{Kind: game.Play, Seat: 2, Cards: third},
+		{Kind: game.Play, Seat: 2, Cards: s2p3},
+		{Kind: game.Pass, Seat: 3}, {Kind: game.Pass, Seat: 0}, {Kind: game.Pass, Seat: 1},
+		// Seat 3 empties hand for 2nd; seat 0 and seat 1 pass so seat 0 leads next.
+		{Kind: game.Play, Seat: 3, Cards: s3p1},
+		{Kind: game.Pass, Seat: 0}, {Kind: game.Pass, Seat: 1},
+		{Kind: game.Play, Seat: 3, Cards: s3p2},
+		{Kind: game.Pass, Seat: 0}, {Kind: game.Pass, Seat: 1},
+		{Kind: game.Play, Seat: 3, Cards: s3p3},
+		{Kind: game.Pass, Seat: 0}, {Kind: game.Pass, Seat: 1},
+		// Seat 0 empties hand for 3rd; seat 1 takes 4th automatically.
+		{Kind: game.Play, Seat: 0, Cards: s0p1},
+		{Kind: game.Pass, Seat: 1},
+		{Kind: game.Play, Seat: 0, Cards: s0p2},
+		{Kind: game.Pass, Seat: 1},
+		{Kind: game.Play, Seat: 0, Cards: s0p3},
 	}
 	a := newGame(t, deck, rules)
 	b := newGame(t, deck, rules)
@@ -441,15 +462,84 @@ func TestCompleteGameReplayAndTerminalRejection(t *testing.T) {
 		if !reflect.DeepEqual(left, right) {
 			t.Fatalf("replay diverged after action %d: %+v versus %+v", i, left, right)
 		}
+		if i == 8 && (left.Complete || left.Winner != -1 || !slices.Equal(left.Placements, []int{2}) || left.Turn != 3) {
+			t.Fatalf("after 1st finish: state = %+v", left)
+		}
+		if i == 11 && (left.CurrentPlay.Type != combinations.Invalid || left.Turn != 3) {
+			t.Fatalf("after everyone passed 1st finisher's play: state = %+v", left)
+		}
+		if i == 18 && (left.Complete || left.Winner != -1 || !slices.Equal(left.Placements, []int{2, 3}) || left.Turn != 0) {
+			t.Fatalf("after 2nd finish: state = %+v", left)
+		}
 	}
 	won := snapshot(t, a)
-	if !won.Complete || won.Winner != 2 || won.Turn != -1 || len(won.Hands[2]) != 0 ||
-		won.CurrentPlay.Type != combinations.Triplet || !slices.Equal(won.CurrentPlay.Cards, third) ||
-		won.LastPlayer != 2 || won.PassCount != 0 || won.Passed != [4]bool{} {
-		t.Fatalf("immediate victory state = %+v", won)
+	if !won.Complete || won.Winner != 2 || !slices.Equal(won.Placements, []int{2, 3, 0, 1}) ||
+		won.Turn != -1 || len(won.Hands[0]) != 0 || len(won.Hands[2]) != 0 || len(won.Hands[3]) != 0 || len(won.Hands[1]) != 13 ||
+		won.CurrentPlay.Type != combinations.Triplet || !slices.Equal(won.CurrentPlay.Cards, s0p3) ||
+		won.LastPlayer != 0 || won.PassCount != 0 || won.Passed != [4]bool{} {
+		t.Fatalf("completed game state = %+v", won)
 	}
-	rejected(t, a, game.Action{Kind: game.Pass, Seat: 3})
-	rejected(t, a, game.Action{Kind: game.Play, Seat: 3, Cards: []cards.Card{won.Hands[3][0]}})
+	rejected(t, a, game.Action{Kind: game.Pass, Seat: 1})
+	rejected(t, a, game.Action{Kind: game.Play, Seat: 1, Cards: []cards.Card{won.Hands[1][0]}})
+}
+
+func TestPlayOutTrickResetsWhenResponderFinishesOrIsSoleRemaining(t *testing.T) {
+	// Seat 0 finishes 1st, then in a trick between seats 1, 2, 3:
+	// seat 1 leads, seat 2 passes, seat 3 plays and finishes 2nd, and:
+	// - subtest A: seat 1 beats seat 3's play -> seat 2 already passed, so trick resets at once to seat 1.
+	// - subtest B: seat 1 passes -> all active seats passed, so trick resets and seat 1 (clockwise after 3) leads.
+	var hands [4][]cards.Card
+	s0p1 := []cards.Card{card(cards.Three, cards.Diamonds), card(cards.Three, cards.Clubs), card(cards.Three, cards.Hearts), card(cards.Four, cards.Diamonds), card(cards.Four, cards.Clubs)}
+	s0p2 := []cards.Card{card(cards.Five, cards.Diamonds), card(cards.Five, cards.Clubs), card(cards.Five, cards.Hearts), card(cards.Six, cards.Diamonds), card(cards.Six, cards.Clubs)}
+	s0p3 := []cards.Card{card(cards.Seven, cards.Diamonds), card(cards.Seven, cards.Clubs), card(cards.Seven, cards.Hearts)}
+	hands[0] = slices.Concat(s0p1, s0p2, s0p3)
+
+	s3p1 := []cards.Card{card(cards.Eight, cards.Diamonds), card(cards.Eight, cards.Clubs), card(cards.Eight, cards.Hearts), card(cards.Nine, cards.Diamonds), card(cards.Nine, cards.Clubs)}
+	s3p2 := []cards.Card{card(cards.Ten, cards.Diamonds), card(cards.Ten, cards.Clubs), card(cards.Ten, cards.Hearts), card(cards.Jack, cards.Diamonds), card(cards.Jack, cards.Clubs)}
+	s3p3 := []cards.Card{card(cards.Queen, cards.Diamonds), card(cards.Queen, cards.Clubs)}
+	s3last := card(cards.Ace, cards.Spades)
+	hands[3] = append(slices.Concat(s3p1, s3p2, s3p3), s3last)
+
+	s1beat := card(cards.Two, cards.Spades)
+	hands[1] = []cards.Card{card(cards.Three, cards.Spades), card(cards.King, cards.Hearts), s1beat}
+	deck := deckWithHands(t, hands)
+	s := newGame(t, deck, combinations.Rules{AllowTriplets: true})
+	for _, play := range [][]cards.Card{s0p1, s0p2, s0p3} {
+		s = apply(t, s, game.Action{Kind: game.Play, Seat: 0, Cards: play})
+		for _, seat := range []int{1, 2, 3} {
+			s = apply(t, s, game.Action{Kind: game.Pass, Seat: seat})
+		}
+	}
+	s = apply(t, s, game.Action{Kind: game.Play, Seat: 1, Cards: []cards.Card{card(cards.Three, cards.Spades)}})
+	s = apply(t, s, game.Action{Kind: game.Pass, Seat: 2})
+	s = apply(t, s, game.Action{Kind: game.Play, Seat: 3, Cards: []cards.Card{card(cards.Queen, cards.Clubs)}})
+	s = apply(t, s, game.Action{Kind: game.Pass, Seat: 1})
+	for _, play := range [][]cards.Card{s3p1, s3p2} {
+		s = apply(t, s, game.Action{Kind: game.Play, Seat: 3, Cards: play})
+		s = apply(t, s, game.Action{Kind: game.Pass, Seat: 1})
+		s = apply(t, s, game.Action{Kind: game.Pass, Seat: 2})
+	}
+	// Seat 3 leads QD, seat 1 beats with KH, seat 2 passes, seat 3 plays AS (finishes 2nd!).
+	s = apply(t, s, game.Action{Kind: game.Play, Seat: 3, Cards: []cards.Card{card(cards.Queen, cards.Diamonds)}})
+	s = apply(t, s, game.Action{Kind: game.Play, Seat: 1, Cards: []cards.Card{card(cards.King, cards.Hearts)}})
+	s = apply(t, s, game.Action{Kind: game.Pass, Seat: 2})
+	s = apply(t, s, game.Action{Kind: game.Play, Seat: 3, Cards: []cards.Card{s3last}})
+	mid := snapshot(t, s)
+	if mid.Complete || !slices.Equal(mid.Placements, []int{0, 3}) || mid.Turn != 1 || !mid.Passed[2] {
+		t.Fatalf("after seat 3 finishes 2nd: %+v", mid)
+	}
+
+	// Subcase A: seat 1 beats AS with 2S (still holds cards). Seat 2 already passed, so trick must reset at once to seat 1.
+	beat := snapshot(t, apply(t, s, game.Action{Kind: game.Play, Seat: 1, Cards: []cards.Card{s1beat}}))
+	if beat.Complete || beat.CurrentPlay.Type != combinations.Invalid || beat.Turn != 1 || beat.Passed != [4]bool{} || beat.PassCount != 0 {
+		t.Fatalf("non-finishing play with all other active seats already passed did not reset immediately: %+v", beat)
+	}
+
+	// Subcase B: seat 1 passes. All remaining active seats have passed, so trick resets and next active clockwise after seat 3 (seat 1) leads.
+	pass := snapshot(t, apply(t, s, game.Action{Kind: game.Pass, Seat: 1}))
+	if pass.Complete || pass.CurrentPlay.Type != combinations.Invalid || pass.Turn != 1 || pass.Passed != [4]bool{} || pass.PassCount != 0 {
+		t.Fatalf("pass after finished LastPlayer did not reset and hand lead to next active seat: %+v", pass)
+	}
 }
 
 func TestUninitializedState(t *testing.T) {

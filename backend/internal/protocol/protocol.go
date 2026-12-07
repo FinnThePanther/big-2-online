@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	Version                      = 2
+	Version                      = 3
 	MaxMessageBytes              = 16384
 	MaxRevision                  = 9007199254740991
 	AuthenticationTimeoutSeconds = 5
@@ -275,6 +275,7 @@ type GameState struct {
 	PassCount    int         `json:"pass_count"`
 	Complete     bool        `json:"complete"`
 	Winner       int         `json:"winner"`
+	Placements   List[int]   `json:"placements"`
 }
 
 type RoomState struct {

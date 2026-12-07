@@ -71,6 +71,7 @@ type Snapshot struct {
 	PassCount   int
 	Complete    bool
 	Winner      int
+	Placements  []int
 }
 
 // New starts a game from a complete ordered deck.
@@ -119,13 +120,7 @@ func (s State) Apply(action Action) (State, error) {
 		}
 		next.data.Passed[action.Seat] = true
 		next.data.PassCount++
-		next.data.Turn = next.data.nextActive(action.Seat)
-		// Play is back at the last player, so everyone else has passed.
-		if next.data.Turn == next.data.LastPlayer {
-			next.data.CurrentPlay = combinations.Combination{}
-			next.data.Passed = [4]bool{}
-			next.data.PassCount = 0
-		}
+		next.data.advanceAfterTurn(action.Seat)
 		return next, nil
 	}
 
@@ -177,22 +172,59 @@ func (s State) Apply(action Action) (State, error) {
 	next.data.Opening = false
 	next.data.PassCount = 0
 	if len(remaining) == 0 {
-		next.data.Complete = true
-		next.data.Winner = action.Seat
-		next.data.Turn = -1
-	} else {
-		next.data.Turn = next.data.nextActive(action.Seat)
+		next.data.Placements = append(next.data.Placements, action.Seat)
+		if len(next.data.Placements) == len(next.data.Hands)-1 {
+			next.data.Placements = append(next.data.Placements, next.data.nextActiveSeat(action.Seat))
+			next.data.Complete = true
+			next.data.Winner = next.data.Placements[0]
+			next.data.Turn = -1
+			return next, nil
+		}
 	}
+	next.data.advanceAfterTurn(action.Seat)
 	return next, nil
 }
 
-// nextActive returns the first seat after seat that has not passed this trick.
-func (s Snapshot) nextActive(seat int) int {
-	next := (seat + 1) % len(s.Passed)
-	for s.Passed[next] {
-		next = (next + 1) % len(s.Passed)
+// advanceAfterTurn moves the turn to the next active, unpassed responder, or
+// resets the trick when no other active seat can respond.
+func (s *Snapshot) advanceAfterTurn(seat int) {
+	if responder := s.nextResponder(seat); responder >= 0 {
+		s.Turn = responder
+		return
 	}
-	return next
+	s.CurrentPlay = combinations.Combination{}
+	s.Passed = [4]bool{}
+	s.PassCount = 0
+	if len(s.Hands[s.LastPlayer]) > 0 {
+		s.Turn = s.LastPlayer
+		return
+	}
+	s.Turn = s.nextActiveSeat(s.LastPlayer)
+}
+
+// nextResponder returns the first seat clockwise after seat that still holds
+// cards, has not passed this trick, and is not LastPlayer, or -1 if none.
+func (s Snapshot) nextResponder(seat int) int {
+	for offset := 1; offset <= len(s.Hands); offset++ {
+		candidate := (seat + offset) % len(s.Hands)
+		if candidate == s.LastPlayer || len(s.Hands[candidate]) == 0 || s.Passed[candidate] {
+			continue
+		}
+		return candidate
+	}
+	return -1
+}
+
+// nextActiveSeat returns the first seat clockwise after seat that still holds
+// cards, or -1 if no seat holds cards.
+func (s Snapshot) nextActiveSeat(seat int) int {
+	for offset := 1; offset <= len(s.Hands); offset++ {
+		candidate := (seat + offset) % len(s.Hands)
+		if len(s.Hands[candidate]) > 0 {
+			return candidate
+		}
+	}
+	return -1
 }
 
 // Snapshot returns a detached view of the game.
@@ -209,5 +241,6 @@ func (s State) copyData() Snapshot {
 		view.Hands[seat] = slices.Clone(hand)
 	}
 	view.CurrentPlay.Cards = slices.Clone(view.CurrentPlay.Cards)
+	view.Placements = slices.Clone(view.Placements)
 	return view
 }

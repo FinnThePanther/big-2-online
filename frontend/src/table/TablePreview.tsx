@@ -67,22 +67,27 @@ function game(overrides: Partial<GameState>): GameState {
     pass_count: 0,
     complete: false,
     winner: -1,
+    placements: [],
     ...overrides,
   }
 }
 
-// A won game seen from the local seat 0; every other player still holds cards.
+// A finished game seen from local seat 0: three seats emptied their hands and
+// the fourth still holds cards.
 function completed(winner: number): GameState {
-  const counts: [number, number, number, number] = [5, 4, 5, 3]
-  counts[winner] = 0
+  const order = [winner, (winner + 1) % 4, (winner + 2) % 4, (winner + 3) % 4]
+  const last = order[3]
+  const counts: [number, number, number, number] = [0, 0, 0, 0]
+  counts[last] = 4
   return game({
-    hand: winner === 0 ? [] : dealt.slice(0, 5),
+    hand: last === 0 ? dealt.slice(0, 4) : [],
     hand_counts: counts,
     turn: -1,
     current_play: pair,
-    last_player: winner,
+    last_player: order[2],
     complete: true,
     winner,
+    placements: order,
   })
 }
 
@@ -174,6 +179,28 @@ const fixtures: readonly Fixture[] = [
       hand_counts: [6, 4, 5, 3],
       turn: 1,
       passed: [false, false, false, false],
+    }),
+  },
+  {
+    label: '7b Mid-game, Ann finished 1st',
+    game: game({
+      hand: dealt.slice(0, 5),
+      hand_counts: [5, 0, 4, 3],
+      turn: 0,
+      current_play: single,
+      last_player: 3,
+      placements: [1],
+    }),
+  },
+  {
+    label: '7c Mid-game, you finished 1st',
+    game: game({
+      hand: [],
+      hand_counts: [0, 4, 5, 3],
+      turn: 2,
+      current_play: single,
+      last_player: 1,
+      placements: [0],
     }),
   },
   {

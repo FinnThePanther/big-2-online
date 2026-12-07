@@ -81,7 +81,7 @@ function mount() {
   const socket = () => sockets[sockets.length - 1] as FakeSocket;
   const deliver = (frame: Record<string, unknown>) =>
     act(() =>
-      socket().onmessage?.({ data: JSON.stringify({ version: 2, ...frame }) }),
+      socket().onmessage?.({ data: JSON.stringify({ version: 3, ...frame }) }),
     );
   act(() => {
     socket().onopen?.({});

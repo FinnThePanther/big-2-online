@@ -26,7 +26,13 @@ import { useHandSelection } from '../hand/useHandSelection'
 import type { GameClient } from '../net/client'
 import type { Card, Difficulty, GameState, Member } from '../protocol/types'
 import { actionAvailability, type FeedbackGroup } from './actions'
-import { seatLabel, tableModel, type OpponentSeat } from './model'
+import {
+  placementLabel,
+  seatLabel,
+  tableModel,
+  type OpponentSeat,
+  type StandingRow,
+} from './model'
 import { motionMs, planTransition } from './motion'
 import { useGameActions } from './useGameActions'
 import './GameTable.css'
@@ -234,45 +240,59 @@ export default function GameTable({
             <div className="table-middle">
               <Seat seat={seat('left')} {...seatProps} winner={winner} />
               <div className="trick-area">
-                <div className="trick-stage">
-                  {exiting.length > 0 && (
-                    <div className="trick-exit">
-                      {exiting.map((card) => (
-                        <ExitCard
-                          key={`${step}-${card.rank}-${card.suit}`}
-                          card={card}
-                          slideTo={
-                            transition.kind === 'reset'
-                              ? placeOf(transition.winner)
-                              : null
-                          }
-                          onDone={() => setExitedStep(step)}
-                        />
-                      ))}
+                {game.complete && model.standings.length > 0 ? (
+                  <>
+                    {model.result !== null && (
+                      <TrickResult text={model.result} enter={enter} />
+                    )}
+                    <Standings rows={model.standings} enter={enter} />
+                    <p className="trick-caption" role="status">
+                      {model.caption}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="trick-stage">
+                      {exiting.length > 0 && (
+                        <div className="trick-exit">
+                          {exiting.map((card) => (
+                            <ExitCard
+                              key={`${step}-${card.rank}-${card.suit}`}
+                              card={card}
+                              slideTo={
+                                transition.kind === 'reset'
+                                  ? placeOf(transition.winner)
+                                  : null
+                              }
+                              onDone={() => setExitedStep(step)}
+                            />
+                          ))}
+                        </div>
+                      )}
+                      {trick.length === 0 ? (
+                        <div className="trick-placeholder" aria-hidden="true" />
+                      ) : (
+                        <div className="trick-cards">
+                          {trick.map((card) => (
+                            <TrickCard
+                              key={`${card.rank}-${card.suit}`}
+                              card={card}
+                              scope={scope}
+                              from={from}
+                              crossfade={transition.kind === 'play'}
+                            />
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  )}
-                  {trick.length === 0 ? (
-                    <div className="trick-placeholder" aria-hidden="true" />
-                  ) : (
-                    <div className="trick-cards">
-                      {trick.map((card) => (
-                        <TrickCard
-                          key={`${card.rank}-${card.suit}`}
-                          card={card}
-                          scope={scope}
-                          from={from}
-                          crossfade={transition.kind === 'play'}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-                {model.result !== null && (
-                  <TrickResult text={model.result} enter={enter} />
+                    {model.result !== null && (
+                      <TrickResult text={model.result} enter={enter} />
+                    )}
+                    <p className="trick-caption" role="status">
+                      {model.caption}
+                    </p>
+                  </>
                 )}
-                <p className="trick-caption" role="status">
-                  {model.caption}
-                </p>
               </div>
               <Seat seat={seat('right')} {...seatProps} winner={winner} />
             </div>
@@ -281,6 +301,9 @@ export default function GameTable({
                 {winner === game.seat && <Ring enter={enter} kind="result" />}
                 You
               </span>
+              {model.self.placement !== null && (
+                <PlacementBadge place={model.self.placement} enter={enter} />
+              )}
               {model.self.active && <Badge kind="turn" enter={enter} />}
               <AnimatePresence>
                 {model.self.passed && (
@@ -385,6 +408,10 @@ export default function GameTable({
                     }
                   />
                 </>
+              ) : model.self.placement !== null ? (
+                <button type="button" className="passed" disabled>
+                  {`Finished ${placementLabel(model.self.placement)}, waiting`}
+                </button>
               ) : model.self.passed && !model.self.active ? (
                 <button type="button" className="passed" disabled>
                   Passed until next round
@@ -416,7 +443,7 @@ export default function GameTable({
             selectedKeys={selectedKeys}
             scope={scope}
             deal={transition.kind === 'deal'}
-            disabled={game.complete}
+            disabled={game.complete || model.self.placement !== null}
             onToggle={(card) => {
               toggle(card)
               handTap()
@@ -594,11 +621,17 @@ function Seat({
       <span id={labelId} className="seat-label">
         {seatLabel(seat)}
       </span>
-      <div className="seat-cards" aria-hidden="true">
+      <div
+        className={`seat-cards${seat.placement !== null && seat.count === 0 ? ' seat-cards-finished' : ''}`}
+        aria-hidden="true"
+      >
         <div className="seat-back" data-anchor={seat.position}>
           <PlayingCard faceDown />
         </div>
         <span className="seat-count">{seat.count}</span>
+        {seat.placement !== null && seat.count === 0 && (
+          <SeatMedallion place={seat.placement} enter={enter} />
+        )}
       </div>
       <span
         className={`seat-name${seat.bot !== null ? ' seat-name-bot' : ''}`}
@@ -608,6 +641,9 @@ function Seat({
       </span>
       <div className="seat-badges" aria-hidden="true">
         {seat.bot !== null && <Badge kind="bot" />}
+        {seat.placement !== null && seat.count > 0 && (
+          <PlacementBadge place={seat.placement} enter={enter} />
+        )}
         {seat.active && <Badge kind="turn" enter={enter} />}
         <AnimatePresence>
           {seat.passed && <Badge key="passed" kind="passed" enter={enter} />}
@@ -764,6 +800,128 @@ function Badge({
         </svg>
       )}
       {text}
+    </motion.span>
+  )
+}
+
+function Standings({
+  rows,
+  enter,
+}: {
+  rows: readonly StandingRow[]
+  enter: boolean
+}) {
+  const reduce = useReducedMotionPreference()
+  return (
+    <motion.ol
+      className="standings"
+      aria-label="Final rankings"
+      initial={enter ? { opacity: 0, scale: reduce ? 1 : 0.94 } : false}
+      animate={{ opacity: 1, scale: reduce ? [1, 1] : 1 }}
+      transition={{
+        duration: seconds(enterMs),
+        ease: 'easeOut',
+        scale: { duration: reduce ? 0 : seconds(motionMs.base) },
+      }}
+    >
+      {rows.map((row) => (
+        <li
+          key={row.seat}
+          className={`standing-row${row.place === 1 ? ' standing-row-first' : ''}${row.self ? ' standing-row-self' : ''}`}
+        >
+          <span
+            className={`standing-rank${row.place === 1 ? ' standing-rank-first' : ''}`}
+          >
+            {row.place === 1 && (
+              <svg
+                viewBox="0 0 12 12"
+                width="11"
+                height="11"
+                aria-hidden="true"
+              >
+                <path
+                  d="M6 1.25 7.45 4.2l3.25.47-2.35 2.29.56 3.24L6 8.67 3.09 10.2l.56-3.24L1.3 4.67l3.25-.47Z"
+                  fill="currentColor"
+                />
+              </svg>
+            )}
+            {placementLabel(row.place)}
+          </span>
+          <span className="standing-name">{row.name}</span>
+          {row.cardsLeft > 0 && (
+            <span className="standing-cards">{`${row.cardsLeft} left`}</span>
+          )}
+        </li>
+      ))}
+    </motion.ol>
+  )
+}
+
+function SeatMedallion({ place, enter }: { place: number; enter: boolean }) {
+  const reduce = useReducedMotionPreference()
+  const first = place === 1
+  return (
+    <motion.span
+      className={`seat-medallion${first ? ' seat-medallion-first' : ''}`}
+      initial={enter ? { opacity: 0, scale: reduce ? 1 : 0.85 } : false}
+      animate={{ opacity: 1, scale: reduce ? [1, 1] : 1 }}
+      transition={{
+        duration: seconds(enterMs),
+        ease: 'easeOut',
+        scale: { duration: reduce ? 0 : seconds(motionMs.base) },
+      }}
+    >
+      {first && (
+        <svg viewBox="0 0 12 12" width="13" height="13" aria-hidden="true">
+          <path
+            d="M6 1.25 7.45 4.2l3.25.47-2.35 2.29.56 3.24L6 8.67 3.09 10.2l.56-3.24L1.3 4.67l3.25-.47Z"
+            fill="currentColor"
+          />
+        </svg>
+      )}
+      {placementLabel(place)}
+    </motion.span>
+  )
+}
+
+function PlacementBadge({
+  place,
+  enter = false,
+}: {
+  place: number
+  enter?: boolean
+}) {
+  const reduce = useReducedMotionPreference()
+  const first = place === 1
+  return (
+    <motion.span
+      className={`badge-state badge-place${first ? ' badge-place-first' : ''}`}
+      initial={enter ? { opacity: 0, scale: reduce ? 1 : 0.8 } : false}
+      animate={{ opacity: 1, scale: reduce ? [1, 1] : 1 }}
+      transition={{
+        duration: seconds(enterMs),
+        ease: 'easeOut',
+        scale: { duration: reduce ? 0 : seconds(motionMs.base) },
+      }}
+    >
+      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+        {first ? (
+          <path
+            d="M6 1.25 7.45 4.2l3.25.47-2.35 2.29.56 3.24L6 8.67 3.09 10.2l.56-3.24L1.3 4.67l3.25-.47Z"
+            fill="currentColor"
+          />
+        ) : (
+          <circle
+            cx="6"
+            cy="6"
+            r="4.25"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
+        )}
+      </svg>
+      {placementLabel(place)}
     </motion.span>
   )
 }

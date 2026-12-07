@@ -10,7 +10,7 @@ V0 supports exactly four players and one 52-card deck. Do not use jokers. Deal 1
 
 Turns follow a fixed seat order. After the fourth seat, play returns to the first seat.
 
-V0 uses the `allow_triplets` setting for standalone triplets. It does not calculate scores after a player wins.
+V0 uses the `allow_triplets` setting for standalone triplets. It records finish placements from 1st to 4th and does not calculate scores after the game ends.
 
 ## Card order
 
@@ -150,7 +150,7 @@ Compare the five-card type first. If both hands have the same type, use that typ
 
 When a trick is empty, its lead player must play a legal combination. The lead player cannot pass.
 
-After a play, each active player can play a higher legal play or pass. Follow the fixed seat order. A player who passes is out of the current trick, and turns skip that player until the trick resets.
+After a play, each remaining active player (a player who still holds at least one card) can play a higher legal play or pass. Follow the fixed seat order. A player who passes is out of the current trick, and turns skip that player until the trick resets. Turns also skip players who have already emptied their hands.
 
 For the first play of the game, use the opening-play rule: the play must contain the 3 of Diamonds. After a trick resets, the leader can play any legal combination.
 
@@ -162,7 +162,7 @@ A pass lasts until the trick resets. After a player passes, that player gets no 
 
 ## Trick reset
 
-The trick ends when every player except the one who made the last successful play has passed. For example:
+The trick ends when every remaining active player except the one who made the last successful play has passed. For example:
 
 ```text
 A plays
@@ -176,17 +176,25 @@ C leads the next trick.
 
 B passed earlier in the trick, so B's turn is skipped.
 
-The player who made the last successful play leads the new trick. The new trick has no combination restriction. Its leader can play any legal combination.
+When a player empties their hand in 1st or 2nd place, the current trick continues so remaining active players who have not passed can beat that play or pass. If all remaining active players pass, the trick ends and the next active seat clockwise after the player who made the last successful play leads the new trick.
+
+If a play leaves no other active player who can respond in the current trick (because every other active player already passed earlier in that trick), the trick resets immediately. The player who just played leads the new trick if they still hold cards; otherwise the next active seat clockwise leads.
+
+When the player who made the last successful play still holds cards, that player leads the new trick. The new trick has no combination restriction. Its leader can play any legal combination.
 
 ## Winning the game
 
-A player wins immediately after making a legal play that leaves no cards in that player's hand. The game ends when the first player has no cards.
+A player finishes as soon as a legal play leaves no cards in that player's hand. The first player to empty their hand finishes 1st (the winner), the second finishes 2nd, and the third finishes 3rd.
 
-V0 does not calculate scores after the first player wins. DEV-73 defines no further placements after the game ends.
+The game ends immediately when the third player empties their hand. The sole remaining player holding cards takes 4th place.
 
-If a player leaves a room after its game has started and before the game ends, a bot takes that player's seat. The bot keeps the player's cards and place in the turn order, and the game continues. If only bots would remain, the room closes instead. If a player leaves after the game has ended, the room returns to the lobby with the remaining players.
+V0 does not calculate scores after the game ends.
 
-If it is the turn of a player who has been disconnected, while another player is connected, and that player has not reconnected within 60 seconds, a bot plays for them until they reconnect. The player keeps their seat and cards and plays again as soon as they reconnect.
+If a player leaves a room after its game has started and before the game ends, a bot takes that player's seat. The bot keeps the player's cards, placement, and place in the turn order, and the game continues. If only bots would remain, the room closes instead. If a player leaves after the game has ended, the room returns to the lobby with the remaining players.
+
+If every remaining active seat is a bot (for example, after the human finishes in solo practice), the server finishes the remaining bot turns immediately to determine the final placements. A disconnected human with a stand-in bot still counts as a human seat and keeps normal turn pacing so they can reconnect.
+
+If it is the turn of a player who has been disconnected, while another player is connected, and that player has not reconnected within 60 seconds, a bot plays for them until they reconnect. The player keeps their seat and cards and plays again as soon as they reconnect. Finished players never receive a turn and never trigger a stand-in.
 
 ## V0 rule settings
 

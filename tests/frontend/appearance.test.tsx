@@ -342,7 +342,7 @@ describe("Settings through the real app", () => {
     click("Play");
     const play = socket.sent.find((frame) => frame.type === "play")!;
     expect(play).toEqual({
-      version: 2,
+      version: 3,
       type: "play",
       command_id: expect.any(String),
       game_id: "game-1",
@@ -411,7 +411,7 @@ describe("Settings through the real app", () => {
 
     act(() =>
       recovered.receive({
-        version: 2,
+        version: 3,
         type: "game_completed",
         state: room(4, {
           ...game,
@@ -419,6 +419,7 @@ describe("Settings through the real app", () => {
           complete: true,
           turn: -1,
           winner: 1,
+          placements: [1, 2, 3, 0],
         }),
       }),
     );
@@ -426,7 +427,7 @@ describe("Settings through the real app", () => {
     choose("monochrome", "dark");
     act(() =>
       recovered.receive({
-        version: 2,
+        version: 3,
         type: "room_updated",
         state: room(5, null),
       }),
@@ -578,7 +579,7 @@ describe("Settings through the real app", () => {
       act(() => {
         socket.receive(result(mutation.command_id));
         socket.receive({
-          version: 2,
+          version: 3,
           type: "state_updated",
           state: room(4, {
             ...current,
@@ -761,6 +762,7 @@ const game: GameState = {
   pass_count: 0,
   complete: false,
   winner: -1,
+  placements: [],
 };
 const room = (room_revision: number, game: GameState | null): RoomState => ({
   room_code: "ABCDEF",
@@ -774,7 +776,7 @@ const room = (room_revision: number, game: GameState | null): RoomState => ({
 });
 function result(command_id: unknown, status = "accepted") {
   return {
-    version: 2,
+    version: 3,
     type: "command_result",
     command_id,
     status,
@@ -798,6 +800,6 @@ function connect(socket: Socket, state: RoomState) {
       game_id: state.game?.game_id ?? null,
       game_revision: state.game?.game_revision ?? null,
     });
-    socket.receive({ version: 2, type: "state_snapshot", state });
+    socket.receive({ version: 3, type: "state_snapshot", state });
   });
 }
