@@ -1,4 +1,5 @@
 import type { ClientSnapshot, GameClient, OutgoingCommand } from '../net/client'
+import { Version } from '../protocol/types'
 import type {
   Card,
   CommandResult,
@@ -74,7 +75,7 @@ export function createPreviewClient(
     reason: PlayRejectionReason | null = null,
   ): CommandResult {
     const context = {
-      version: 2 as const,
+      version: Version as typeof Version,
       type: 'command_result' as const,
       room_code: room.room_code,
       room_revision: room.room_revision,
@@ -106,7 +107,7 @@ export function createPreviewClient(
     type: 'state_snapshot' | 'state_updated',
   ) {
     emit({
-      version: 2,
+      version: Version,
       type,
       state: { ...room, room_revision: room.room_revision + 1, game: next },
     })
@@ -114,7 +115,7 @@ export function createPreviewClient(
 
   function setMembers(change: (member: Member, seat: number) => Member) {
     emit({
-      version: 2,
+      version: Version,
       type: 'room_updated',
       state: {
         ...room,
@@ -132,7 +133,7 @@ export function createPreviewClient(
       used.clear()
       rematches += 1
       emit({
-        version: 2,
+        version: Version,
         type: 'game_started',
         state: {
           ...room,
@@ -153,6 +154,7 @@ export function createPreviewClient(
             pass_count: 0,
             complete: false,
             winner: -1,
+            placements: [],
           },
         },
       })
@@ -296,8 +298,7 @@ const deck: readonly Card[] = ([1, 2, 3, 4] as const).flatMap((suit) =>
 )
 
 // What the server's next state would show after `seat` plays `cards` (null
-// for a pass). Turns skip passed seats until play is back at the last player,
-// who then leads a new trick.
+// for a pass). Play continues until three seats empty their hands.
 function apply(
   current: GameState,
   seat: number,
@@ -308,32 +309,79 @@ function apply(
     const played = new Set(cards.map(key))
     const counts = [...current.hand_counts] as [number, number, number, number]
     counts[seat] -= cards.length
-    const won = counts[seat] === 0
+    const placements = [...current.placements]
+    if (counts[seat] === 0) {
+      placements.push(seat)
+      if (placements.length === 3) {
+        placements.push(nextActiveSeat(seat, counts))
+        return {
+          ...next,
+          hand:
+            seat === current.seat
+              ? current.hand.filter((card) => !played.has(key(card)))
+              : current.hand,
+          hand_counts: counts,
+          turn: -1,
+          current_play: {
+            type: cards.length === 5 ? 4 : (cards.length as 1),
+            cards,
+          },
+          last_player: seat,
+          pass_count: 0,
+          complete: true,
+          winner: placements[0],
+          placements,
+        }
+      }
+    }
+    const responder = nextResponder(seat, seat, counts, current.passed)
+    const hand =
+      seat === current.seat
+        ? current.hand.filter((card) => !played.has(key(card)))
+        : current.hand
+    if (responder < 0) {
+      return {
+        ...next,
+        hand,
+        hand_counts: counts,
+        turn: counts[seat] > 0 ? seat : nextActiveSeat(seat, counts),
+        current_play: { type: 0, cards: [] },
+        last_player: seat,
+        passed: [false, false, false, false],
+        pass_count: 0,
+        placements,
+      }
+    }
     return {
       ...next,
-      hand:
-        seat === current.seat
-          ? current.hand.filter((card) => !played.has(key(card)))
-          : current.hand,
+      hand,
       hand_counts: counts,
-      turn: won ? -1 : nextActive(seat, current.passed),
+      turn: responder,
       current_play: {
         type: cards.length === 5 ? 4 : (cards.length as 1),
         cards,
       },
       last_player: seat,
       pass_count: 0,
-      complete: won,
-      winner: won ? seat : -1,
+      placements,
     }
   }
   const passed = [...current.passed] as [boolean, boolean, boolean, boolean]
   passed[seat] = true
-  const turn = nextActive(seat, passed)
-  if (turn === current.last_player) {
+  const responder = nextResponder(
+    seat,
+    current.last_player,
+    current.hand_counts,
+    passed,
+  )
+  if (responder < 0) {
+    const leader =
+      current.hand_counts[current.last_player] > 0
+        ? current.last_player
+        : nextActiveSeat(current.last_player, current.hand_counts)
     return {
       ...next,
-      turn,
+      turn: leader,
       current_play: { type: 0, cards: [] },
       passed: [false, false, false, false],
       pass_count: 0,
@@ -341,17 +389,40 @@ function apply(
   }
   return {
     ...next,
-    turn,
+    turn: responder,
     passed,
     pass_count: current.pass_count + 1,
   }
 }
 
-// The first seat after `seat` that has not passed this trick.
-function nextActive(seat: number, passed: readonly boolean[]): number {
-  let next = (seat + 1) % 4
-  while (passed[next]) next = (next + 1) % 4
-  return next
+function nextResponder(
+  seat: number,
+  lastPlayer: number,
+  counts: readonly number[],
+  passed: readonly boolean[],
+): number {
+  for (let offset = 1; offset <= 4; offset++) {
+    const candidate = (seat + offset) % 4
+    if (
+      candidate === lastPlayer ||
+      counts[candidate] === 0 ||
+      passed[candidate]
+    ) {
+      continue
+    }
+    return candidate
+  }
+  return -1
+}
+
+function nextActiveSeat(seat: number, counts: readonly number[]): number {
+  for (let offset = 1; offset <= 4; offset++) {
+    const candidate = (seat + offset) % 4
+    if (counts[candidate] > 0) {
+      return candidate
+    }
+  }
+  return -1
 }
 
 const key = (card: Card) => `${card.rank}-${card.suit}`

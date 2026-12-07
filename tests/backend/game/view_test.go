@@ -35,12 +35,28 @@ func playerViewFixture(t *testing.T) ([]game.State, [4][]cards.Card, [][]cards.C
 	progressed = apply(t, progressed, game.Action{Kind: game.Pass, Seat: 3})
 	reset := apply(t, progressed, game.Action{Kind: game.Pass, Seat: 0})
 	reset = apply(t, reset, game.Action{Kind: game.Pass, Seat: 1})
-	complete := apply(t, reset, game.Action{Kind: game.Play, Seat: 2, Cards: second})
+	firstFinished := apply(t, reset, game.Action{Kind: game.Play, Seat: 2, Cards: second})
+	for _, seat := range []int{3, 0, 1} {
+		firstFinished = apply(t, firstFinished, game.Action{Kind: game.Pass, Seat: seat})
+	}
+	firstFinished = apply(t, firstFinished, game.Action{Kind: game.Play, Seat: 2, Cards: third})
+	// Play seats 3 and 0 out one card at a time so seat 1 takes 4th.
+	complete := firstFinished
 	for _, seat := range []int{3, 0, 1} {
 		complete = apply(t, complete, game.Action{Kind: game.Pass, Seat: seat})
 	}
-	complete = apply(t, complete, game.Action{Kind: game.Play, Seat: 2, Cards: third})
-	return []game.State{opening, progressed, reset, complete}, hands, [][]cards.Card{first, second, third}
+	var extraPlayed []cards.Card
+	for !snapshot(t, complete).Complete {
+		cur := snapshot(t, complete)
+		if cur.Turn == 3 || (len(cur.Hands[3]) == 0 && cur.Turn == 0) {
+			c := cur.Hands[cur.Turn][0]
+			extraPlayed = append(extraPlayed, c)
+			complete = apply(t, complete, game.Action{Kind: game.Play, Seat: cur.Turn, Cards: []cards.Card{c}})
+		} else {
+			complete = apply(t, complete, game.Action{Kind: game.Pass, Seat: cur.Turn})
+		}
+	}
+	return []game.State{opening, progressed, reset, firstFinished, complete}, hands, [][]cards.Card{first, second, third, extraPlayed}
 }
 
 // sortedCards joins card groups and sorts the result ascending, the order of
@@ -106,6 +122,7 @@ func assertSerializedViewCards(t *testing.T, payload any, allowed []cards.Card) 
 func TestPlayerViewReachableStates(t *testing.T) {
 	states, hands, plays := playerViewFixture(t)
 	rules := combinations.Rules{AllowTriplets: true}
+	lastCard := plays[3][len(plays[3])-1]
 	cases := []struct {
 		name string
 		want game.PlayerView
@@ -113,7 +130,8 @@ func TestPlayerViewReachableStates(t *testing.T) {
 		{"opening", game.PlayerView{Rules: rules, HandCounts: [4]int{13, 13, 13, 13}, Turn: 2, LastPlayer: -1, Opening: true, Winner: -1}},
 		{"progressed", game.PlayerView{Played: sortedCards(plays[0]), Rules: rules, HandCounts: [4]int{13, 13, 8, 13}, Turn: 0, CurrentPlay: combinations.Combination{Type: combinations.FullHouse, Cards: plays[0]}, LastPlayer: 2, Passed: [4]bool{false, false, false, true}, PassCount: 1, Winner: -1}},
 		{"trick reset", game.PlayerView{Played: sortedCards(plays[0]), Rules: rules, HandCounts: [4]int{13, 13, 8, 13}, Turn: 2, LastPlayer: 2, Winner: -1}},
-		{"completed", game.PlayerView{Played: sortedCards(plays...), Rules: rules, HandCounts: [4]int{13, 13, 0, 13}, Turn: -1, CurrentPlay: combinations.Combination{Type: combinations.Triplet, Cards: plays[2]}, LastPlayer: 2, Complete: true, Winner: 2}},
+		{"first finished", game.PlayerView{Played: sortedCards(plays[0], plays[1], plays[2]), Rules: rules, HandCounts: [4]int{13, 13, 0, 13}, Turn: 3, CurrentPlay: combinations.Combination{Type: combinations.Triplet, Cards: plays[2]}, LastPlayer: 2, Winner: -1, Placements: []int{2}}},
+		{"completed", game.PlayerView{Played: sortedCards(plays...), Rules: rules, HandCounts: [4]int{0, 13, 0, 0}, Turn: -1, CurrentPlay: combinations.Combination{Type: combinations.Single, Cards: []cards.Card{lastCard}}, LastPlayer: 0, Complete: true, Winner: 2, Placements: []int{2, 3, 0, 1}}},
 	}
 	for phase, tc := range cases {
 		for seat := range 4 {
@@ -123,9 +141,12 @@ func TestPlayerViewReachableStates(t *testing.T) {
 				want.Hand = slices.Clone(hands[seat])
 				if seat == 2 && phase > 0 {
 					want.Hand = slices.Clone(hands[seat][5:])
-					if phase == 3 {
+					if phase >= 3 {
 						want.Hand = []cards.Card{}
 					}
+				}
+				if phase == 4 && (seat == 0 || seat == 3) {
+					want.Hand = []cards.Card{}
 				}
 				before := snapshot(t, states[phase])
 				got := playerView(t, states[phase], seat)

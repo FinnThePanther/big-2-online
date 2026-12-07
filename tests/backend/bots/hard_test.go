@@ -369,20 +369,25 @@ func TestHardSeesNothingOfUnplayedOpponentCards(t *testing.T) {
 			}
 			hardSeat := snapshot.Turn
 
-			// The highest unplayed card of the first two opponents, never the 3D that
-			// starts the game.
+			// The highest unplayed card of two opponents that still hold cards,
+			// never the 3D that starts the game.
 			var opponents, swapped []int
 			for seat := range 4 {
-				if seat != hardSeat {
-					opponents = append(opponents, seat)
+				if seat == hardSeat {
+					continue
 				}
-			}
-			for _, seat := range opponents[:2] {
 				hand := slices.DeleteFunc(slices.Clone(snapshot.Hands[seat]), func(c cards.Card) bool { return c == threeOfDiamonds })
 				if len(hand) == 0 {
-					t.Fatalf("seed %d, k=%d: seat %d has no card to swap", tc.seed, k, seat)
+					continue
 				}
+				opponents = append(opponents, seat)
 				swapped = append(swapped, slices.Index(deck, slices.MaxFunc(hand, cards.Compare)))
+				if len(opponents) == 2 {
+					break
+				}
+			}
+			if len(opponents) < 2 {
+				continue
 			}
 			altered := slices.Clone(deck)
 			altered[swapped[0]], altered[swapped[1]] = altered[swapped[1]], altered[swapped[0]]
@@ -413,5 +418,33 @@ func TestHardSeesNothingOfUnplayedOpponentCards(t *testing.T) {
 				t.Fatalf("seed %d, k=%d: Hard chose %s (%v) and %s (%v)", tc.seed, k, describe(chosenBefore), err1, describe(chosenAfter), err2)
 			}
 		}
+	}
+}
+
+func TestHardIgnoresFinishedOpponentsForDanger(t *testing.T) {
+	// Seat 1 already finished (0 cards), while seats 2 and 3 still hold 6 cards.
+	// Hard holds 4 singles including a 2; with no active opponent in danger it
+	// must hold back the 2 (pass) instead of treating count=0 as danger.
+	view := game.PlayerView{
+		Seat: 0,
+		Hand: []cards.Card{
+			{Rank: cards.Four, Suit: cards.Diamonds},
+			{Rank: cards.Six, Suit: cards.Clubs},
+			{Rank: cards.Eight, Suit: cards.Hearts},
+			{Rank: cards.Two, Suit: cards.Diamonds},
+		},
+		HandCounts:  [4]int{4, 0, 6, 6},
+		Turn:        0,
+		CurrentPlay: combinations.Combination{Type: combinations.Single, Cards: []cards.Card{{Rank: cards.Ace, Suit: cards.Spades}}},
+		LastPlayer:  3,
+		Winner:      -1,
+		Placements:  []int{1},
+	}
+	got, err := bots.Hard{}.Choose(view, nil)
+	if err != nil {
+		t.Fatalf("Hard.Choose: %v", err)
+	}
+	if got.Kind != game.Pass {
+		t.Fatalf("Hard chose %s with finished opponent at 0 cards; want pass (not danger)", describe(got))
 	}
 }

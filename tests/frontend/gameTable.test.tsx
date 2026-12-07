@@ -46,6 +46,7 @@ const game: GameState = {
   pass_count: 1,
   complete: false,
   winner: -1,
+  placements: [],
 };
 
 // Stands in for the network only. The snapshot room follows state events, as
@@ -299,7 +300,7 @@ describe("GameTable", () => {
       expect(button("Playing\u2026").disabled).toBe(true);
 
       emit({
-        version: 2,
+        version: 3,
         type: "command_result",
         command_id: "cmd-1",
         status: "rejected",
@@ -388,6 +389,7 @@ describe("GameTable rematch", () => {
     turn: -1,
     complete: true,
     winner: 3,
+    placements: [3, 0, 2, 1],
     hand_counts: [12, 3, 7, 0],
   };
   const withReady = (ready: readonly boolean[]): Member[] =>
@@ -417,7 +419,7 @@ describe("GameTable rematch", () => {
       nextMembers: Member[],
     ) => {
       fake.emit({
-        version: 2,
+        version: 3,
         type,
         state: {
           room_code: "ABCDEF",
@@ -467,7 +469,7 @@ describe("GameTable rematch", () => {
 
     // Acceptance alone is not readiness: the game revision never moves.
     emit({
-      version: 2,
+      version: 3,
       type: "command_result",
       command_id: "cmd-1",
       status: "accepted",
@@ -528,7 +530,7 @@ describe("GameTable rematch", () => {
     expect(button("Waiting\u2026").disabled).toBe(true);
 
     emit({
-      version: 2,
+      version: 3,
       type: "command_result",
       command_id: "cmd-1",
       status: "rejected",
@@ -605,7 +607,7 @@ describe("GameTable rematch", () => {
 
       // A refusal ends the wait: the host can try again, with the usual wording.
       emit({
-        version: 2,
+        version: 3,
         type: "command_result",
         command_id: "cmd-1",
         status: "rejected",
@@ -823,7 +825,15 @@ describe("GameTable rematch", () => {
       const next = { ...game, game_id: "22222222-2222-4222-8222-222222222222" };
       table.show({ game: next });
       expect(picker()).toBeNull();
-      table.show({ game: { ...next, turn: -1, complete: true, winner: 3 } });
+      table.show({
+        game: {
+          ...next,
+          turn: -1,
+          complete: true,
+          winner: 3,
+          placements: [3, 0, 1, 2],
+        },
+      });
 
       expect(pressed()).toEqual(["Easy"]);
     });
@@ -845,7 +855,7 @@ describe("GameTable rematch", () => {
       nextMembers: Member[],
     ) => {
       fake.emit({
-        version: 2,
+        version: 3,
         type,
         state: {
           room_code: "ABCDEF",
@@ -909,5 +919,58 @@ describe("GameTable rematch", () => {
     view.rerender(<GameTable {...props} connected />);
 
     expect(button("Rematch").disabled).toBe(false);
+  });
+
+  it("shows placement badges mid-game and a waiting control when the local player finishes early", () => {
+    const midGame: GameState = {
+      ...game,
+      seat: 1,
+      hand: [],
+      hand_counts: [0, 0, 4, 5],
+      turn: 2,
+      placements: [0, 1],
+      complete: false,
+      winner: -1,
+    };
+    const fake = fakeClient(midGame);
+    render(
+      <GameTable
+        game={midGame}
+        members={members}
+        client={fake.client}
+        connected
+      />,
+    );
+
+    expect(screen.getByRole("group", { name: "Ann, 1st" })).toBeTruthy();
+    expect(button("Finished 2nd, waiting").disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pass" })).toBeNull();
+  });
+
+  it("renders a prominent final rankings list in order when the game completes", () => {
+    const finished: GameState = {
+      ...done,
+      hand_counts: [0, 4, 0, 0],
+      placements: [3, 0, 2, 1],
+    };
+    const fake = fakeClient(finished);
+    render(
+      <GameTable
+        game={finished}
+        members={unready}
+        client={fake.client}
+        connected
+      />,
+    );
+
+    const list = screen.getByRole("list", { name: "Final rankings" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "1stDee",
+      "2ndAnn",
+      "3rdCy",
+      "4thYou4 left",
+    ]);
   });
 });

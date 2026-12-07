@@ -229,7 +229,7 @@ describe("connecting and authenticating", () => {
     expect(h.client.getSnapshot().status).toBe("authenticating");
     expect(h.socket().sent).toHaveLength(1);
     expect(h.sentFrame(0)).toEqual({
-      version: 2,
+      version: 3,
       type: "authenticate",
       command_id: expect.stringMatching(UuidPattern),
       session_token: Token,
@@ -300,7 +300,7 @@ describe("sending commands", () => {
     expect(h.socket().sent).toHaveLength(1); // authenticate only
   });
 
-  it("sends a flat version-2 frame with a fresh id and returns that id when ready", () => {
+  it("sends a flat version-3 frame with a fresh id and returns that id when ready", () => {
     const h = setup();
     h.ready();
 
@@ -313,11 +313,11 @@ describe("sending commands", () => {
     expect(first).not.toBe(h.authId());
     expect(h.socket().sent).toHaveLength(3);
     expect(h.sentFrame(1)).toEqual({
-      version: 2,
+      version: 3,
       command_id: first,
       ...setReady,
     });
-    expect(h.sentFrame(2)).toEqual({ version: 2, command_id: second, ...play });
+    expect(h.sentFrame(2)).toEqual({ version: 3, command_id: second, ...play });
   });
 });
 
@@ -339,7 +339,7 @@ describe("incoming frame checks", () => {
     ["a stringly version", JSON.stringify({ ...valid, version: "2", marker })],
     [
       "an unknown type",
-      JSON.stringify({ version: 2, type: "session_created", marker }),
+      JSON.stringify({ version: 3, type: "session_created", marker }),
     ],
     [
       "a command result with an unknown status",
@@ -563,7 +563,7 @@ describe("automatic reconnect", () => {
     expect(h.client.getSnapshot().status).toBe("reconnecting");
     expect(next.sent).toHaveLength(1);
     expect(JSON.parse(next.sent[0])).toEqual({
-      version: 2,
+      version: 3,
       type: "authenticate",
       command_id: expect.stringMatching(UuidPattern),
       session_token: Token,
@@ -838,7 +838,7 @@ describe("automatic reconnect", () => {
 
       expect(h.socket().sent).toHaveLength(2);
       expect(h.sentFrame(1)).toEqual({
-        version: 2,
+        version: 3,
         type: "sync_state",
         command_id: expect.stringMatching(UuidPattern),
       });
@@ -888,7 +888,7 @@ describe("automatic reconnect", () => {
 
     expect(h.socket().sent).toHaveLength(2);
     expect(h.sentFrame(1)).toEqual({
-      version: 2,
+      version: 3,
       type: "heartbeat",
       payload,
     });

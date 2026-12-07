@@ -51,6 +51,7 @@ function makeGame(overrides: Partial<GameState> = {}): GameState {
     pass_count: 0,
     complete: false,
     winner: -1,
+    placements: [],
     ...overrides,
   };
 }
@@ -62,7 +63,7 @@ function accepted(
   gameRevision: number | null,
 ): CommandResult {
   return {
-    version: 2,
+    version: 3,
     type: "command_result",
     command_id: commandId,
     status: "accepted",

@@ -143,7 +143,7 @@ func register(t *testing.T, server *httptest.Server, path, body string) map[stri
 }
 
 func registrationBody(kind, extra string) string {
-	return `{"version":2,"type":"` + kind + `","command_id":"` + commandID + `"` + extra + `}`
+	return `{"version":3,"type":"` + kind + `","command_id":"` + commandID + `"` + extra + `}`
 }
 
 func closeCleanly(c *websocket.Conn) {
@@ -210,16 +210,13 @@ func TestObservabilityTracesAGameByRoomCodeWithoutPrivateData(t *testing.T) {
 		p.states[i], _ = event(t, p.clients[i], "room_updated")
 	}
 
+	allPlays := slices.Clone(plays)
 	for n, play := range plays {
 		encoded, err := json.Marshal(play)
 		must(t, err)
 		p.public = slices.Clone(play)
 		p.hands[0] = p.hands[0][len(play):]
-		kind := "state_updated"
-		if n == len(plays)-1 {
-			kind = "game_completed"
-		}
-		p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), kind)
+		p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), "state_updated")
 		if n == len(plays)-1 {
 			break
 		}
@@ -230,6 +227,8 @@ func TestObservabilityTracesAGameByRoomCodeWithoutPrivateData(t *testing.T) {
 			p.mutate(t, actor, "pass", gameFields(p.states[actor], ""), "state_updated")
 		}
 	}
+	allPlays = append(allPlays, playOutRemainingSeats(t, p)...)
+	finalRev := p.states[0].Game.GameRevision
 
 	// Connections: 4 initial + anonymous + reconnect + replacement.
 	for _, c := range p.clients {
@@ -241,10 +240,10 @@ func TestObservabilityTracesAGameByRoomCodeWithoutPrivateData(t *testing.T) {
 	})
 
 	trace := where(records, func(r record) bool { return r["room_code"] == code })
-	checkGameTrace(t, trace, sessions, plays)
+	checkGameTrace(t, trace, sessions, allPlays, finalRev)
 	checkConnections(t, records, trace, sessions)
 	checkRejections(t, records, trace, sessions)
-	checkNoPrivateData(t, sink.String(), records, sessions, names, bogusToken, plays)
+	checkNoPrivateData(t, sink.String(), records, sessions, names, bogusToken, allPlays)
 
 	// The unknown-room registration is the only registration failure.
 	failed := where(records, func(r record) bool { return r.msg() == "registration rejected" })
@@ -256,7 +255,7 @@ func TestObservabilityTracesAGameByRoomCodeWithoutPrivateData(t *testing.T) {
 
 // AC9: the room's lines read as a story, and AC1 fields hold on the lines the
 // story is made of.
-func checkGameTrace(t *testing.T, trace []record, sessions []rooms.Session, plays [][]protocol.Card) {
+func checkGameTrace(t *testing.T, trace []record, sessions []rooms.Session, plays [][]protocol.Card, finalRev int64) {
 	t.Helper()
 	isPlayOrPass := func(r record) bool {
 		return r.msg() == "command accepted" && (r["command"] == "play" || r["command"] == "pass")
@@ -289,7 +288,7 @@ func checkGameTrace(t *testing.T, trace []record, sessions []rooms.Session, play
 		}
 		rest = append(rest, name)
 	}
-	want := append(slices.Repeat([]string{"command accepted"}, 9), "game completed")
+	want := append(slices.Repeat([]string{"command accepted"}, int(finalRev-1)), "game completed")
 	if midGame != 2 || !slices.Equal(rest, want) {
 		t.Fatalf("after game started: %d mid-game connections and %v, want 2 and %v", midGame, rest, want)
 	}
@@ -309,7 +308,7 @@ func checkGameTrace(t *testing.T, trace []record, sessions []rooms.Session, play
 		t.Fatalf("game started: %v", started)
 	}
 	if completed["level"] != "INFO" || completed.str(t, "game_id") != gameID ||
-		completed.str(t, "winner") != sessions[0].Identity.PlayerID || completed.num(t, "game_revision") != 10 {
+		completed.str(t, "winner") != sessions[0].Identity.PlayerID || completed.num(t, "game_revision") != finalRev {
 		t.Fatalf("game completed: %v", completed)
 	}
 
@@ -447,7 +446,7 @@ func checkConnections(t *testing.T, all, trace []record, sessions []rooms.Sessio
 
 	// Commands carry the conn_id of the socket that sent them (AC3).
 	for _, r := range trace {
-		if r.msg() == "command accepted" && r["command"] == "play" && r.num(t, "conn_id") != replacement.num(t, "conn_id") {
+		if r.msg() == "command accepted" && r["command"] == "play" && r.str(t, "player_id") == sessions[0].Identity.PlayerID && r.num(t, "conn_id") != replacement.num(t, "conn_id") {
 			t.Fatalf("play from player 0 logged on another connection: %v", r)
 		}
 	}

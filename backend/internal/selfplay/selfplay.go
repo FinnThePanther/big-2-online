@@ -13,7 +13,7 @@ import (
 	"big2online/backend/internal/game"
 )
 
-// maxActions bounds one game: at most 49 plays, each followed by at most 3 passes.
+// maxActions bounds one game: at most 51 plays across 4 seats, with at most 200 total actions.
 const maxActions = 208
 
 // ErrTooManyActions reports that a game exceeded maxActions without finishing.
@@ -21,9 +21,10 @@ var ErrTooManyActions = errors.New("game exceeded 208 actions")
 
 // Game records one finished game.
 type Game struct {
-	Seed    uint64
-	Winner  int
-	Actions []game.Action // every accepted action, in order
+	Seed       uint64
+	Winner     int
+	Placements [4]int
+	Actions    []game.Action // every accepted action, in order
 }
 
 // Result holds every game of one run and the wins per seat.
@@ -88,7 +89,9 @@ func play(seed uint64, rules combinations.Rules, seats [4]bots.Bot) (Game, error
 			return Game{}, fmt.Errorf("snapshot game seed %d: %w", seed, err)
 		}
 		if snapshot.Complete {
-			return Game{Seed: seed, Winner: snapshot.Winner, Actions: actions}, nil
+			var placements [4]int
+			copy(placements[:], snapshot.Placements)
+			return Game{Seed: seed, Winner: snapshot.Winner, Placements: placements, Actions: actions}, nil
 		}
 		turn := snapshot.Turn
 		if len(actions) == maxActions {

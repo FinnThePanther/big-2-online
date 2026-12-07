@@ -106,7 +106,7 @@ describe("register request", () => {
         "application/json",
       );
       expect(calls[0].body).toEqual({
-        version: 2,
+        version: 3,
         type: input.type,
         command_id: expect.stringMatching(UuidPattern),
         ...fields,

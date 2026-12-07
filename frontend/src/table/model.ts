@@ -8,6 +8,7 @@ export interface OpponentSeat {
   position: SeatPosition
   name: string
   count: number
+  placement: number | null
   active: boolean
   passed: boolean
   // Always false for a bot: bots have no connection to lose.
@@ -20,12 +21,38 @@ export interface OpponentSeat {
   ready: boolean
 }
 
+export interface StandingRow {
+  seat: number
+  place: number
+  name: string
+  self: boolean
+  cardsLeft: number
+}
+
 export interface TableModel {
   opponents: readonly OpponentSeat[]
-  self: { active: boolean; passed: boolean; ready: boolean }
+  self: {
+    active: boolean
+    passed: boolean
+    ready: boolean
+    placement: number | null
+  }
+  // Ordered 1st–4th standings once the game is complete; empty during play.
+  standings: readonly StandingRow[]
   // "You win" / "{Name} wins" once the game is complete.
   result: string | null
   caption: string
+}
+
+const ordinals = ['1st', '2nd', '3rd', '4th'] as const
+
+export function placementLabel(place: number): string {
+  return ordinals[place - 1] ?? `${place}th`
+}
+
+function placementOf(game: GameState, seat: number): number | null {
+  const index = game.placements.indexOf(seat)
+  return index >= 0 ? index + 1 : null
 }
 
 // Play runs clockwise: the next seat in turn order sits on the left, then
@@ -41,26 +68,42 @@ export function tableModel(
 ): TableModel {
   const opponents = positions.map((position, index): OpponentSeat => {
     const seat = (game.seat + index + 1) % 4
+    const placement = placementOf(game, seat)
     return {
       seat,
       position,
       name: members[seat].display_name,
       count: game.hand_counts[seat],
+      placement,
       active: game.turn === seat,
-      passed: game.passed[seat],
+      passed: placement === null && game.passed[seat],
       offline: members[seat].kind === 'human' && !members[seat].connected,
       bot: members[seat].kind === 'bot' ? members[seat].difficulty : null,
       standIn: members[seat].kind === 'human' && members[seat].stand_in,
       ready: isReady(game, members, seat),
     }
   })
+  const selfPlacement = placementOf(game, game.seat)
+  const standings: StandingRow[] = game.complete
+    ? game.placements
+        .filter((seat) => members[seat] !== undefined)
+        .map((seat, index) => ({
+          seat,
+          place: index + 1,
+          name: seat === game.seat ? 'You' : members[seat].display_name,
+          self: seat === game.seat,
+          cardsLeft: game.hand_counts[seat],
+        }))
+    : []
   return {
     opponents,
     self: {
       active: game.turn === game.seat,
-      passed: game.passed[game.seat],
+      passed: selfPlacement === null && game.passed[game.seat],
       ready: isReady(game, members, game.seat),
+      placement: selfPlacement,
     },
+    standings,
     result: result(game, members),
     caption: caption(game, members, rematchPending),
   }
@@ -141,10 +184,15 @@ function rematchCaption(
 
 // The accessible name of a seat; the visible text repeats it.
 export function seatLabel(seat: OpponentSeat): string {
-  const parts = [
-    seat.name,
-    `${seat.count} ${seat.count === 1 ? 'card' : 'cards'}`,
-  ]
+  const parts = [seat.name]
+  if (seat.placement !== null) {
+    parts.push(placementLabel(seat.placement))
+    if (seat.count > 0) {
+      parts.push(`${seat.count} ${seat.count === 1 ? 'card' : 'cards'}`)
+    }
+  } else {
+    parts.push(`${seat.count} ${seat.count === 1 ? 'card' : 'cards'}`)
+  }
   if (seat.bot !== null) parts.push(`${difficultyLabels[seat.bot]} bot`)
   if (seat.active) parts.push('their turn')
   if (seat.passed) parts.push('passed')

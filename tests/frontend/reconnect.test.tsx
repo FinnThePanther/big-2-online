@@ -61,6 +61,7 @@ const game: GameState = {
   pass_count: 0,
   complete: false,
   winner: -1,
+  placements: [],
 };
 const room = (started: boolean): RoomState => ({
   room_code: "ABCDEF",
@@ -246,7 +247,7 @@ describe("lobby while reconnecting", () => {
     expect(disabled()).toEqual([true, true, true, true]);
 
     view.emit({
-      version: 2,
+      version: 3,
       type: "command_result",
       command_id: "cmd-1",
       status: "accepted",

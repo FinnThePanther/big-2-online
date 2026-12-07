@@ -187,24 +187,32 @@ func TestExecuteGameChecksAndRevisionTransactions(t *testing.T) {
 	if got := view(t, m).Game; got.Turn != 1 || got.Opening || len(got.Hands[0]) != 12 || !slices.Equal(got.CurrentPlay.Cards, opening.Cards) {
 		t.Fatal("play payload or authenticated seat was not applied by the game engine")
 	}
-	// Host wins by leading one diamond at a time; others pass. This exercises
-	// resets and completion through the new transaction seam, not a rule matrix.
-	for rankIndex := 0; rankIndex < len(ranks); rankIndex++ {
-		if rankIndex > 0 {
-			executeChanged(t, m, claims[0], command(rooms.Play, cards.Card{Rank: ranks[rankIndex], Suit: cards.Diamonds}), sessions, true, 1)
-		}
-		if rankIndex == len(ranks)-1 {
-			break
-		}
-		for seat := 1; seat < 4; seat++ {
-			executeChanged(t, m, claims[seat], command(rooms.Pass), sessions, true, 1)
-		}
-		if got := view(t, m).Game; got.Turn != 0 || got.PassCount != 0 || got.Passed != ([4]bool{}) || got.CurrentPlay.Type != combinations.Invalid {
-			t.Fatal("third pass did not atomically reset the trick")
+	// Seats 0, 1, 2 play out their suits one card at a time while remaining
+	// active seats pass. This exercises resets, placements, and completion.
+	suits := []cards.Suit{cards.Diamonds, cards.Clubs, cards.Hearts}
+	for seat, suit := range suits {
+		for rankIndex, rank := range ranks {
+			if !(seat == 0 && rankIndex == 0) {
+				executeChanged(t, m, claims[seat], command(rooms.Play, cards.Card{Rank: rank, Suit: suit}), sessions, true, 1)
+			}
+			if seat == 2 && rankIndex == len(ranks)-1 {
+				break
+			}
+			for other := seat + 1; other < 4; other++ {
+				executeChanged(t, m, claims[other], command(rooms.Pass), sessions, true, 1)
+			}
+			wantLead := seat
+			if rankIndex == len(ranks)-1 {
+				wantLead = seat + 1
+			}
+			if got := view(t, m).Game; got.Turn != wantLead || got.PassCount != 0 || got.Passed != ([4]bool{}) || got.CurrentPlay.Type != combinations.Invalid {
+				t.Fatalf("seat %d rank %d pass did not atomically reset the trick to seat %d: %+v", seat, rank, wantLead, got)
+			}
 		}
 	}
-	if got := view(t, m); !got.Game.Complete || got.Game.Winner != 0 || got.GameRevision != 50 {
-		t.Fatalf("winning transaction = %+v, want completed seat 0 at game revision 50", got)
+	// Seat 0: 13*(1+3)=52 actions; Seat 1: 13*(1+2)=39; Seat 2: 12*(1+1)+1=25. Total 116 actions -> rev 117.
+	if got := view(t, m); !got.Game.Complete || got.Game.Winner != 0 || !slices.Equal(got.Game.Placements, []int{0, 1, 2, 3}) || got.GameRevision != 117 {
+		t.Fatalf("winning transaction = %+v, want completed placements [0 1 2 3] at game revision 117", got)
 	}
 	for _, kind := range []rooms.CommandKind{rooms.Play, rooms.Pass} {
 		executeRejected(t, m, claims[1], rooms.Command{Kind: kind, GameID: "wrong"}, sessions, rooms.ErrGameMismatch)
@@ -379,20 +387,23 @@ func startGame(t *testing.T, m *rooms.Manager, sessions []rooms.Session, claims 
 	return executeChanged(t, m, claims[0], rooms.Command{Kind: rooms.StartGame, ExpectedRoomRevision: view(t, m).RoomRevision}, sessions, true, 1)
 }
 
-// playToCompletion has seat 0 win by leading one diamond at a time while the
-// others pass, the same sequence as TestExecuteGameChecksAndRevisionTransactions.
+// playToCompletion has seats 0, 1, and 2 empty their hands in order while
+// remaining active seats pass.
 func playToCompletion(t *testing.T, m *rooms.Manager, sessions []rooms.Session, claims []rooms.Connection, gameID string) {
 	t.Helper()
 	command := func(kind rooms.CommandKind, selected ...cards.Card) rooms.Command {
 		return rooms.Command{Kind: kind, GameID: gameID, ExpectedGameRevision: view(t, m).GameRevision, Cards: selected}
 	}
-	for rankIndex, rank := range ranks {
-		executeChanged(t, m, claims[0], command(rooms.Play, cards.Card{Rank: rank, Suit: cards.Diamonds}), sessions, true, 1)
-		if rankIndex == len(ranks)-1 {
-			break
-		}
-		for seat := 1; seat < 4; seat++ {
-			executeChanged(t, m, claims[seat], command(rooms.Pass), sessions, true, 1)
+	suits := []cards.Suit{cards.Diamonds, cards.Clubs, cards.Hearts}
+	for seat, suit := range suits {
+		for rankIndex, rank := range ranks {
+			executeChanged(t, m, claims[seat], command(rooms.Play, cards.Card{Rank: rank, Suit: suit}), sessions, true, 1)
+			if seat == 2 && rankIndex == len(ranks)-1 {
+				break
+			}
+			for other := seat + 1; other < 4; other++ {
+				executeChanged(t, m, claims[other], command(rooms.Pass), sessions, true, 1)
+			}
 		}
 	}
 	if !view(t, m).Game.Complete {
@@ -621,22 +632,28 @@ func TestExecuteReturnToLobbyKeepsTheTableAndClearsHumanReadiness(t *testing.T) 
 			m, hostClaim := tb.m, tb.claims[tb.sessions[0].Identity.PlayerID]
 			gameID := view(t, m).GameID
 
-			// Seat 0 leads each diamond and everyone else passes, as in
-			// playToCompletion; bots pass through ExecuteBot.
-			for rankIndex, rank := range ranks {
-				_, err := m.Execute(hostClaim, rooms.Command{Kind: rooms.Play, GameID: gameID, ExpectedGameRevision: view(t, m).GameRevision, Cards: []cards.Card{{Rank: rank, Suit: cards.Diamonds}}})
-				must(t, err)
-				if rankIndex == len(ranks)-1 {
-					break
+			// Seats 0, 1, and 2 empty their suits while remaining active members pass;
+			// bots act through ExecuteBot.
+			act := func(member rooms.Member, cmd rooms.Command) {
+				var err error
+				if member.Kind == rooms.BotMember {
+					_, err = m.ExecuteBot(code, member.ID, cmd)
+				} else {
+					_, err = m.Execute(tb.claims[member.ID], cmd)
 				}
-				for _, member := range view(t, m).Members[1:] {
-					pass := rooms.Command{Kind: rooms.Pass, GameID: gameID, ExpectedGameRevision: view(t, m).GameRevision}
-					if member.Kind == rooms.BotMember {
-						_, err = m.ExecuteBot(code, member.ID, pass)
-					} else {
-						_, err = m.Execute(tb.claims[member.ID], pass)
+				must(t, err)
+			}
+			suits := []cards.Suit{cards.Diamonds, cards.Clubs, cards.Hearts}
+			for seat, suit := range suits {
+				for rankIndex, rank := range ranks {
+					members := view(t, m).Members
+					act(members[seat], rooms.Command{Kind: rooms.Play, GameID: gameID, ExpectedGameRevision: view(t, m).GameRevision, Cards: []cards.Card{{Rank: rank, Suit: suit}}})
+					if seat == 2 && rankIndex == len(ranks)-1 {
+						break
 					}
-					must(t, err)
+					for _, member := range members[seat+1:] {
+						act(member, rooms.Command{Kind: rooms.Pass, GameID: gameID, ExpectedGameRevision: view(t, m).GameRevision})
+					}
 				}
 			}
 			// The guest, if any, asks for a rematch and goes offline. The host
@@ -752,25 +769,31 @@ func (tb *botTable) start(t *testing.T) string {
 	return view(t, tb.m).GameID
 }
 
-// finish has seat 0 win by leading one diamond at a time while every other
-// member passes.
+// finish has seats 0, 1, and 2 empty their hands in order while every other
+// remaining active member passes.
 func (tb *botTable) finish(t *testing.T) {
 	t.Helper()
 	gameID := view(t, tb.m).GameID
-	for rankIndex, rank := range ranks {
-		_, err := tb.m.Execute(tb.host, rooms.Command{Kind: rooms.Play, GameID: gameID, ExpectedGameRevision: view(t, tb.m).GameRevision, Cards: []cards.Card{{Rank: rank, Suit: cards.Diamonds}}})
-		must(t, err)
-		if rankIndex == len(ranks)-1 {
-			break
+	act := func(member rooms.Member, cmd rooms.Command) {
+		var err error
+		if member.Kind == rooms.BotMember {
+			_, err = tb.m.ExecuteBot(code, member.ID, cmd)
+		} else {
+			_, err = tb.m.Execute(tb.claims[member.ID], cmd)
 		}
-		for _, member := range view(t, tb.m).Members[1:] {
-			pass := rooms.Command{Kind: rooms.Pass, GameID: gameID, ExpectedGameRevision: view(t, tb.m).GameRevision}
-			if member.Kind == rooms.BotMember {
-				_, err = tb.m.ExecuteBot(code, member.ID, pass)
-			} else {
-				_, err = tb.m.Execute(tb.claims[member.ID], pass)
+		must(t, err)
+	}
+	suits := []cards.Suit{cards.Diamonds, cards.Clubs, cards.Hearts}
+	for seat, suit := range suits {
+		for rankIndex, rank := range ranks {
+			members := view(t, tb.m).Members
+			act(members[seat], rooms.Command{Kind: rooms.Play, GameID: gameID, ExpectedGameRevision: view(t, tb.m).GameRevision, Cards: []cards.Card{{Rank: rank, Suit: suit}}})
+			if seat == 2 && rankIndex == len(ranks)-1 {
+				break
 			}
-			must(t, err)
+			for _, member := range members[seat+1:] {
+				act(member, rooms.Command{Kind: rooms.Pass, GameID: gameID, ExpectedGameRevision: view(t, tb.m).GameRevision})
+			}
 		}
 	}
 	if !view(t, tb.m).Game.Complete {

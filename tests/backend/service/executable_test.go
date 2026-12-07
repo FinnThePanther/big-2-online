@@ -205,7 +205,7 @@ func assertExecutableRejectsMissingSession(t *testing.T, conn *websocket.Conn) {
 	if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"version":2,"type":"authenticate","command_id":"a7b046be-0726-4c76-a4d1-6f8658901870"}`)); err != nil {
+	if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"version":3,"type":"authenticate","command_id":"a7b046be-0726-4c76-a4d1-6f8658901870"}`)); err != nil {
 		t.Fatal(err)
 	}
 	var result struct {

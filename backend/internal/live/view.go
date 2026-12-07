@@ -38,6 +38,7 @@ func stateEvent(kind string, view rooms.PlayerView) protocol.StateEvent {
 			Hand: wireCards(g.Hand), HandCounts: g.HandCounts, Rules: protocol.Rules{AllowTriplets: g.Rules.AllowTriplets},
 			Turn: g.Turn, CurrentPlay: protocol.Combination{Type: g.CurrentPlay.Type, Cards: wireCards(g.CurrentPlay.Cards)},
 			LastPlayer: g.LastPlayer, Opening: g.Opening, Passed: g.Passed, PassCount: g.PassCount, Complete: g.Complete, Winner: g.Winner,
+			Placements: protocol.List[int](g.Placements),
 		}
 	}
 	return protocol.StateEvent{Envelope: protocol.Envelope{Version: protocol.Version, Type: kind}, State: state}

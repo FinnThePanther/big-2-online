@@ -108,7 +108,7 @@ func TestInvalidAuthenticationCannotDiscloseOrDisplaceMembership(t *testing.T) {
 		{name: "nonstring", fields: `,"session_token":7`},
 		{name: "malformed", fields: `,"session_token":"credential-private-sentinel"`},
 		{name: "unknown", fields: `,"session_token":"` + unknown + `"`},
-		{name: "credential takes precedence over missing id", fields: `{"version":2,"type":"authenticate"}`, uncorrelated: true},
+		{name: "credential takes precedence over missing id", fields: `{"version":3,"type":"authenticate"}`, uncorrelated: true},
 		{name: "revoked", revoke: true},
 		{name: "expired room", expire: true},
 		{name: "restart", restart: true},
@@ -159,10 +159,10 @@ func TestPreauthenticationDenialAndOpeningDeadline(t *testing.T) {
 				correlation = nil
 			} else if kind == "missing command id" {
 				correlation = nil
-				send(t, c, `{"version":2,"type":"sync_state"}`)
+				send(t, c, `{"version":3,"type":"sync_state"}`)
 			} else if kind == "heartbeat" {
 				correlation = nil
-				send(t, c, `{"version":2,"type":"heartbeat","payload":"1"}`)
+				send(t, c, `{"version":3,"type":"heartbeat","payload":"1"}`)
 			} else if kind == "unsupported version" {
 				send(t, c, `{"version":1,"type":"sync_state","command_id":"`+commandID+`"}`)
 			} else {

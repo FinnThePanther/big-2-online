@@ -24,7 +24,7 @@ var mutationIDs atomic.Uint64
 func intent(kind, fields string) (string, *string) {
 	n := mutationIDs.Add(1)
 	id := fmt.Sprintf("%08x-0000-4000-8000-%012x", n, n)
-	return `{"version":2,"type":"` + kind + `","command_id":"` + id + `"` + fields + `}`, &id
+	return `{"version":3,"type":"` + kind + `","command_id":"` + id + `"` + fields + `}`, &id
 }
 
 func roomFields(revision int64, extra string) string {
@@ -299,6 +299,45 @@ func winningDeck() ([]cards.Card, [4][]protocol.Card, [][]protocol.Card) {
 	return deck, hands, plays
 }
 
+// playOutRemainingSeats finishes seats 1 and 2 one card at a time after seat 0
+// empties its hand, returning every card group played by seats 1 and 2.
+func playOutRemainingSeats(t *testing.T, p *commandPeers) [][]protocol.Card {
+	t.Helper()
+	var extra [][]protocol.Card
+	// Seats 1, 2, and 3 pass seat 0's finishing play so seat 1 leads the new trick.
+	for actor := 1; actor <= 3; actor++ {
+		if actor == 3 {
+			p.public = nil
+		}
+		p.mutate(t, actor, "pass", gameFields(p.states[actor], ""), "state_updated")
+	}
+	for seat := 1; seat <= 2; seat++ {
+		for len(p.hands[seat]) > 0 {
+			play := []protocol.Card{p.hands[seat][0]}
+			encoded, err := json.Marshal(play)
+			must(t, err)
+			p.public = slices.Clone(play)
+			p.hands[seat] = p.hands[seat][1:]
+			extra = append(extra, play)
+			kind := "state_updated"
+			if seat == 2 && len(p.hands[seat]) == 0 {
+				kind = "game_completed"
+			}
+			p.mutate(t, seat, "play", gameFields(p.states[seat], `,"cards":`+string(encoded)), kind)
+			if kind == "game_completed" {
+				return extra
+			}
+			for other := seat + 1; other <= 3; other++ {
+				if other == 3 {
+					p.public = nil
+				}
+				p.mutate(t, other, "pass", gameFields(p.states[other], ""), "state_updated")
+			}
+		}
+	}
+	return extra
+}
+
 func readySessions(t *testing.T, m *rooms.Manager, count int) []rooms.Session {
 	t.Helper()
 	host, err := m.CreateSession("Host")
@@ -365,11 +404,7 @@ func TestGameMutationsResetCompleteAndRecoverWithoutPrivateLeaks(t *testing.T) {
 		must(t, err)
 		p.public = slices.Clone(play)
 		p.hands[0] = p.hands[0][len(play):]
-		kind := "state_updated"
-		if n == 2 {
-			kind = "game_completed"
-		}
-		playRaw, playID, playResult := p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), kind)
+		playRaw, playID, playResult := p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), "state_updated")
 		if n == 0 {
 			firstPlayRaw, firstPlayID, firstPlayResult = playRaw, playID, playResult
 			replayWire(t, p, 0, playRaw, playID, playResult)
@@ -420,12 +455,20 @@ func TestGameMutationsResetCompleteAndRecoverWithoutPrivateLeaks(t *testing.T) {
 	}
 	for _, state := range p.states {
 		g := state.Game
-		if !g.Complete || g.Winner != 0 || g.Turn != -1 || g.GameRevision != 10 || g.HandCounts != [4]int{0, 13, 13, 13} || g.CurrentPlay.Type != combinations.Triplet {
+		if g.Complete || g.Winner != -1 || g.Turn != 1 || !slices.Equal(g.Placements, []int{0}) || g.HandCounts != [4]int{0, 13, 13, 13} || g.CurrentPlay.Type != combinations.Triplet {
+			t.Fatalf("first finisher state = %+v, want seat 0 placed 1st and game continuing", g)
+		}
+	}
+	playOutRemainingSeats(t, p)
+	finalRev := p.states[0].Game.GameRevision
+	for _, state := range p.states {
+		g := state.Game
+		if !g.Complete || g.Winner != 0 || !slices.Equal(g.Placements, []int{0, 1, 2, 3}) || g.Turn != -1 || g.HandCounts != [4]int{0, 0, 0, 13} {
 			t.Fatalf("winning transaction lost terminal state: %+v", g)
 		}
 	}
 	p.reject(t, 1, "pass", `,"game_id":"wrong","expected_game_revision":1`, protocol.ErrGameMismatch, true)
-	p.reject(t, 1, "pass", strings.Replace(gameFields(p.states[1], ""), `"expected_game_revision":10`, `"expected_game_revision":1`, 1), protocol.ErrStaleGameRevision, true)
+	p.reject(t, 1, "pass", strings.Replace(gameFields(p.states[1], ""), fmt.Sprintf(`"expected_game_revision":%d`, finalRev), `"expected_game_revision":1`, 1), protocol.ErrStaleGameRevision, true)
 	p.reject(t, 1, "pass", gameFields(p.states[1], ""), protocol.ErrGameComplete, false)
 	replayWire(t, p, 0, startRaw, startID, startResult)
 	replayWire(t, p, 0, firstPlayRaw, firstPlayID, firstPlayResult)
@@ -600,11 +643,7 @@ func TestRematchFromCompletionStartsFreshPrivateGameOnTheFourthReady(t *testing.
 		must(t, err)
 		p.public = slices.Clone(play)
 		p.hands[0] = p.hands[0][len(play):]
-		kind := "state_updated"
-		if n == 2 {
-			kind = "game_completed"
-		}
-		p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), kind)
+		p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), "state_updated")
 		if n == 2 {
 			break
 		}
@@ -615,6 +654,7 @@ func TestRematchFromCompletionStartsFreshPrivateGameOnTheFourthReady(t *testing.
 			p.mutate(t, actor, "pass", gameFields(p.states[actor], ""), "state_updated")
 		}
 	}
+	playOutRemainingSeats(t, p)
 	finished := p.states[0].Game.GameID
 	p.reject(t, 1, "request_rematch", `,"game_id":"wrong"`, protocol.ErrGameMismatch, true)
 
@@ -732,11 +772,7 @@ func TestReturnToLobbyAfterCompletionRoundTripsOnTheWire(t *testing.T) {
 		must(t, err)
 		p.public = slices.Clone(play)
 		p.hands[0] = p.hands[0][len(play):]
-		kind := "state_updated"
-		if n == len(plays)-1 {
-			kind = "game_completed"
-		}
-		p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), kind)
+		p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), "state_updated")
 		for actor := 1; actor <= 3 && n < len(plays)-1; actor++ {
 			if actor == 3 {
 				p.public = nil
@@ -744,6 +780,7 @@ func TestReturnToLobbyAfterCompletionRoundTripsOnTheWire(t *testing.T) {
 			p.mutate(t, actor, "pass", gameFields(p.states[actor], ""), "state_updated")
 		}
 	}
+	playOutRemainingSeats(t, p)
 	p.reject(t, 1, "return_to_lobby", finished, protocol.ErrForbidden, false)
 
 	before := p.states[0]
@@ -814,11 +851,7 @@ func TestDepartureAfterCompletionReturnsSurvivorsToTheLobby(t *testing.T) {
 		must(t, err)
 		p.public = slices.Clone(play)
 		p.hands[0] = p.hands[0][len(play):]
-		kind := "state_updated"
-		if n == len(plays)-1 {
-			kind = "game_completed"
-		}
-		p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), kind)
+		p.mutate(t, 0, "play", gameFields(p.states[0], `,"cards":`+string(encoded)), "state_updated")
 		for actor := 1; actor <= 3 && n < len(plays)-1; actor++ {
 			if actor == 3 {
 				p.public = nil
@@ -826,6 +859,7 @@ func TestDepartureAfterCompletionReturnsSurvivorsToTheLobby(t *testing.T) {
 			p.mutate(t, actor, "pass", gameFields(p.states[actor], ""), "state_updated")
 		}
 	}
+	playOutRemainingSeats(t, p)
 	before := p.states[leaver]
 	raw, id := intent("leave_room", roomFields(before.RoomRevision, ""))
 	send(t, p.clients[leaver], raw)

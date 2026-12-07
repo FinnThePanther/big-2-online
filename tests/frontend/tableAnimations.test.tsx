@@ -171,6 +171,7 @@ const base: GameState = {
   pass_count: 0,
   complete: false,
   winner: -1,
+  placements: [],
 };
 const state = (overrides: Partial<GameState> = {}): GameState => ({
   ...base,
@@ -211,7 +212,7 @@ function fakeClient(initial: GameState) {
       room = { ...room, room_revision: room.room_revision + 1, game: next };
       for (const listener of [...listeners]) {
         listener({
-          version: 2,
+          version: 3,
           type,
           state: room,
         });

@@ -179,14 +179,41 @@ func (s *Server) runStandIn(code string, wait *standInWait) {
 	s.botCommitLocked(result)
 }
 
+// maxFastForwardActions caps synchronous bot fast-forwarding in one game.
+const maxFastForwardActions = 256
+
+// onlyBotsActive reports whether the game is unfinished and every seat still
+// holding cards is a bot (not a human, including disconnected stand-in humans).
+func onlyBotsActive(view rooms.PlayerView) bool {
+	if view.Game == nil || view.Game.Complete {
+		return false
+	}
+	active := 0
+	for seat, count := range view.Game.HandCounts {
+		if count == 0 {
+			continue
+		}
+		active++
+		if view.Members[seat].Kind != rooms.BotMember {
+			return false
+		}
+	}
+	return active > 0
+}
+
 // scheduleBotLocked schedules the move of the bot the committed game waits on,
-// if any. It requires s.mu and no pending move for the room.
+// or fast-forwards remaining bot turns when no human still holds cards. It
+// requires s.mu and no pending move for the room.
 func (s *Server) scheduleBotLocked(result rooms.CommandResult) {
 	if s.stopping || len(result.Views) == 0 {
 		return
 	}
 	g := result.Views[0].Game
 	if g == nil || g.Complete {
+		return
+	}
+	if onlyBotsActive(result.Views[0]) {
+		s.fastForwardBotsLocked(result)
 		return
 	}
 	bot := result.Views[0].Members[g.Turn]
@@ -206,6 +233,70 @@ func (s *Server) scheduleBotLocked(result rooms.CommandResult) {
 	s.moveCalls.Add(1)
 	move.stop = s.options.AfterFunc(s.options.BotDelay(), func() { s.runBotMove(code, move) })
 	s.moves[code] = move
+}
+
+// fastForwardBotsLocked resolves remaining bot-only turns synchronously and
+// broadcasts a single final state event so clients never hit output overflow.
+// It requires s.mu.
+func (s *Server) fastForwardBotsLocked(result rooms.CommandResult) {
+	code := result.RoomCode
+	advanced := false
+	for range maxFastForwardActions {
+		if s.stopping || len(result.Views) == 0 || !onlyBotsActive(result.Views[0]) {
+			break
+		}
+		g := result.Views[0].Game
+		bot := result.Views[0].Members[g.Turn]
+		move := &botMove{
+			playerID:   bot.ID,
+			difficulty: bot.Difficulty,
+			gameID:     result.GameID,
+			revision:   result.GameRevision,
+			view:       *result.Views[g.Turn].Game,
+		}
+		action, err := chooseBotMove(move, s.options.BotRand)
+		kind := rooms.Play
+		if action.Kind == game.Pass {
+			kind = rooms.Pass
+		}
+		var next rooms.CommandResult
+		chosen := err == nil
+		if chosen {
+			next, err = s.manager.ExecuteBot(code, move.playerID, rooms.Command{
+				Kind: kind, GameID: move.gameID, ExpectedGameRevision: move.revision, Cards: action.Cards,
+			})
+		}
+		if err != nil {
+			for _, stale := range []error{rooms.ErrRoomNotFound, rooms.ErrGameMismatch, rooms.ErrStaleGameRevision, rooms.ErrGameComplete, rooms.ErrGameNotStarted} {
+				if errors.Is(err, stale) {
+					return
+				}
+			}
+			failure, reason := "bot_choice_failed", (*protocol.Reason)(nil)
+			if chosen {
+				wire := mutationError(err)
+				failure, reason = string(wire), mutationReason(wire, err)
+			}
+			attrs := []slog.Attr{slog.String("room_code", code), slog.String("game_id", move.gameID),
+				slog.Int64("game_revision", move.revision), slog.String("player_id", move.playerID), slog.String("error", failure)}
+			if reason != nil {
+				attrs = append(attrs, slog.String("reason", string(*reason)))
+			}
+			s.log(slog.LevelError, "bot move failed", attrs...)
+			break
+		}
+		result = next
+		advanced = true
+		s.logBotMoveLocked(move.playerID, action, result)
+		if result.Views[0].Game.Complete {
+			s.logGameLocked(protocol.TypeGameCompleted, result)
+			s.scheduleLocked(s.fanOutLocked(nil, result, protocol.TypeGameCompleted, nil, false))
+			return
+		}
+	}
+	if advanced {
+		s.scheduleLocked(s.fanOutLocked(nil, result, protocol.TypeStateUpdated, nil, false))
+	}
 }
 
 // cancelMoveLocked stops and forgets a room's pending move. When stop wins the
