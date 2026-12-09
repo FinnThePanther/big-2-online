@@ -743,6 +743,12 @@ func (r *room) canChange() error {
 	return nil
 }
 
+// NormalizeDisplayName trims surrounding whitespace and enforces Big 2's
+// display name rules (1–32 valid Unicode code points, no control characters).
+func NormalizeDisplayName(name string) (string, error) {
+	return normalizeName(name)
+}
+
 func normalizeName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if !utf8.ValidString(name) || utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 32 {
