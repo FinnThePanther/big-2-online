@@ -44,7 +44,14 @@ func run() int {
 		logger.Error("server binding failed", "error", err)
 		return 1
 	}
-	if err := service.Run(ctx, listener, httpapi.Handler(sockets), logger, sockets); err != nil {
+	var apiOptions httpapi.Options
+	if config.Telegram != nil {
+		apiOptions.Telegram = &httpapi.TelegramPublicConfig{
+			BotUsername:  config.Telegram.BotUsername,
+			AppShortName: config.Telegram.AppShortName,
+		}
+	}
+	if err := service.Run(ctx, listener, httpapi.Handler(sockets, apiOptions), logger, sockets); err != nil {
 		return 1
 	}
 	return 0

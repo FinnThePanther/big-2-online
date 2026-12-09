@@ -1,15 +1,15 @@
 import { Container } from '@cloudflare/containers'
+import { buildContainerEnv, type ContainerEnvInput } from './env'
 
-interface Env {
+interface Env extends ContainerEnvInput {
   ASSETS: Fetcher
   BACKEND: DurableObjectNamespace<Backend>
-  WS_ALLOWED_ORIGINS: string
 }
 
 export class Backend extends Container<Env> {
   defaultPort = 8080
   sleepAfter = '150m'
-  envVars = { WS_ALLOWED_ORIGINS: this.env.WS_ALLOWED_ORIGINS }
+  envVars = buildContainerEnv(this.env)
 }
 
 export default {

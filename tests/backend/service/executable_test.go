@@ -2,7 +2,9 @@ package service_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -35,11 +37,30 @@ func TestServerExecutableHealthSignalsAndStartupFailures(t *testing.T) {
 		invalid  bool
 		occupied bool
 		origins  string
+		extraEnv map[string]string
+		redact   string
 	}{
 		{name: "SIGINT", signal: os.Interrupt, origins: "https://game.example"},
 		{name: "SIGTERM", signal: syscall.SIGTERM},
+		{
+			name:   "SIGTERM with Telegram config",
+			signal: syscall.SIGTERM,
+			extraEnv: map[string]string{
+				"TELEGRAM_BOT_TOKEN":      "123456:EXEC_TEST_SECRET_TOKEN_VALUE",
+				"TELEGRAM_BOT_USERNAME":   "Big2Exec_Bot",
+				"TELEGRAM_APP_SHORT_NAME": "big2_app",
+			},
+			redact: "123456:EXEC_TEST_SECRET_TOKEN_VALUE",
+		},
 		{name: "invalid configuration", invalid: true},
 		{name: "invalid origin configuration", origins: "https://game.example/path"},
+		{
+			name: "partial Telegram configuration",
+			extraEnv: map[string]string{
+				"TELEGRAM_BOT_TOKEN": "123456:EXEC_PARTIAL_SECRET_TOKEN",
+			},
+			redact: "123456:EXEC_PARTIAL_SECRET_TOKEN",
+		},
 		{name: "occupied port", occupied: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,7 +83,7 @@ func TestServerExecutableHealthSignalsAndStartupFailures(t *testing.T) {
 			if tc.invalid {
 				port = "0"
 			}
-			child := startChild(t, binary, port, tc.origins)
+			child := startChild(t, binary, port, tc.origins, tc.extraEnv)
 			if tc.signal != nil {
 				transport := &http.Transport{}
 				t.Cleanup(transport.CloseIdleConnections)
@@ -70,6 +91,9 @@ func TestServerExecutableHealthSignalsAndStartupFailures(t *testing.T) {
 				url := "http://127.0.0.1:" + port + "/health"
 				waitForExecutable(t, child, client, url)
 				assertHealth(t, client, url)
+				if tc.extraEnv["TELEGRAM_BOT_USERNAME"] != "" {
+					assertExecutableTelegramConfig(t, client, "http://127.0.0.1:"+port+"/config", tc.extraEnv["TELEGRAM_BOT_USERNAME"], tc.extraEnv["TELEGRAM_APP_SHORT_NAME"], tc.redact)
+				}
 				var socketClosed <-chan socketClosure
 				headers := http.Header{}
 				if tc.origins != "" {
@@ -133,6 +157,9 @@ func TestServerExecutableHealthSignalsAndStartupFailures(t *testing.T) {
 			if output := child.stdout.String(); output != "" {
 				t.Fatalf("service wrote to stdout; logs must use stderr: %q", output)
 			}
+			if tc.redact != "" && strings.Contains(child.stderr.String(), tc.redact) {
+				t.Fatalf("stderr leaked Telegram bot token: %s", child.stderr.String())
+			}
 		})
 	}
 }
@@ -145,18 +172,25 @@ type serverChild struct {
 	stderr   *lockedBuffer
 }
 
-func startChild(t *testing.T, binary, port, origins string) serverChild {
+func startChild(t *testing.T, binary, port, origins string, extraEnv map[string]string) serverChild {
 	t.Helper()
 	child := serverChild{
 		cmd: exec.Command(binary), done: make(chan error, 1), finished: make(chan struct{}),
 		stdout: &lockedBuffer{}, stderr: &lockedBuffer{},
 	}
 	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "PORT=") && !strings.HasPrefix(entry, "WS_ALLOWED_ORIGINS=") {
+		if !strings.HasPrefix(entry, "PORT=") &&
+			!strings.HasPrefix(entry, "WS_ALLOWED_ORIGINS=") &&
+			!strings.HasPrefix(entry, "TELEGRAM_BOT_TOKEN=") &&
+			!strings.HasPrefix(entry, "TELEGRAM_BOT_USERNAME=") &&
+			!strings.HasPrefix(entry, "TELEGRAM_APP_SHORT_NAME=") {
 			child.cmd.Env = append(child.cmd.Env, entry)
 		}
 	}
 	child.cmd.Env = append(child.cmd.Env, "PORT="+port, "WS_ALLOWED_ORIGINS="+origins)
+	for key, value := range extraEnv {
+		child.cmd.Env = append(child.cmd.Env, key+"="+value)
+	}
 	child.cmd.Stdout, child.cmd.Stderr = child.stdout, child.stderr
 	if err := child.cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -198,6 +232,41 @@ func waitForExecutable(t *testing.T, child serverChild, client *http.Client, url
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("server did not start within five seconds: %s", child.stderr.String())
+}
+
+func assertExecutableTelegramConfig(t *testing.T, client *http.Client, url, wantUsername, wantShortName, redact string) {
+	t.Helper()
+	response, err := client.Get(url)
+	if err != nil {
+		t.Fatalf("GET /config: %v", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	rawBytes, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("read /config body: %v", err)
+	}
+	raw := string(rawBytes)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /config status = %d; want 200 (%s)", response.StatusCode, raw)
+	}
+	if got := response.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("GET /config Cache-Control = %q; want no-store", got)
+	}
+	if redact != "" && strings.Contains(raw, redact) {
+		t.Fatalf("GET /config leaked bot token: %s", raw)
+	}
+	var payload struct {
+		Telegram struct {
+			BotUsername  string `json:"bot_username"`
+			AppShortName string `json:"app_short_name"`
+		} `json:"telegram"`
+	}
+	if err := json.Unmarshal(rawBytes, &payload); err != nil {
+		t.Fatalf("decode /config JSON: %v (%s)", err, raw)
+	}
+	if payload.Telegram.BotUsername != wantUsername || payload.Telegram.AppShortName != wantShortName {
+		t.Fatalf("GET /config = %+v; want %q / %q", payload.Telegram, wantUsername, wantShortName)
+	}
 }
 
 func assertExecutableRejectsMissingSession(t *testing.T, conn *websocket.Conn) {
