@@ -1,6 +1,7 @@
 // V0 wire representations. These declarations do not validate runtime input.
 export const Version = 3
 export const MaxMessageBytes = 16384
+export const MaxTelegramRequestBytes = 32768
 export const MaxRevision = 9007199254740991
 export const AuthenticationTimeoutSeconds = 5
 export const CloseUnsupportedData = 1003
@@ -12,6 +13,11 @@ export const CloseInvalidSession = 4003
 export const TypeCreateRoom = 'create_room'
 export const TypeCreatePracticeRoom = 'create_practice_room'
 export const TypeJoinRoom = 'join_room'
+export const TypeTelegramSession = 'telegram_session'
+export const TypeTelegramCreateRoom = 'telegram_create_room'
+export const TypeTelegramCreatePracticeRoom = 'telegram_create_practice_room'
+export const TypeTelegramJoinRoom = 'telegram_join_room'
+export const TypeTelegramLeaveRoom = 'telegram_leave_room'
 export const TypeAuthenticate = 'authenticate'
 export const TypeSetReady = 'set_ready'
 export const TypeSetRules = 'set_rules'
@@ -54,6 +60,9 @@ export const ErrStaleRoomRevision = 'stale_room_revision'
 export const ErrStaleGameRevision = 'stale_game_revision'
 export const ErrGameMismatch = 'game_mismatch'
 export const ErrCommandIDConflict = 'command_id_conflict'
+export const ErrInvalidTelegramAuth = 'invalid_telegram_auth'
+export const ErrAlreadyInRoom = 'already_in_room'
+export const ErrTelegramUnavailable = 'telegram_unavailable'
 export const ErrInternal = 'internal_error'
 
 export type ErrorCode =
@@ -76,6 +85,9 @@ export type ErrorCode =
   | typeof ErrStaleGameRevision
   | typeof ErrGameMismatch
   | typeof ErrCommandIDConflict
+  | typeof ErrInvalidTelegramAuth
+  | typeof ErrAlreadyInRoom
+  | typeof ErrTelegramUnavailable
   | typeof ErrInternal
 
 export type Rank = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13
@@ -173,6 +185,35 @@ export interface CreatePracticeRoomRequest extends Command {
 }
 export type RegistrationRequest =
   CreateRoomRequest | CreatePracticeRoomRequest | JoinRoomRequest
+export interface TelegramSessionRequest extends Command {
+  type: typeof TypeTelegramSession
+  init_data: string
+}
+export interface TelegramCreateRoomRequest extends Command {
+  type: typeof TypeTelegramCreateRoom
+  init_data: string
+}
+export interface TelegramCreatePracticeRoomRequest extends Command {
+  type: typeof TypeTelegramCreatePracticeRoom
+  init_data: string
+  difficulty: Difficulty
+}
+export interface TelegramJoinRoomRequest extends Command {
+  type: typeof TypeTelegramJoinRoom
+  init_data: string
+  room_code: string
+}
+export interface TelegramLeaveRoomRequest extends Command {
+  type: typeof TypeTelegramLeaveRoom
+  init_data: string
+  room_code: string
+}
+export type TelegramRequest =
+  | TelegramSessionRequest
+  | TelegramCreateRoomRequest
+  | TelegramCreatePracticeRoomRequest
+  | TelegramJoinRoomRequest
+  | TelegramLeaveRoomRequest
 export interface AuthenticateCommand extends Command {
   type: typeof TypeAuthenticate
   session_token: string
@@ -244,6 +285,13 @@ export interface RegistrationResponse extends Envelope {
   room_code: string
   player_id: string
 }
+export type TelegramSessionResponse = Envelope & {
+  type: typeof TypeTelegramSession
+  command_id: string
+} & (
+    | { session_token: string; room_code: string; player_id: string }
+    | { session_token: null; room_code: null; player_id: null }
+  )
 export type PlayRejectionReason =
   | 'already_passed'
   | 'invalid_card_count'

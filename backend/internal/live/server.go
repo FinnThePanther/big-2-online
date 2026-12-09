@@ -14,6 +14,7 @@ import (
 
 	"big2online/backend/internal/protocol"
 	"big2online/backend/internal/rooms"
+	"big2online/backend/internal/telegram"
 	"github.com/gorilla/websocket"
 )
 
@@ -26,6 +27,9 @@ type Options struct {
 	CloseGrace            time.Duration
 	// Logger receives the operational event log. Nil discards it.
 	Logger *slog.Logger
+	// TelegramVerifier verifies signed Telegram Mini App initData for /telegram/*
+	// HTTP endpoints. Nil causes those endpoints to return 503 telegram_unavailable.
+	TelegramVerifier *telegram.Verifier
 	// BotDelay returns one bot move's thinking delay. Nil draws uniformly from
 	// [800ms, 1600ms] using BotRand. The delay does not depend on difficulty.
 	BotDelay func() time.Duration

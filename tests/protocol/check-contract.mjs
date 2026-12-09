@@ -18,6 +18,21 @@ const requestTypes = {
   join_room: "JoinRoomRequest",
   create_practice_room: "CreatePracticeRoomRequest",
 };
+const telegramRequestTypes = {
+  telegram_session: "TelegramSessionRequest",
+  telegram_create_room: "TelegramCreateRoomRequest",
+  telegram_join_room: "TelegramJoinRoomRequest",
+  telegram_create_practice_room: "TelegramCreatePracticeRoomRequest",
+  telegram_leave_room: "TelegramLeaveRoomRequest",
+};
+const telegramResponseTypes = {
+  telegram_session_active: "TelegramSessionResponse",
+  telegram_session_empty: "TelegramSessionResponse",
+  telegram_create_room: "RegistrationResponse",
+  telegram_join_room: "RegistrationResponse",
+  telegram_create_practice_room: "RegistrationResponse",
+  telegram_leave_room: "CommandResult",
+};
 const commandTypes = {
   authenticate: "AuthenticateCommand",
   set_ready: "SetReadyCommand",
@@ -46,12 +61,23 @@ assert.deepEqual(
   Object.keys(fixtures.registration_responses).sort(),
   Object.keys(requestTypes).sort(),
 );
+assert.deepEqual(
+  Object.keys(fixtures.telegram_requests).sort(),
+  Object.keys(telegramRequestTypes).sort(),
+);
+assert.deepEqual(
+  Object.keys(fixtures.telegram_responses).sort(),
+  Object.keys(telegramResponseTypes).sort(),
+);
 
 const importedTypes = [
   ...Object.values(requestTypes),
+  ...Object.values(telegramRequestTypes),
   ...Object.values(commandTypes),
   "RegistrationRequest",
+  "TelegramRequest",
   "RegistrationResponse",
+  "TelegramSessionResponse",
   "ClientCommand",
   "CommandResult",
   "StateEvent",
@@ -93,6 +119,21 @@ for (const [name, message] of Object.entries(fixtures.commands)) {
 }
 for (const [name, message] of Object.entries(fixtures.registration_responses)) {
   checkLiteral(`response_${name}`, message, "RegistrationResponse");
+}
+for (const [name, message] of Object.entries(fixtures.telegram_requests)) {
+  checkLiteral(
+    `telegram_request_${name}`,
+    message,
+    telegramRequestTypes[name],
+    "TelegramRequest",
+  );
+}
+for (const [name, message] of Object.entries(fixtures.telegram_responses)) {
+  checkLiteral(
+    `telegram_response_${name}`,
+    message,
+    telegramResponseTypes[name],
+  );
 }
 const stateDiscriminators = new Set();
 for (const [name, message] of Object.entries(fixtures.events)) {
@@ -169,6 +210,22 @@ const negativeCases = [
     "an error must state its reason, null when there is none",
     { code: "invalid_play", message: "Rejected." },
     "NonNullable<CommandResult['error']>",
+  ],
+  [
+    "telegram room creation cannot supply a display_name override",
+    {
+      ...fixtures.telegram_requests.telegram_create_room,
+      display_name: "Custom",
+    },
+    "TelegramRequest",
+  ],
+  [
+    "telegram session response cannot mix null and non-null seat fields",
+    {
+      ...fixtures.telegram_responses.telegram_session_empty,
+      room_code: "ABCDEF",
+    },
+    "TelegramSessionResponse",
   ],
 ];
 for (const [index, [reason, message, type]] of negativeCases.entries()) {

@@ -21,6 +21,41 @@
       "difficulty": "hard"
     }
   },
+  "telegram_requests": {
+    "telegram_session": {
+      "version": 3,
+      "type": "telegram_session",
+      "command_id": "44444444-4444-4444-8444-444444444444",
+      "init_data": "auth_date=1735689600&user=%7B%22id%22%3A42%2C%22first_name%22%3A%22Ada%22%7D&hash=0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "telegram_create_room": {
+      "version": 3,
+      "type": "telegram_create_room",
+      "command_id": "55555555-5555-4555-8555-555555555555",
+      "init_data": "auth_date=1735689600&user=%7B%22id%22%3A42%2C%22first_name%22%3A%22Ada%22%7D&hash=0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "telegram_join_room": {
+      "version": 3,
+      "type": "telegram_join_room",
+      "command_id": "66666666-6666-4666-8666-666666666666",
+      "init_data": "auth_date=1735689600&user=%7B%22id%22%3A42%2C%22first_name%22%3A%22Ada%22%7D&hash=0000000000000000000000000000000000000000000000000000000000000000",
+      "room_code": "ABCDEF"
+    },
+    "telegram_create_practice_room": {
+      "version": 3,
+      "type": "telegram_create_practice_room",
+      "command_id": "77777777-7777-4777-8777-777777777777",
+      "init_data": "auth_date=1735689600&user=%7B%22id%22%3A42%2C%22first_name%22%3A%22Ada%22%7D&hash=0000000000000000000000000000000000000000000000000000000000000000",
+      "difficulty": "hard"
+    },
+    "telegram_leave_room": {
+      "version": 3,
+      "type": "telegram_leave_room",
+      "command_id": "88888888-8888-4888-8888-888888888888",
+      "init_data": "auth_date=1735689600&user=%7B%22id%22%3A42%2C%22first_name%22%3A%22Ada%22%7D&hash=0000000000000000000000000000000000000000000000000000000000000000",
+      "room_code": "ABCDEF"
+    }
+  },
   "commands": {
     "authenticate": {
       "version": 3,
@@ -144,6 +179,59 @@
       "session_token": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA",
       "room_code": "ABCDEF",
       "player_id": "player-a"
+    }
+  },
+  "telegram_responses": {
+    "telegram_session_active": {
+      "version": 3,
+      "type": "telegram_session",
+      "command_id": "44444444-4444-4444-8444-444444444444",
+      "session_token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "room_code": "ABCDEF",
+      "player_id": "player-a"
+    },
+    "telegram_session_empty": {
+      "version": 3,
+      "type": "telegram_session",
+      "command_id": "44444444-4444-4444-8444-444444444444",
+      "session_token": null,
+      "room_code": null,
+      "player_id": null
+    },
+    "telegram_create_room": {
+      "version": 3,
+      "type": "session_created",
+      "command_id": "55555555-5555-4555-8555-555555555555",
+      "session_token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "room_code": "ABCDEF",
+      "player_id": "player-a"
+    },
+    "telegram_join_room": {
+      "version": 3,
+      "type": "session_created",
+      "command_id": "66666666-6666-4666-8666-666666666666",
+      "session_token": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
+      "room_code": "ABCDEF",
+      "player_id": "player-b"
+    },
+    "telegram_create_practice_room": {
+      "version": 3,
+      "type": "session_created",
+      "command_id": "77777777-7777-4777-8777-777777777777",
+      "session_token": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA",
+      "room_code": "ABCDEF",
+      "player_id": "player-a"
+    },
+    "telegram_leave_room": {
+      "version": 3,
+      "type": "command_result",
+      "command_id": "88888888-8888-4888-8888-888888888888",
+      "status": "accepted",
+      "room_code": "ABCDEF",
+      "room_revision": 3,
+      "game_id": null,
+      "game_revision": null,
+      "error": null
     }
   },
   "events": {
@@ -882,6 +970,51 @@
         "reason": null
       }
     },
+    "telegram_conflict": {
+      "version": 3,
+      "type": "command_result",
+      "command_id": "66666666-6666-4666-8666-666666666666",
+      "status": "rejected",
+      "room_code": "ABCDEF",
+      "room_revision": 5,
+      "game_id": null,
+      "game_revision": null,
+      "error": {
+        "code": "already_in_room",
+        "message": "You already hold a seat in another room.",
+        "reason": null
+      }
+    },
+    "telegram_auth_rejected": {
+      "version": 3,
+      "type": "command_result",
+      "command_id": "44444444-4444-4444-8444-444444444444",
+      "status": "rejected",
+      "room_code": null,
+      "room_revision": null,
+      "game_id": null,
+      "game_revision": null,
+      "error": {
+        "code": "invalid_telegram_auth",
+        "message": "The Telegram authentication payload is invalid or expired.",
+        "reason": null
+      }
+    },
+    "telegram_unavailable": {
+      "version": 3,
+      "type": "command_result",
+      "command_id": "44444444-4444-4444-8444-444444444444",
+      "status": "rejected",
+      "room_code": null,
+      "room_revision": null,
+      "game_id": null,
+      "game_revision": null,
+      "error": {
+        "code": "telegram_unavailable",
+        "message": "Telegram authentication is not configured on this server.",
+        "reason": null
+      }
+    },
     "uncorrelated_error": {
       "version": 3,
       "type": "command_result",
@@ -971,6 +1104,13 @@
       "name": "add_bot_unsupported_difficulty",
       "transport": "websocket",
       "raw": "{\"version\":3,\"type\":\"add_bot\",\"command_id\":\"11111111-1111-4111-8111-111111111111\",\"expected_room_revision\":5,\"difficulty\":\"medium\"}",
+      "error_code": "invalid_message",
+      "close_code": null
+    },
+    {
+      "name": "telegram_create_with_display_name",
+      "transport": "http",
+      "raw": "{\"version\":3,\"type\":\"telegram_create_room\",\"command_id\":\"55555555-5555-4555-8555-555555555555\",\"init_data\":\"auth_date=1735689600&user=%7B%22id%22%3A42%2C%22first_name%22%3A%22Ada%22%7D&hash=0000000000000000000000000000000000000000000000000000000000000000\",\"display_name\":\"Custom\"}",
       "error_code": "invalid_message",
       "close_code": null
     }

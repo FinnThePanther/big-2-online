@@ -91,6 +91,12 @@ func commandResult(id *string, view *rooms.PlayerView, code protocol.ErrorCode) 
 			message = "The game does not match."
 		case protocol.ErrCommandIDConflict:
 			message = "The command ID was used with different content."
+		case protocol.ErrInvalidTelegramAuth:
+			message = "The Telegram authentication payload is invalid or expired."
+		case protocol.ErrAlreadyInRoom:
+			message = "You already hold a seat in another room."
+		case protocol.ErrTelegramUnavailable:
+			message = "Telegram authentication is not configured on this server."
 		case protocol.ErrInternal:
 			message = "The command could not be processed."
 		}

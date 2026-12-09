@@ -218,6 +218,22 @@ func (m *Manager) revokeSessions(r *room, playerID string) {
 			m.sessions[digest] = sessionRecord{}
 		}
 	}
+	for telegramUserID, record := range m.telegramSeats {
+		if record.room == r && (playerID == "" || record.playerID == playerID) {
+			delete(m.telegramSeats, telegramUserID)
+		}
+	}
+}
+
+// revokeSessionTokensOnly revokes prior bearer token digests for a seat without
+// ending membership, clearing retained command history, or dropping its
+// Telegram seat binding.
+func (m *Manager) revokeSessionTokensOnly(r *room, playerID string) {
+	for digest, record := range m.sessions {
+		if record.room == r && record.playerID == playerID {
+			m.sessions[digest] = sessionRecord{}
+		}
+	}
 }
 
 func tokenDigest(token string) ([32]byte, bool) {

@@ -18,6 +18,12 @@ import (
 const commandID = "11111111-1111-4111-8111-111111111111"
 const joinCommandID = "22222222-2222-4222-8222-222222222222"
 const practiceCommandID = "33333333-3333-4333-8333-333333333333"
+const tgSessionCommandID = "44444444-4444-4444-8444-444444444444"
+const tgCreateCommandID = "55555555-5555-4555-8555-555555555555"
+const tgJoinCommandID = "66666666-6666-4666-8666-666666666666"
+const tgPracticeCommandID = "77777777-7777-4777-8777-777777777777"
+const tgLeaveCommandID = "88888888-8888-4888-8888-888888888888"
+const syntheticInitData = "auth_date=1735689600&user=%7B%22id%22%3A42%2C%22first_name%22%3A%22Ada%22%7D&hash=0000000000000000000000000000000000000000000000000000000000000000"
 const sessionToken = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 const joinToken = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
 const practiceToken = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA"
@@ -95,7 +101,7 @@ func assertPrivateState(t *testing.T, encoded []byte, allowed []protocol.Card) {
 			for key, child := range value {
 				normalized := strings.ReplaceAll(strings.ToLower(key), "_", "")
 				switch normalized {
-				case "sessiontoken", "tokendigest", "credential", "credentials", "hands", "opponenthands":
+				case "sessiontoken", "tokendigest", "credential", "credentials", "hands", "opponenthands", "telegramuserid", "initdata":
 					t.Fatalf("state event contains private field %q", key)
 				case "rank":
 					rank, rankOK = child.(float64)
@@ -130,7 +136,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 	if err := json.Unmarshal(data, &root); err != nil {
 		t.Fatal(err)
 	}
-	for _, section := range []string{"registration_requests", "commands", "registration_responses", "events"} {
+	for _, section := range []string{"registration_requests", "telegram_requests", "commands", "registration_responses", "telegram_responses", "events"} {
 		var entries map[string]json.RawMessage
 		if err := json.Unmarshal(root[section], &entries); err != nil {
 			t.Fatal(err)
@@ -145,6 +151,24 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 			responseID, responseOK := response["command_id"].(string)
 			if !requestOK || !responseOK || requestID == "" || requestID != responseID {
 				t.Fatalf("registration response command_id = %q, want request command_id %q", responseID, requestID)
+			}
+		})
+	}
+	for _, pair := range []struct{ request, response string }{
+		{"telegram_session", "telegram_session_active"},
+		{"telegram_session", "telegram_session_empty"},
+		{"telegram_create_room", "telegram_create_room"},
+		{"telegram_join_room", "telegram_join_room"},
+		{"telegram_create_practice_room", "telegram_create_practice_room"},
+		{"telegram_leave_room", "telegram_leave_room"},
+	} {
+		t.Run("telegram_correlation/"+pair.response, func(t *testing.T) {
+			request := decodeJSON(t, fixtures["telegram_requests"][pair.request]).(map[string]any)
+			response := decodeJSON(t, fixtures["telegram_responses"][pair.response]).(map[string]any)
+			requestID, requestOK := request["command_id"].(string)
+			responseID, responseOK := response["command_id"].(string)
+			if !requestOK || !responseOK || requestID == "" || requestID != responseID {
+				t.Fatalf("telegram response command_id = %q, want request command_id %q", responseID, requestID)
 			}
 		})
 	}
@@ -217,6 +241,11 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 		{"registration_requests", "create_room", protocol.CreateRoomRequest{Command: command(protocol.TypeCreateRoom), DisplayName: "Åda 🐾"}, nil},
 		{"registration_requests", "join_room", protocol.JoinRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeJoinRoom), CommandID: joinCommandID}, RoomCode: "ABCDEF", DisplayName: "Åda 🐾"}, nil},
 		{"registration_requests", "create_practice_room", protocol.CreatePracticeRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeCreatePracticeRoom), CommandID: practiceCommandID}, DisplayName: "Åda 🐾", Difficulty: protocol.DifficultyHard}, nil},
+		{"telegram_requests", "telegram_session", protocol.TelegramSessionRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeTelegramSession), CommandID: tgSessionCommandID}, InitData: syntheticInitData}, nil},
+		{"telegram_requests", "telegram_create_room", protocol.TelegramCreateRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeTelegramCreateRoom), CommandID: tgCreateCommandID}, InitData: syntheticInitData}, nil},
+		{"telegram_requests", "telegram_join_room", protocol.TelegramJoinRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeTelegramJoinRoom), CommandID: tgJoinCommandID}, InitData: syntheticInitData, RoomCode: "ABCDEF"}, nil},
+		{"telegram_requests", "telegram_create_practice_room", protocol.TelegramCreatePracticeRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeTelegramCreatePracticeRoom), CommandID: tgPracticeCommandID}, InitData: syntheticInitData, Difficulty: protocol.DifficultyHard}, nil},
+		{"telegram_requests", "telegram_leave_room", protocol.TelegramLeaveRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeTelegramLeaveRoom), CommandID: tgLeaveCommandID}, InitData: syntheticInitData, RoomCode: "ABCDEF"}, nil},
 		{"commands", "authenticate", protocol.AuthenticateCommand{Command: command(protocol.TypeAuthenticate), SessionToken: sessionToken}, nil},
 		{"commands", "set_ready", protocol.SetReadyCommand{RoomMutationCommand: roomCommand(protocol.TypeSetReady), Ready: false}, nil},
 		{"commands", "set_rules", protocol.SetRulesCommand{RoomMutationCommand: roomCommand(protocol.TypeSetRules), Rules: protocol.Rules{AllowTriplets: true}}, nil},
@@ -238,6 +267,12 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 		{"registration_responses", "create_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: commandID, SessionToken: sessionToken, RoomCode: "ABCDEF", PlayerID: "player-a"}, nil},
 		{"registration_responses", "join_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: joinCommandID, SessionToken: joinToken, RoomCode: "ABCDEF", PlayerID: "player-b"}, nil},
 		{"registration_responses", "create_practice_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: practiceCommandID, SessionToken: practiceToken, RoomCode: "ABCDEF", PlayerID: "player-a"}, nil},
+		{"telegram_responses", "telegram_session_active", protocol.TelegramSessionResponse{Envelope: envelope(protocol.TypeTelegramSession), CommandID: tgSessionCommandID, SessionToken: pointer(sessionToken), RoomCode: pointer("ABCDEF"), PlayerID: pointer("player-a")}, nil},
+		{"telegram_responses", "telegram_session_empty", protocol.TelegramSessionResponse{Envelope: envelope(protocol.TypeTelegramSession), CommandID: tgSessionCommandID}, nil},
+		{"telegram_responses", "telegram_create_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: tgCreateCommandID, SessionToken: sessionToken, RoomCode: "ABCDEF", PlayerID: "player-a"}, nil},
+		{"telegram_responses", "telegram_join_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: tgJoinCommandID, SessionToken: joinToken, RoomCode: "ABCDEF", PlayerID: "player-b"}, nil},
+		{"telegram_responses", "telegram_create_practice_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: tgPracticeCommandID, SessionToken: practiceToken, RoomCode: "ABCDEF", PlayerID: "player-a"}, nil},
+		{"telegram_responses", "telegram_leave_room", protocol.CommandResult{Envelope: envelope(protocol.TypeCommandResult), CommandID: pointer(tgLeaveCommandID), Status: protocol.StatusAccepted, RoomCode: pointer("ABCDEF"), RoomRevision: pointer(int64(3))}, nil},
 		{"events", "lobby", protocol.StateEvent{Envelope: envelope(protocol.TypeStateSnapshot), State: lobby}, nil},
 		{"events", "room_updated", protocol.StateEvent{Envelope: envelope(protocol.TypeRoomUpdated), State: withBot}, nil},
 		{"events", "game_started", protocol.StateEvent{Envelope: envelope(protocol.TypeGameStarted), State: state(opening, 9)}, own},
@@ -250,6 +285,9 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 		{"events", "rejected", rejected, nil},
 		{"events", "rejected_invalid_play", rejectedPlay, nil},
 		{"events", "registration_rejected", protocol.CommandResult{Envelope: envelope(protocol.TypeCommandResult), CommandID: pointer(joinCommandID), Status: protocol.StatusRejected, Error: &protocol.Error{Code: protocol.ErrRoomFull, Message: "The room is full."}}, nil},
+		{"events", "telegram_conflict", protocol.CommandResult{Envelope: envelope(protocol.TypeCommandResult), CommandID: pointer(tgJoinCommandID), Status: protocol.StatusRejected, RoomCode: pointer("ABCDEF"), RoomRevision: pointer(int64(5)), Error: &protocol.Error{Code: protocol.ErrAlreadyInRoom, Message: "You already hold a seat in another room."}}, nil},
+		{"events", "telegram_auth_rejected", protocol.CommandResult{Envelope: envelope(protocol.TypeCommandResult), CommandID: pointer(tgSessionCommandID), Status: protocol.StatusRejected, Error: &protocol.Error{Code: protocol.ErrInvalidTelegramAuth, Message: "The Telegram authentication payload is invalid or expired."}}, nil},
+		{"events", "telegram_unavailable", protocol.CommandResult{Envelope: envelope(protocol.TypeCommandResult), CommandID: pointer(tgSessionCommandID), Status: protocol.StatusRejected, Error: &protocol.Error{Code: protocol.ErrTelegramUnavailable, Message: "Telegram authentication is not configured on this server."}}, nil},
 		{"events", "heartbeat", protocol.Heartbeat{Envelope: envelope(protocol.TypeHeartbeat), Payload: "7"}, nil},
 		{"events", "uncorrelated_error", protocol.CommandResult{Envelope: envelope(protocol.TypeCommandResult), Status: protocol.StatusRejected, Error: &protocol.Error{Code: protocol.ErrInvalidMessage, Message: "The message is malformed."}}, nil},
 	}
