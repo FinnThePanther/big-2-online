@@ -11,6 +11,7 @@ import (
 const (
 	Version                      = 3
 	MaxMessageBytes              = 16384
+	MaxTelegramRequestBytes      = 32768
 	MaxRevision                  = 9007199254740991
 	AuthenticationTimeoutSeconds = 5
 	CloseUnsupportedData         = 1003
@@ -19,30 +20,35 @@ const (
 	CloseUnsupportedVersion      = 4002
 	CloseInvalidSession          = 4003
 
-	TypeCreateRoom            = "create_room"
-	TypeJoinRoom              = "join_room"
-	TypeCreatePracticeRoom    = "create_practice_room"
-	TypeAuthenticate          = "authenticate"
-	TypeSetReady              = "set_ready"
-	TypeSetRules              = "set_rules"
-	TypeLeaveRoom             = "leave_room"
-	TypeStartGame             = "start_game"
-	TypePlay                  = "play"
-	TypePass                  = "pass"
-	TypeRequestRematch        = "request_rematch"
-	TypeAddBot                = "add_bot"
-	TypeRemoveBot             = "remove_bot"
-	TypeReturnToLobby         = "return_to_lobby"
-	TypeRematchWithDifficulty = "rematch_with_difficulty"
-	TypeSyncState             = "sync_state"
-	TypeHeartbeat             = "heartbeat"
-	TypeSessionCreated        = "session_created"
-	TypeCommandResult         = "command_result"
-	TypeStateSnapshot         = "state_snapshot"
-	TypeRoomUpdated           = "room_updated"
-	TypeGameStarted           = "game_started"
-	TypeStateUpdated          = "state_updated"
-	TypeGameCompleted         = "game_completed"
+	TypeCreateRoom                 = "create_room"
+	TypeJoinRoom                   = "join_room"
+	TypeCreatePracticeRoom         = "create_practice_room"
+	TypeTelegramSession            = "telegram_session"
+	TypeTelegramCreateRoom         = "telegram_create_room"
+	TypeTelegramJoinRoom           = "telegram_join_room"
+	TypeTelegramCreatePracticeRoom = "telegram_create_practice_room"
+	TypeTelegramLeaveRoom          = "telegram_leave_room"
+	TypeAuthenticate               = "authenticate"
+	TypeSetReady                   = "set_ready"
+	TypeSetRules                   = "set_rules"
+	TypeLeaveRoom                  = "leave_room"
+	TypeStartGame                  = "start_game"
+	TypePlay                       = "play"
+	TypePass                       = "pass"
+	TypeRequestRematch             = "request_rematch"
+	TypeAddBot                     = "add_bot"
+	TypeRemoveBot                  = "remove_bot"
+	TypeReturnToLobby              = "return_to_lobby"
+	TypeRematchWithDifficulty      = "rematch_with_difficulty"
+	TypeSyncState                  = "sync_state"
+	TypeHeartbeat                  = "heartbeat"
+	TypeSessionCreated             = "session_created"
+	TypeCommandResult              = "command_result"
+	TypeStateSnapshot              = "state_snapshot"
+	TypeRoomUpdated                = "room_updated"
+	TypeGameStarted                = "game_started"
+	TypeStateUpdated               = "state_updated"
+	TypeGameCompleted              = "game_completed"
 
 	StatusAccepted = "accepted"
 	StatusRejected = "rejected"
@@ -51,26 +57,29 @@ const (
 type ErrorCode string
 
 const (
-	ErrInvalidMessage     ErrorCode = "invalid_message"
-	ErrUnsupportedVersion ErrorCode = "unsupported_version"
-	ErrUnknownCommand     ErrorCode = "unknown_command"
-	ErrInvalidSession     ErrorCode = "invalid_session"
-	ErrRoomNotFound       ErrorCode = "room_not_found"
-	ErrRoomFull           ErrorCode = "room_full"
-	ErrRoomStarted        ErrorCode = "room_started"
-	ErrForbidden          ErrorCode = "forbidden"
-	ErrRoomNotReady       ErrorCode = "room_not_ready"
-	ErrGameNotStarted     ErrorCode = "game_not_started"
-	ErrGameComplete       ErrorCode = "game_complete"
-	ErrGameNotComplete    ErrorCode = "game_not_complete"
-	ErrNotYourTurn        ErrorCode = "not_your_turn"
-	ErrInvalidPlay        ErrorCode = "invalid_play"
-	ErrInvalidPass        ErrorCode = "invalid_pass"
-	ErrStaleRoomRevision  ErrorCode = "stale_room_revision"
-	ErrStaleGameRevision  ErrorCode = "stale_game_revision"
-	ErrGameMismatch       ErrorCode = "game_mismatch"
-	ErrCommandIDConflict  ErrorCode = "command_id_conflict"
-	ErrInternal           ErrorCode = "internal_error"
+	ErrInvalidMessage      ErrorCode = "invalid_message"
+	ErrUnsupportedVersion  ErrorCode = "unsupported_version"
+	ErrUnknownCommand      ErrorCode = "unknown_command"
+	ErrInvalidSession      ErrorCode = "invalid_session"
+	ErrRoomNotFound        ErrorCode = "room_not_found"
+	ErrRoomFull            ErrorCode = "room_full"
+	ErrRoomStarted         ErrorCode = "room_started"
+	ErrForbidden           ErrorCode = "forbidden"
+	ErrRoomNotReady        ErrorCode = "room_not_ready"
+	ErrGameNotStarted      ErrorCode = "game_not_started"
+	ErrGameComplete        ErrorCode = "game_complete"
+	ErrGameNotComplete     ErrorCode = "game_not_complete"
+	ErrNotYourTurn         ErrorCode = "not_your_turn"
+	ErrInvalidPlay         ErrorCode = "invalid_play"
+	ErrInvalidPass         ErrorCode = "invalid_pass"
+	ErrStaleRoomRevision   ErrorCode = "stale_room_revision"
+	ErrStaleGameRevision   ErrorCode = "stale_game_revision"
+	ErrGameMismatch        ErrorCode = "game_mismatch"
+	ErrCommandIDConflict   ErrorCode = "command_id_conflict"
+	ErrInvalidTelegramAuth ErrorCode = "invalid_telegram_auth"
+	ErrAlreadyInRoom       ErrorCode = "already_in_room"
+	ErrTelegramUnavailable ErrorCode = "telegram_unavailable"
+	ErrInternal            ErrorCode = "internal_error"
 )
 
 // Reason says why an invalid_play was rejected. It is the first failing check
@@ -134,6 +143,34 @@ type JoinRoomRequest struct {
 	Command
 	RoomCode    string `json:"room_code"`
 	DisplayName string `json:"display_name"`
+}
+
+type TelegramSessionRequest struct {
+	Command
+	InitData string `json:"init_data"`
+}
+
+type TelegramCreateRoomRequest struct {
+	Command
+	InitData string `json:"init_data"`
+}
+
+type TelegramCreatePracticeRoomRequest struct {
+	Command
+	InitData   string     `json:"init_data"`
+	Difficulty Difficulty `json:"difficulty"`
+}
+
+type TelegramJoinRoomRequest struct {
+	Command
+	InitData string `json:"init_data"`
+	RoomCode string `json:"room_code"`
+}
+
+type TelegramLeaveRoomRequest struct {
+	Command
+	InitData string `json:"init_data"`
+	RoomCode string `json:"room_code"`
 }
 
 type AuthenticateCommand struct {
@@ -202,6 +239,16 @@ type RegistrationResponse struct {
 	SessionToken string `json:"session_token"`
 	RoomCode     string `json:"room_code"`
 	PlayerID     string `json:"player_id"`
+}
+
+// TelegramSessionResponse reports a Telegram user's active seat or explicit
+// nulls when the user holds no active seat.
+type TelegramSessionResponse struct {
+	Envelope
+	CommandID    string  `json:"command_id"`
+	SessionToken *string `json:"session_token"`
+	RoomCode     *string `json:"room_code"`
+	PlayerID     *string `json:"player_id"`
 }
 
 type Error struct {

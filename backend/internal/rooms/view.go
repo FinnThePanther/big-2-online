@@ -48,9 +48,13 @@ func (m *Manager) CurrentResult(code string) (CommandResult, error) {
 // playerView requires the manager lock and a live membership.
 func (r *room) playerView(playerID string) (PlayerView, error) {
 	seat := r.memberIndex(playerID)
+	members := slices.Clone(r.members)
+	for i := range members {
+		members[i].TelegramUserID = 0
+	}
 	view := PlayerView{
 		SelfPlayerID: playerID, RoomRevision: r.revision, GameID: r.gameID, GameRevision: r.gameRevision,
-		Code: r.code, HostID: r.hostID, Members: slices.Clone(r.members),
+		Code: r.code, HostID: r.hostID, Members: members,
 		Rules: r.rules, Started: r.state != nil,
 	}
 	if r.state != nil {

@@ -76,15 +76,18 @@ var botNames = [...]string{"Bot Ace", "Bot King", "Bot Queen", "Bot Jack"}
 
 // Member identifies a trusted caller and their explicit lobby readiness. A bot
 // is always ready and never connected. StandIn is set only on a disconnected
-// human whose turns a bot plays; connecting clears it.
+// human whose turns a bot plays; connecting clears it. TelegramUserID is
+// backend-internal metadata (0 for anonymous web players and bots) and must
+// never be exposed in wire views.
 type Member struct {
-	ID          string
-	DisplayName string
-	Ready       bool
-	Connected   bool
-	Kind        MemberKind
-	Difficulty  Difficulty
-	StandIn     bool
+	ID             string
+	DisplayName    string
+	Ready          bool
+	Connected      bool
+	Kind           MemberKind
+	Difficulty     Difficulty
+	StandIn        bool
+	TelegramUserID int64
 }
 
 // StandInDifficulty is the strength of a bot that plays for a human: the first
@@ -134,6 +137,7 @@ type Manager struct {
 	rooms          map[string]*room
 	options        Options
 	sessions       map[[32]byte]sessionRecord
+	telegramSeats  map[int64]sessionRecord
 	nextPlayerID   uint64
 	nextGameID     uint64
 	nextConnection uint64
@@ -153,7 +157,12 @@ func New(options Options) *Manager {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	return &Manager{rooms: make(map[string]*room), sessions: make(map[[32]byte]sessionRecord), options: options}
+	return &Manager{
+		rooms:         make(map[string]*room),
+		sessions:      make(map[[32]byte]sessionRecord),
+		telegramSeats: make(map[int64]sessionRecord),
+		options:       options,
+	}
 }
 
 // Create admits the creator as the initially unready host and first member.
@@ -610,6 +619,15 @@ func (m *Manager) ExpireIdle() []Expired {
 	}
 	slices.SortFunc(removed, func(a, b Expired) int { return strings.Compare(a.Code, b.Code) })
 	return removed
+}
+
+// isComplete reports whether the room currently holds a completed game.
+func (r *room) isComplete() bool {
+	if r.state == nil {
+		return false
+	}
+	snapshot, err := r.state.Snapshot()
+	return err == nil && snapshot.Complete
 }
 
 // idleState names the room's state and its idle timeout. A started game is

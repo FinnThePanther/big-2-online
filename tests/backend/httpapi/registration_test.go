@@ -490,10 +490,15 @@ func TestRegistrationRejectionsUseResultShapeAndCreateNoMembership(t *testing.T)
 			continue
 		}
 		path := "/rooms"
-		if strings.Contains(f.Raw, `"join_room"`) {
+		id := createID
+		switch {
+		case strings.Contains(f.Raw, `"telegram_create_room"`):
+			path = "/telegram/rooms"
+			id = tgCreateID
+		case strings.Contains(f.Raw, `"join_room"`):
 			path = "/rooms/join"
 		}
-		cases = append(cases, rejectionCase{name: "fixture " + f.Name, path: path, body: f.Raw, status: bad, code: f.ErrorCode, commandID: ptr(createID)})
+		cases = append(cases, rejectionCase{name: "fixture " + f.Name, path: path, body: f.Raw, status: bad, code: f.ErrorCode, commandID: ptr(id)})
 	}
 
 	for _, tc := range cases {

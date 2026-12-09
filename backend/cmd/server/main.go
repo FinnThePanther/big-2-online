@@ -13,6 +13,7 @@ import (
 	"big2online/backend/internal/live"
 	"big2online/backend/internal/rooms"
 	"big2online/backend/internal/service"
+	"big2online/backend/internal/telegram"
 )
 
 func main() {
@@ -27,8 +28,21 @@ func run() int {
 		return 1
 	}
 
+	var telegramVerifier *telegram.Verifier
+	if config.Telegram != nil {
+		telegramVerifier, err = telegram.NewVerifier(config.Telegram.BotToken, telegram.Options{})
+		if err != nil {
+			logger.Error("telegram verifier configuration failed", "error", err)
+			return 1
+		}
+	}
+
 	manager := rooms.New(rooms.Options{})
-	sockets, err := live.New(manager, live.Options{AllowedOrigins: config.AllowedOrigins, Logger: logger})
+	sockets, err := live.New(manager, live.Options{
+		AllowedOrigins:   config.AllowedOrigins,
+		Logger:           logger,
+		TelegramVerifier: telegramVerifier,
+	})
 	if err != nil {
 		logger.Error("server socket configuration failed")
 		return 1
