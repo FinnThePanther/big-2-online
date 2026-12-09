@@ -10,6 +10,7 @@ test:
 	cd backend && go test -race ./...
 	cd tests && go test -race ./...
 	pnpm --dir frontend test
+	node --test tests/deploy/*.test.mts
 
 gofmt-check:
 	test -z "$$(gofmt -l backend tests)"
@@ -22,7 +23,7 @@ frontend-lint:
 	pnpm --dir frontend lint
 
 format-check: gofmt-check
-	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --check . ../README.md ../docs/ ../tests/protocol/ ../tests/frontend/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json ../deploy/
+	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --check . ../README.md ../docs/ ../tests/protocol/ ../tests/frontend/ ../tests/deploy/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json ../deploy/
 
 deploy-lint:
 	pnpm --dir deploy lint
@@ -31,7 +32,7 @@ lint: vet frontend-lint deploy-lint format-check
 
 format:
 	gofmt -w backend tests
-	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --write . ../README.md ../docs/ ../tests/protocol/ ../tests/frontend/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json ../deploy/
+	pnpm --dir frontend exec prettier --ignore-path ../.gitignore --write . ../README.md ../docs/ ../tests/protocol/ ../tests/frontend/ ../tests/deploy/ ../.github/workflows/verify.yml ../pnpm-workspace.yaml ../package.json ../deploy/
 
 typecheck:
 	pnpm --dir frontend typecheck

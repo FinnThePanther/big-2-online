@@ -1,8 +1,13 @@
 package service_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"log/slog"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
 	"big2online/backend/internal/service"
@@ -33,7 +38,7 @@ func TestLoadConfigDefaultsAndValidatesPort(t *testing.T) {
 				switch key {
 				case "PORT":
 					return tc.port
-				case "WS_ALLOWED_ORIGINS":
+				case "WS_ALLOWED_ORIGINS", "TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_USERNAME", "TELEGRAM_APP_SHORT_NAME":
 					return ""
 				default:
 					t.Fatalf("unexpected environment control %q", key)
@@ -88,6 +93,8 @@ func TestLoadConfigValidatesExactAllowedOrigins(t *testing.T) {
 					return "8080"
 				case "WS_ALLOWED_ORIGINS":
 					return tc.raw
+				case "TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_USERNAME", "TELEGRAM_APP_SHORT_NAME":
+					return ""
 				default:
 					t.Fatalf("unexpected environment control %q", key)
 					return ""
@@ -110,4 +117,190 @@ func TestLoadConfigValidatesExactAllowedOrigins(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLoadConfigTelegram(t *testing.T) {
+	const (
+		validToken     = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
+		validUsername  = "Big2_Table_Bot"
+		validShortName = "Big2_Play"
+		sentinelToken  = "987654321:SUPER_SECRET_SENTINEL_TOKEN_VALUE"
+	)
+
+	t.Run("all unset disables Telegram", func(t *testing.T) {
+		config, err := service.LoadConfig(func(key string) string {
+			switch key {
+			case "PORT":
+				return "8080"
+			case "WS_ALLOWED_ORIGINS", "TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_USERNAME", "TELEGRAM_APP_SHORT_NAME":
+				return ""
+			default:
+				t.Fatalf("unexpected environment control %q", key)
+				return ""
+			}
+		})
+		if err != nil {
+			t.Fatalf("LoadConfig() error = %v; want nil", err)
+		}
+		if config.Telegram != nil {
+			t.Fatalf("LoadConfig().Telegram = %#v; want nil", config.Telegram)
+		}
+	})
+
+	for _, tc := range []struct {
+		name      string
+		token     string
+		username  string
+		shortName string
+	}{
+		{
+			name:      "standard mixed casing preserved",
+			token:     validToken,
+			username:  validUsername,
+			shortName: validShortName,
+		},
+		{
+			name:      "minimum boundary lengths and uppercase suffix",
+			token:     "1:a",
+			username:  "a_BOT",
+			shortName: "a_1",
+		},
+		{
+			name:      "maximum boundary lengths",
+			token:     "123456789012:AbCdEf0123456789_-XyZ",
+			username:  "A" + strings.Repeat("b", 28) + "bot",
+			shortName: strings.Repeat("s", 30),
+		},
+	} {
+		t.Run("valid/"+tc.name, func(t *testing.T) {
+			config, err := service.LoadConfig(func(key string) string {
+				switch key {
+				case "PORT":
+					return "8080"
+				case "WS_ALLOWED_ORIGINS":
+					return ""
+				case "TELEGRAM_BOT_TOKEN":
+					return tc.token
+				case "TELEGRAM_BOT_USERNAME":
+					return tc.username
+				case "TELEGRAM_APP_SHORT_NAME":
+					return tc.shortName
+				default:
+					t.Fatalf("unexpected environment control %q", key)
+					return ""
+				}
+			})
+			if err != nil {
+				t.Fatalf("LoadConfig() error = %v; want nil", err)
+			}
+			want := &service.TelegramConfig{
+				BotToken:     tc.token,
+				BotUsername:  tc.username,
+				AppShortName: tc.shortName,
+			}
+			if !reflect.DeepEqual(config.Telegram, want) {
+				t.Fatalf("Telegram = %#v; want %#v", config.Telegram, want)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name      string
+		token     string
+		username  string
+		shortName string
+	}{
+		// Partial subsets.
+		{name: "only token", token: sentinelToken},
+		{name: "only username", username: validUsername},
+		{name: "only short name", shortName: validShortName},
+		{name: "missing short name", token: sentinelToken, username: validUsername},
+		{name: "missing username", token: sentinelToken, shortName: validShortName},
+		{name: "missing token", username: validUsername, shortName: validShortName},
+		{name: "whitespace-only token alone", token: "   "},
+
+		// Malformed tokens.
+		{name: "token missing colon", token: "123456SECRET_NO_COLON", username: validUsername, shortName: validShortName},
+		{name: "token empty id", token: ":SECRET_NO_ID", username: validUsername, shortName: validShortName},
+		{name: "token zero id", token: "000:SECRET_ZERO_ID", username: validUsername, shortName: validShortName},
+		{name: "token non-digit id", token: "12a34:SECRET_BAD_ID", username: validUsername, shortName: validShortName},
+		{name: "token empty secret", token: "123456:", username: validUsername, shortName: validShortName},
+		{name: "token extra colon", token: "123456:abc:def", username: validUsername, shortName: validShortName},
+		{name: "token invalid secret char", token: "123456:abc/def", username: validUsername, shortName: validShortName},
+		{name: "token leading space", token: " " + sentinelToken, username: validUsername, shortName: validShortName},
+		{name: "token trailing newline", token: sentinelToken + "\n", username: validUsername, shortName: validShortName},
+		{name: "token inner space", token: "123456:abc def", username: validUsername, shortName: validShortName},
+
+		// Malformed usernames.
+		{name: "username leading @", token: sentinelToken, username: "@Big2_Bot", shortName: validShortName},
+		{name: "username too short", token: sentinelToken, username: "abot", shortName: validShortName},
+		{name: "username too long", token: sentinelToken, username: "A" + strings.Repeat("b", 29) + "bot", shortName: validShortName},
+		{name: "username starts with digit", token: sentinelToken, username: "1big2bot", shortName: validShortName},
+		{name: "username starts with underscore", token: sentinelToken, username: "_big2bot", shortName: validShortName},
+		{name: "username consecutive underscores", token: sentinelToken, username: "big2__bot", shortName: validShortName},
+		{name: "username missing bot suffix", token: sentinelToken, username: "big2_game", shortName: validShortName},
+		{name: "username hyphen", token: sentinelToken, username: "big2-bot", shortName: validShortName},
+		{name: "username whitespace", token: sentinelToken, username: " Big2_Bot", shortName: validShortName},
+
+		// Malformed short names.
+		{name: "short name too short", token: sentinelToken, username: validUsername, shortName: "ab"},
+		{name: "short name too long", token: sentinelToken, username: validUsername, shortName: strings.Repeat("a", 31)},
+		{name: "short name hyphen", token: sentinelToken, username: validUsername, shortName: "big-2"},
+		{name: "short name whitespace", token: sentinelToken, username: validUsername, shortName: "big2 "},
+	} {
+		t.Run("invalid/"+tc.name, func(t *testing.T) {
+			_, err := service.LoadConfig(func(key string) string {
+				switch key {
+				case "PORT":
+					return "8080"
+				case "WS_ALLOWED_ORIGINS":
+					return ""
+				case "TELEGRAM_BOT_TOKEN":
+					return tc.token
+				case "TELEGRAM_BOT_USERNAME":
+					return tc.username
+				case "TELEGRAM_APP_SHORT_NAME":
+					return tc.shortName
+				default:
+					t.Fatalf("unexpected environment control %q", key)
+					return ""
+				}
+			})
+			if err == nil {
+				t.Fatalf("LoadConfig accepted invalid Telegram configuration (%s)", tc.name)
+			}
+			if trimmed := strings.TrimSpace(tc.token); trimmed != "" && strings.Contains(err.Error(), trimmed) {
+				t.Fatalf("LoadConfig error leaked raw bot token: %v", err)
+			}
+		})
+	}
+
+	t.Run("TelegramConfig redacts BotToken in formatting and slog", func(t *testing.T) {
+		cfg := service.TelegramConfig{
+			BotToken:     sentinelToken,
+			BotUsername:  validUsername,
+			AppShortName: validShortName,
+		}
+		for _, rendered := range []string{fmt.Sprint(cfg), fmt.Sprintf("%#v", cfg)} {
+			if strings.Contains(rendered, sentinelToken) {
+				t.Fatalf("formatted TelegramConfig leaked BotToken: %s", rendered)
+			}
+			if !strings.Contains(rendered, validUsername) || !strings.Contains(rendered, validShortName) {
+				t.Fatalf("formatted TelegramConfig omitted public fields: %s", rendered)
+			}
+		}
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&buf, nil))
+		logger.Info("loaded", "telegram", cfg)
+		if strings.Contains(buf.String(), sentinelToken) {
+			t.Fatalf("slog output leaked BotToken: %s", buf.String())
+		}
+		marshaled, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatalf("json.Marshal(TelegramConfig) error = %v", err)
+		}
+		if strings.Contains(string(marshaled), sentinelToken) {
+			t.Fatalf("json.Marshal(TelegramConfig) leaked BotToken: %s", marshaled)
+		}
+	})
 }
