@@ -1,20 +1,39 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import DifficultyPicker from './DifficultyPicker'
-import { registrationMessage } from './flow'
+import { registrationMessage, telegramRegistrationMessage } from './flow'
 import { normalizeDisplayName, normalizeRoomCode } from '../registration/input'
 import { register } from '../registration/registration'
 import type {
   RegistrationInput,
   RegistrationOutcome,
 } from '../registration/registration'
-import { difficulties } from '../protocol/types'
+import {
+  difficulties,
+  ErrAlreadyInRoom,
+  TypeTelegramCreatePracticeRoom,
+  TypeTelegramCreateRoom,
+  TypeTelegramJoinRoom,
+} from '../protocol/types'
 import type { Difficulty } from '../protocol/types'
+import {
+  telegramRegister,
+  type TelegramActionInput,
+  type TelegramConflictContext,
+  type TelegramRegistrationOutcome,
+} from '../registration/telegram'
 import type { StoredSession } from '../session/session'
+import type { TelegramAdapter } from '../telegram/adapter'
 
 interface EntryScreenProps {
   initialRoomCode: string
   invalidInvite?: boolean
+  initialAlert?: string | null
+  telegram?: TelegramAdapter
   onRegistered: (session: StoredSession) => void
+  onConflict?: (
+    conflict: TelegramConflictContext,
+    pendingAction: TelegramActionInput,
+  ) => void
   onPendingChange?: (pending: boolean) => void
 }
 
@@ -26,18 +45,23 @@ interface FieldErrors {
 export default function EntryScreen({
   initialRoomCode,
   invalidInvite = false,
+  initialAlert = null,
+  telegram,
   onRegistered,
+  onConflict,
   onPendingChange,
 }: EntryScreenProps) {
+  const isTelegram = telegram?.isTelegram() ?? false
   const [name, setName] = useState('')
   const [code, setCode] = useState(initialRoomCode)
   const [difficulty, setDifficulty] = useState<Difficulty>(difficulties[0])
   const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [alertText, setAlertText] = useState<string | null>(
-    invalidInvite
-      ? 'That invite link is invalid. Check the link, or enter a room code below.'
-      : null,
+    initialAlert ??
+      (invalidInvite
+        ? 'That invite link is invalid. Check the link, or enter a room code below.'
+        : null),
   )
   const inFlight = useRef(false)
   const mounted = useRef(true)
@@ -59,14 +83,60 @@ export default function EntryScreen({
     if (inFlight.current) {
       return
     }
-    const displayName = normalizeDisplayName(name)
     const roomCode = normalizeRoomCode(code)
     const errors: FieldErrors = {}
-    if (displayName === null) {
-      errors.name = registrationMessage('invalid_message', null).text
-    }
     if (action === 'join_room' && roomCode === '') {
       errors.code = 'Enter the room code.'
+    }
+
+    if (isTelegram) {
+      setFieldErrors(errors)
+      setAlertText(null)
+      if (errors.code !== undefined) {
+        return
+      }
+      const initData = telegram?.getInitData() ?? ''
+      const input: TelegramActionInput =
+        action === 'create_room'
+          ? { type: TypeTelegramCreateRoom }
+          : action === 'create_practice_room'
+            ? { type: TypeTelegramCreatePracticeRoom, difficulty }
+            : { type: TypeTelegramJoinRoom, room_code: roomCode }
+      inFlight.current = true
+      pendingRef.current?.(true)
+      setPending(true)
+      let outcome: TelegramRegistrationOutcome
+      try {
+        outcome = await telegramRegister(initData, input)
+      } catch {
+        outcome = { ok: false, error: 'internal_error' }
+      } finally {
+        inFlight.current = false
+        if (mounted.current) {
+          pendingRef.current?.(false)
+          setPending(false)
+        }
+      }
+      if (!mounted.current) return
+      if (outcome.ok) {
+        onRegistered(outcome.session)
+        return
+      }
+      if (outcome.error === ErrAlreadyInRoom) {
+        if (onConflict) {
+          onConflict(outcome.conflict, input)
+        } else {
+          setAlertText(registrationMessage(outcome.error, roomCode).text)
+        }
+        return
+      }
+      setAlertText(telegramRegistrationMessage(outcome.error, roomCode))
+      return
+    }
+
+    const displayName = normalizeDisplayName(name)
+    if (displayName === null) {
+      errors.name = registrationMessage('invalid_message', null).text
     }
     setFieldErrors(errors)
     setAlertText(null)
@@ -116,24 +186,28 @@ export default function EntryScreen({
     <form className="panel" noValidate>
       <fieldset className="form-fields">
         <legend>Create or join a room</legend>
-        <label className="field">
-          Display name
-          <input
-            type="text"
-            value={name}
-            autoComplete="nickname"
-            disabled={pending}
-            aria-invalid={fieldErrors.name !== undefined}
-            aria-describedby={
-              fieldErrors.name !== undefined ? nameErrorId : undefined
-            }
-            onChange={(event) => setName(event.target.value)}
-          />
-        </label>
-        {fieldErrors.name !== undefined && (
-          <p id={nameErrorId} className="field-error" role="alert">
-            {fieldErrors.name}
-          </p>
+        {!isTelegram && (
+          <>
+            <label className="field">
+              Display name
+              <input
+                type="text"
+                value={name}
+                autoComplete="nickname"
+                disabled={pending}
+                aria-invalid={fieldErrors.name !== undefined}
+                aria-describedby={
+                  fieldErrors.name !== undefined ? nameErrorId : undefined
+                }
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+            {fieldErrors.name !== undefined && (
+              <p id={nameErrorId} className="field-error" role="alert">
+                {fieldErrors.name}
+              </p>
+            )}
+          </>
         )}
         <label className="field">
           Room code (to join)

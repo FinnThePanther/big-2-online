@@ -182,4 +182,12 @@ describe("loadTelegramScript", () => {
     );
     expect(document.head.querySelectorAll("script")).toHaveLength(0);
   });
+
+  it("treats tgWebAppStartParam in query search as a Telegram launch hint", () => {
+    const win = makeWindow({
+      location: { hash: "", search: "?tgWebAppStartParam=room_ABC234" },
+    });
+    expect(hasTelegramLaunchHint(win)).toBe(true);
+    expect(needsTelegramScript(win)).toBe(true);
+  });
 });

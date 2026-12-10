@@ -3,8 +3,14 @@ import type { ClientSnapshot } from '../net/client'
 
 export type TelegramEventName = 'activated' | 'deactivated'
 
+export interface TelegramWebAppInitDataUnsafe {
+  readonly start_param?: unknown
+  readonly auth_date?: unknown
+}
+
 export interface TelegramWebApp {
   readonly initData?: unknown
+  readonly initDataUnsafe?: TelegramWebAppInitDataUnsafe
   readonly isActive?: boolean
   isVersionAtLeast?: (version: string) => boolean
   ready?: () => void
@@ -26,6 +32,9 @@ export interface TelegramActivationHandlers {
 
 export interface TelegramAdapter {
   isTelegram(): boolean
+  getInitData(): string | null
+  getStartParam(): string | null
+  getAuthDate(): number | null
   start(): void
   isActive(): boolean
   applyThemeColor(hex: string): void
@@ -109,6 +118,44 @@ export function createTelegramAdapter(
   return {
     isTelegram(): boolean {
       return activeWebApp() !== null
+    },
+    getInitData(): string | null {
+      const app = activeWebApp()
+      if (app === null || typeof app.initData !== 'string') {
+        return null
+      }
+      return app.initData
+    },
+    getStartParam(): string | null {
+      const app = activeWebApp()
+      if (app === null) {
+        return null
+      }
+      try {
+        const raw = app.initDataUnsafe?.start_param
+        return typeof raw === 'string' && raw !== '' ? raw : null
+      } catch {
+        return null
+      }
+    },
+    getAuthDate(): number | null {
+      const app = activeWebApp()
+      if (app === null) {
+        return null
+      }
+      try {
+        const raw = app.initDataUnsafe?.auth_date
+        if (typeof raw === 'number' && Number.isFinite(raw)) {
+          return raw
+        }
+        if (typeof raw === 'string' && /^\d+$/.test(raw)) {
+          const parsed = Number(raw)
+          return Number.isFinite(parsed) ? parsed : null
+        }
+        return null
+      } catch {
+        return null
+      }
     },
     start(): void {
       const app = activeWebApp()

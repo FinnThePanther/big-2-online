@@ -1,13 +1,17 @@
 import {
+  ErrAlreadyInRoom,
   ErrCommandIDConflict,
   ErrForbidden,
   ErrGameComplete,
   ErrGameMismatch,
+  ErrGameNotComplete,
+  ErrGameNotStarted,
   ErrInternal,
   ErrInvalidMessage,
   ErrInvalidPass,
   ErrInvalidPlay,
   ErrInvalidSession,
+  ErrInvalidTelegramAuth,
   ErrNotYourTurn,
   ErrRoomFull,
   ErrRoomNotFound,
@@ -15,9 +19,9 @@ import {
   ErrRoomStarted,
   ErrStaleGameRevision,
   ErrStaleRoomRevision,
+  ErrTelegramUnavailable,
   ErrUnknownCommand,
   ErrUnsupportedVersion,
-  ErrGameNotStarted,
   StatusRejected,
   TypeCommandResult,
   TypeCreatePracticeRoom,
@@ -48,7 +52,7 @@ export interface RegistrationOptions {
   timeoutMs?: number
 }
 
-const knownErrorCodes: ReadonlySet<string> = new Set<ErrorCode>([
+export const knownErrorCodes: ReadonlySet<string> = new Set<ErrorCode>([
   ErrInvalidMessage,
   ErrUnsupportedVersion,
   ErrUnknownCommand,
@@ -60,6 +64,7 @@ const knownErrorCodes: ReadonlySet<string> = new Set<ErrorCode>([
   ErrRoomNotReady,
   ErrGameNotStarted,
   ErrGameComplete,
+  ErrGameNotComplete,
   ErrNotYourTurn,
   ErrInvalidPlay,
   ErrInvalidPass,
@@ -67,6 +72,9 @@ const knownErrorCodes: ReadonlySet<string> = new Set<ErrorCode>([
   ErrStaleGameRevision,
   ErrGameMismatch,
   ErrCommandIDConflict,
+  ErrInvalidTelegramAuth,
+  ErrAlreadyInRoom,
+  ErrTelegramUnavailable,
   ErrInternal,
 ])
 

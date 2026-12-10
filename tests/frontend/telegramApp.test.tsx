@@ -302,14 +302,38 @@ describe("App Telegram integration (AC5, AC6, AC7)", () => {
     vi.stubGlobal("WebSocket", FakeSocket);
     vi.stubGlobal(
       "fetch",
-      vi.fn(() =>
-        Promise.resolve(
+      vi.fn((url: string | URL | Request, init?: RequestInit) => {
+        if (String(url) === "/api/telegram/session") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            command_id?: string;
+          };
+          const raw = window.localStorage.getItem(SessionStorageKey);
+          const stored = raw ? (JSON.parse(raw) as typeof session) : null;
+          const response =
+            stored !== null
+              ? {
+                  ...fixtures.telegram_responses.telegram_session_active,
+                  command_id: body.command_id,
+                  ...stored,
+                }
+              : {
+                  ...fixtures.telegram_responses.telegram_session_empty,
+                  command_id: body.command_id,
+                };
+          return Promise.resolve(
+            new Response(JSON.stringify(response), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        return Promise.resolve(
           new Response(JSON.stringify({ status: "ok" }), {
             status: 200,
             headers: { "Content-Type": "application/json" },
           }),
-        ),
-      ),
+        );
+      }),
     );
     Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
       configurable: true,
@@ -451,6 +475,8 @@ describe("App Telegram integration (AC5, AC6, AC7)", () => {
       <App appearance={appearance} telegram={telegram} />,
     );
     await screen.findByText("Backend: Connected");
+    await screen.findByText(/Connecting to room ABCDEF/);
+    await act(async () => {});
 
     // Connecting: disabled.
     expect(confirmCalls()).toEqual(["disableClosingConfirmation"]);
@@ -545,6 +571,8 @@ describe("App Telegram integration (AC5, AC6, AC7)", () => {
     fake.calls.length = 0;
     const second = render(<App appearance={appearance} telegram={telegram} />);
     await screen.findByText("Backend: Connected");
+    await screen.findByText(/Connecting to room ABCDEF/);
+    await act(async () => {});
     authenticate(sockets[sockets.length - 1], fixtures.events.game_started);
     expect(confirmCalls()).toEqual(["enableClosingConfirmation"]);
     second.unmount();

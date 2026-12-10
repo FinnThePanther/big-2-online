@@ -6,6 +6,7 @@ const TelegramLaunchParamKeys = [
   'tgWebAppData',
   'tgWebAppVersion',
   'tgWebAppPlatform',
+  'tgWebAppStartParam',
 ] as const
 
 export interface TelegramWindowLike {

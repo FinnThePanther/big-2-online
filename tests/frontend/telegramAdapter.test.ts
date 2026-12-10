@@ -448,3 +448,65 @@ describe("syncTelegramTheme", () => {
     );
   });
 });
+
+describe("TelegramAdapter launch payload accessors", () => {
+  it("returns null outside Telegram", () => {
+    const adapter = createTelegramAdapter({ webApp: null });
+    expect(adapter.getInitData()).toBeNull();
+    expect(adapter.getStartParam()).toBeNull();
+    expect(adapter.getAuthDate()).toBeNull();
+  });
+
+  it("exposes initData, start_param, and numeric or string auth_date safely", () => {
+    const adapter = createTelegramAdapter({
+      webApp: {
+        initData: "auth_date=1735689600&user=%7B%22id%22%3A42%7D&hash=abc",
+        initDataUnsafe: {
+          start_param: "room_ABC234",
+          auth_date: 1735689600,
+        },
+      },
+    });
+    expect(adapter.getInitData()).toBe(
+      "auth_date=1735689600&user=%7B%22id%22%3A42%7D&hash=abc",
+    );
+    expect(adapter.getStartParam()).toBe("room_ABC234");
+    expect(adapter.getAuthDate()).toBe(1735689600);
+
+    const withStringDate = createTelegramAdapter({
+      webApp: {
+        initData: "user=42&hash=abc",
+        initDataUnsafe: {
+          start_param: "",
+          auth_date: "1735689601",
+        },
+      },
+    });
+    expect(withStringDate.getStartParam()).toBeNull();
+    expect(withStringDate.getAuthDate()).toBe(1735689601);
+  });
+
+  it("returns null when initDataUnsafe fields are invalid or throw", () => {
+    const throwingApp: TelegramWebApp = {
+      initData: "user=42&hash=abc",
+      get initDataUnsafe(): never {
+        throw new Error("denied");
+      },
+    };
+    const throwingAdapter = createTelegramAdapter({ webApp: throwingApp });
+    expect(throwingAdapter.getStartParam()).toBeNull();
+    expect(throwingAdapter.getAuthDate()).toBeNull();
+
+    const badValues = createTelegramAdapter({
+      webApp: {
+        initData: "user=42&hash=abc",
+        initDataUnsafe: {
+          start_param: 123,
+          auth_date: Number.NaN,
+        },
+      },
+    });
+    expect(badValues.getStartParam()).toBeNull();
+    expect(badValues.getAuthDate()).toBeNull();
+  });
+});
