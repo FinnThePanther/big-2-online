@@ -6,6 +6,25 @@ export type TelegramEventName =
 
 export type TelegramShareOutcome = 'sent' | 'cancelled' | 'failed'
 
+export type TelegramHapticImpactStyle =
+  'light' | 'medium' | 'heavy' | 'rigid' | 'soft'
+
+export type TelegramHapticNotificationType = 'error' | 'success' | 'warning'
+
+export interface TelegramHapticFeedback {
+  impactOccurred?: (style: TelegramHapticImpactStyle) => void
+  notificationOccurred?: (type: TelegramHapticNotificationType) => void
+  selectionChanged?: () => void
+}
+
+export interface TelegramBackButton {
+  readonly isVisible?: boolean
+  show?: () => void
+  hide?: () => void
+  onClick?: (callback: () => void) => void
+  offClick?: (callback: () => void) => void
+}
+
 export interface TelegramWebAppInitDataUnsafe {
   readonly start_param?: unknown
   readonly auth_date?: unknown
@@ -15,6 +34,8 @@ export interface TelegramWebApp {
   readonly initData?: unknown
   readonly initDataUnsafe?: TelegramWebAppInitDataUnsafe
   readonly isActive?: boolean
+  readonly HapticFeedback?: TelegramHapticFeedback
+  readonly BackButton?: TelegramBackButton
   isVersionAtLeast?: (version: string) => boolean
   ready?: () => void
   expand?: () => void
@@ -54,6 +75,13 @@ export interface TelegramAdapter {
   shareMessage(msgId: string): Promise<TelegramShareOutcome>
   openTelegramLink(url: string): boolean
   subscribeActivation(handlers: TelegramActivationHandlers): () => void
+  hapticSelectionChanged(): void
+  hapticImpact(style: TelegramHapticImpactStyle): void
+  hapticNotification(type: TelegramHapticNotificationType): void
+  showBackButton(): void
+  hideBackButton(): void
+  onBackButtonClick(handler: () => void): void
+  offBackButtonClick(handler: () => void): void
 }
 
 export interface CreateTelegramAdapterOptions {
@@ -63,6 +91,8 @@ export interface CreateTelegramAdapterOptions {
 
 const HexColorPattern = /^#[0-9a-fA-F]{6}$/
 const MinVersionBackgroundColor = '6.1'
+const MinVersionHapticFeedback = '6.1'
+const MinVersionBackButton = '6.1'
 const MinVersionClosingConfirmation = '6.2'
 const MinVersionHeaderHexColor = '6.9'
 const MinVersionDisableVerticalSwipes = '7.7'
@@ -374,6 +404,83 @@ export function createTelegramAdapter(
           app.offEvent?.('deactivated', onDeactivated),
         )
       }
+    },
+    hapticSelectionChanged(): void {
+      const app = activeWebApp()
+      if (app === null) {
+        return
+      }
+      invokeSafe(app, MinVersionHapticFeedback, () => {
+        if (typeof app.HapticFeedback?.selectionChanged === 'function') {
+          app.HapticFeedback.selectionChanged()
+        }
+      })
+    },
+    hapticImpact(style: TelegramHapticImpactStyle): void {
+      const app = activeWebApp()
+      if (app === null) {
+        return
+      }
+      invokeSafe(app, MinVersionHapticFeedback, () => {
+        if (typeof app.HapticFeedback?.impactOccurred === 'function') {
+          app.HapticFeedback.impactOccurred(style)
+        }
+      })
+    },
+    hapticNotification(type: TelegramHapticNotificationType): void {
+      const app = activeWebApp()
+      if (app === null) {
+        return
+      }
+      invokeSafe(app, MinVersionHapticFeedback, () => {
+        if (typeof app.HapticFeedback?.notificationOccurred === 'function') {
+          app.HapticFeedback.notificationOccurred(type)
+        }
+      })
+    },
+    showBackButton(): void {
+      const app = activeWebApp()
+      if (app === null) {
+        return
+      }
+      invokeSafe(app, MinVersionBackButton, () => {
+        if (typeof app.BackButton?.show === 'function') {
+          app.BackButton.show()
+        }
+      })
+    },
+    hideBackButton(): void {
+      const app = activeWebApp()
+      if (app === null) {
+        return
+      }
+      invokeSafe(app, MinVersionBackButton, () => {
+        if (typeof app.BackButton?.hide === 'function') {
+          app.BackButton.hide()
+        }
+      })
+    },
+    onBackButtonClick(handler: () => void): void {
+      const app = activeWebApp()
+      if (app === null) {
+        return
+      }
+      invokeSafe(app, MinVersionBackButton, () => {
+        if (typeof app.BackButton?.onClick === 'function') {
+          app.BackButton.onClick(handler)
+        }
+      })
+    },
+    offBackButtonClick(handler: () => void): void {
+      const app = activeWebApp()
+      if (app === null) {
+        return
+      }
+      invokeSafe(app, MinVersionBackButton, () => {
+        if (typeof app.BackButton?.offClick === 'function') {
+          app.BackButton.offClick(handler)
+        }
+      })
     },
   }
 }

@@ -25,6 +25,8 @@ import Hand from '../hand/Hand'
 import { useHandSelection } from '../hand/useHandSelection'
 import type { GameClient } from '../net/client'
 import type { Card, Difficulty, GameState, Member } from '../protocol/types'
+import type { TelegramAdapter } from '../telegram/adapter'
+import { useTelegramBackButton } from '../telegram/backButton'
 import { actionAvailability, type FeedbackGroup } from './actions'
 import {
   placementLabel,
@@ -45,6 +47,7 @@ interface GameTableProps {
   connected: boolean
   // Shown in place of the action feedback while not connected.
   connectionNotice?: ReactNode
+  telegram?: TelegramAdapter
 }
 
 // Where a card can come from or go to: an opponent seat's card back, or the
@@ -63,6 +66,7 @@ export default function GameTable({
   client,
   connected,
   connectionNotice,
+  telegram,
 }: GameTableProps) {
   const reduce = useReducedMotionPreference()
   // The previous state is stored during render, not read from a mutated ref.
@@ -144,12 +148,34 @@ export default function GameTable({
     client,
     game,
     members,
+    telegram,
   )
+  const telegramRef = useRef(telegram)
+  telegramRef.current = telegram
+  const prevWinGameRef = useRef<GameState | null>(null)
+  const celebratedGameIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    const prevGame = prevWinGameRef.current
+    prevWinGameRef.current = game
+    if (
+      prevGame !== null &&
+      prevGame.game_id === game.game_id &&
+      prevGame.placements[0] !== game.seat &&
+      game.placements[0] === game.seat &&
+      celebratedGameIdRef.current !== game.game_id
+    ) {
+      celebratedGameIdRef.current = game.game_id
+      telegramRef.current?.hapticNotification('success')
+    }
+  }, [game])
   const model = tableModel(game, members, pending?.action === 'rematch')
   // Leaving is confirmed inline, in place of the Play and Pass row.
   const [confirmingLeave, setConfirmingLeave] = useState(false)
   const stayButton = useRef<HTMLButtonElement>(null)
   const leaveQuestionId = useId()
+  useTelegramBackButton(telegram, confirmingLeave, () =>
+    setConfirmingLeave(false),
+  )
   useEffect(() => {
     if (confirmingLeave) {
       stayButton.current?.focus()
@@ -447,6 +473,7 @@ export default function GameTable({
             onToggle={(card) => {
               toggle(card)
               handTap()
+              telegram?.hapticSelectionChanged()
             }}
           />
         </div>

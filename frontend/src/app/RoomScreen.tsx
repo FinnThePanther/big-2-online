@@ -364,6 +364,7 @@ function RoomView({
         client={client}
         connected={connected}
         connectionNotice={strip}
+        telegram={telegram}
       />
     )
   }
@@ -583,7 +584,12 @@ function InRoom({
           {copyNote !== '' && <p role="status">{copyNote}</p>}
         </>
       )}
-      <LobbyPanel client={client} room={room} connected={connected} />
+      <LobbyPanel
+        client={client}
+        room={room}
+        connected={connected}
+        telegram={telegram}
+      />
     </section>
   )
 }

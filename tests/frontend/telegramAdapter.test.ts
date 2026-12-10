@@ -657,3 +657,180 @@ describe("TelegramAdapter shareMessage and openTelegramLink", () => {
     );
   });
 });
+
+describe("createTelegramAdapter HapticFeedback and BackButton (TG-07)", () => {
+  it.each<[string, TelegramWebApp | null]>([
+    ["null WebApp", null],
+    ["missing initData", {}],
+    ["empty initData", { initData: "" }],
+  ])("acts as silent no-op outside Telegram for %s", (_label, webApp) => {
+    const selectionChanged = vi.fn();
+    const impactOccurred = vi.fn();
+    const notificationOccurred = vi.fn();
+    const show = vi.fn();
+    const hide = vi.fn();
+    const onClick = vi.fn();
+    const offClick = vi.fn();
+    const adapter = createTelegramAdapter({
+      webApp:
+        webApp === null
+          ? null
+          : {
+              ...webApp,
+              HapticFeedback: {
+                selectionChanged,
+                impactOccurred,
+                notificationOccurred,
+              },
+              BackButton: { show, hide, onClick, offClick },
+            },
+    });
+
+    const handler = vi.fn();
+    adapter.hapticSelectionChanged();
+    adapter.hapticImpact("medium");
+    adapter.hapticNotification("success");
+    adapter.showBackButton();
+    adapter.hideBackButton();
+    adapter.onBackButtonClick(handler);
+    adapter.offBackButtonClick(handler);
+
+    expect(selectionChanged).not.toHaveBeenCalled();
+    expect(impactOccurred).not.toHaveBeenCalled();
+    expect(notificationOccurred).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
+    expect(hide).not.toHaveBeenCalled();
+    expect(onClick).not.toHaveBeenCalled();
+    expect(offClick).not.toHaveBeenCalled();
+  });
+
+  it("gates HapticFeedback and BackButton on Bot API 6.1 and forwards exact arguments", () => {
+    function makeAdapter(version: string | null) {
+      const selectionChanged = vi.fn();
+      const impactOccurred = vi.fn();
+      const notificationOccurred = vi.fn();
+      const show = vi.fn();
+      const hide = vi.fn();
+      const onClick = vi.fn();
+      const offClick = vi.fn();
+      const adapter = createTelegramAdapter({
+        webApp: {
+          initData: "user=%7B%22id%22%3A1%7D&hash=abc",
+          ...(version === null
+            ? {}
+            : {
+                isVersionAtLeast: (min: string) => versionAtLeast(version, min),
+              }),
+          HapticFeedback: {
+            selectionChanged,
+            impactOccurred,
+            notificationOccurred,
+          },
+          BackButton: { show, hide, onClick, offClick },
+        },
+      });
+      return {
+        adapter,
+        selectionChanged,
+        impactOccurred,
+        notificationOccurred,
+        show,
+        hide,
+        onClick,
+        offClick,
+      };
+    }
+
+    const v60 = makeAdapter("6.0");
+    const handler = vi.fn();
+    v60.adapter.hapticSelectionChanged();
+    v60.adapter.hapticImpact("medium");
+    v60.adapter.hapticNotification("error");
+    v60.adapter.showBackButton();
+    v60.adapter.hideBackButton();
+    v60.adapter.onBackButtonClick(handler);
+    v60.adapter.offBackButtonClick(handler);
+    expect(v60.selectionChanged).not.toHaveBeenCalled();
+    expect(v60.impactOccurred).not.toHaveBeenCalled();
+    expect(v60.notificationOccurred).not.toHaveBeenCalled();
+    expect(v60.show).not.toHaveBeenCalled();
+    expect(v60.hide).not.toHaveBeenCalled();
+    expect(v60.onClick).not.toHaveBeenCalled();
+    expect(v60.offClick).not.toHaveBeenCalled();
+
+    for (const version of ["6.1", null] as const) {
+      const supported = makeAdapter(version);
+      const clickHandler = vi.fn();
+      supported.adapter.hapticSelectionChanged();
+      supported.adapter.hapticImpact("medium");
+      supported.adapter.hapticImpact("light");
+      supported.adapter.hapticNotification("success");
+      supported.adapter.hapticNotification("error");
+      supported.adapter.showBackButton();
+      supported.adapter.onBackButtonClick(clickHandler);
+      supported.adapter.offBackButtonClick(clickHandler);
+      supported.adapter.hideBackButton();
+
+      expect(supported.selectionChanged).toHaveBeenCalledTimes(1);
+      expect(supported.impactOccurred).toHaveBeenNthCalledWith(1, "medium");
+      expect(supported.impactOccurred).toHaveBeenNthCalledWith(2, "light");
+      expect(supported.notificationOccurred).toHaveBeenNthCalledWith(
+        1,
+        "success",
+      );
+      expect(supported.notificationOccurred).toHaveBeenNthCalledWith(
+        2,
+        "error",
+      );
+      expect(supported.show).toHaveBeenCalledTimes(1);
+      expect(supported.hide).toHaveBeenCalledTimes(1);
+      expect(supported.onClick).toHaveBeenCalledExactlyOnceWith(clickHandler);
+      expect(supported.offClick).toHaveBeenCalledExactlyOnceWith(clickHandler);
+    }
+  });
+
+  it("handles missing sub-objects and throwing bridge methods without throwing", () => {
+    const missing = createTelegramAdapter({
+      webApp: { initData: "user=1&hash=abc", isVersionAtLeast: () => true },
+    });
+    expect(() => {
+      missing.hapticSelectionChanged();
+      missing.hapticImpact("light");
+      missing.hapticNotification("warning");
+      missing.showBackButton();
+      missing.hideBackButton();
+      missing.onBackButtonClick(() => {});
+      missing.offBackButtonClick(() => {});
+    }).not.toThrow();
+
+    const boom = () => {
+      throw new Error("bridge error");
+    };
+    const throwing = createTelegramAdapter({
+      webApp: {
+        initData: "user=1&hash=abc",
+        isVersionAtLeast: () => true,
+        HapticFeedback: {
+          selectionChanged: boom,
+          impactOccurred: boom,
+          notificationOccurred: boom,
+        },
+        BackButton: {
+          show: boom,
+          hide: boom,
+          onClick: boom,
+          offClick: boom,
+        },
+      },
+    });
+    expect(() => {
+      throwing.hapticSelectionChanged();
+      throwing.hapticImpact("medium");
+      throwing.hapticNotification("error");
+      throwing.showBackButton();
+      throwing.hideBackButton();
+      throwing.onBackButtonClick(() => {});
+      throwing.offBackButtonClick(() => {});
+    }).not.toThrow();
+  });
+});

@@ -1,15 +1,19 @@
-import { useId, useRef, useSyncExternalStore } from 'react'
+import { useId, useRef, useState, useSyncExternalStore } from 'react'
 import type {
   Appearance,
   AppearanceController,
   MotionPreference,
   Palette,
 } from './controller'
+import type { TelegramAdapter } from '../telegram/adapter'
+import { useTelegramBackButton } from '../telegram/backButton'
 
 export default function AppearancePicker({
   controller,
+  telegram,
 }: {
   controller: AppearanceController
+  telegram?: TelegramAdapter
 }) {
   const snapshot = useSyncExternalStore(
     controller.subscribe,
@@ -17,8 +21,10 @@ export default function AppearancePicker({
   )
   const dialog = useRef<HTMLDialogElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
   const titleId = useId()
   const motionHelpId = useId()
+  useTelegramBackButton(telegram, open, () => dialog.current?.close())
   return (
     <>
       <button
@@ -26,7 +32,16 @@ export default function AppearancePicker({
         type="button"
         className="secondary header-appearance"
         aria-haspopup="dialog"
-        onClick={() => dialog.current?.showModal()}
+        onClick={() => {
+          const element = dialog.current
+          if (!element) {
+            return
+          }
+          if (!element.open) {
+            element.showModal()
+          }
+          setOpen(true)
+        }}
       >
         Settings
       </button>
@@ -34,7 +49,10 @@ export default function AppearancePicker({
         ref={dialog}
         className="appearance-dialog"
         aria-labelledby={titleId}
-        onClose={() => opener.current?.focus()}
+        onClose={() => {
+          setOpen(false)
+          opener.current?.focus()
+        }}
       >
         <h2 id={titleId}>Settings</h2>
         <label className="field">
