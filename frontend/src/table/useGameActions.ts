@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef } from 'react'
 import type { GameClient, OutgoingCommand } from '../net/client'
 import type { Card, Difficulty, GameState, Member } from '../protocol/types'
+import type { TelegramAdapter } from '../telegram/adapter'
 import {
   actionReducer,
   initialActionState,
@@ -15,6 +16,7 @@ export function useGameActions(
   client: GameClient,
   game: GameState,
   members: readonly Member[],
+  telegram?: TelegramAdapter,
 ) {
   // The mount members are the baseline the first state is compared against.
   const [state, dispatch] = useReducer(actionReducer, null, () =>
@@ -23,6 +25,14 @@ export function useGameActions(
   // Set the moment a command is sent, before any re-render, so a second tap in
   // the same batch is a no-op.
   const inFlight = useRef(false)
+  const pendingCommandRef = useRef<{
+    action: GameAction
+    commandId: string
+    gameId: string
+    settled: boolean
+  } | null>(null)
+  const telegramRef = useRef(telegram)
+  telegramRef.current = telegram
   const gameRef = useRef(game)
   gameRef.current = game
   const latestGame = () => client.getSnapshot().room?.game ?? gameRef.current
@@ -34,6 +44,27 @@ export function useGameActions(
         return
       }
       if (event.type === 'command_result') {
+        const current = pendingCommandRef.current
+        if (
+          current !== null &&
+          !current.settled &&
+          event.command_id === current.commandId
+        ) {
+          current.settled = true
+          if (current.action === 'play') {
+            if (event.status === 'accepted') {
+              telegramRef.current?.hapticImpact('medium')
+            } else {
+              telegramRef.current?.hapticNotification('error')
+            }
+          } else if (current.action === 'pass') {
+            if (event.status === 'accepted') {
+              telegramRef.current?.hapticImpact('light')
+            } else {
+              telegramRef.current?.hapticNotification('error')
+            }
+          }
+        }
         dispatch({
           kind: 'result',
           result: event,
@@ -41,6 +72,12 @@ export function useGameActions(
           members: room.members,
         })
       } else {
+        if (
+          pendingCommandRef.current !== null &&
+          room.game.game_id !== pendingCommandRef.current.gameId
+        ) {
+          pendingCommandRef.current = null
+        }
         dispatch({ kind: 'state', game: room.game, members: room.members })
       }
     })
@@ -50,6 +87,7 @@ export function useGameActions(
   useEffect(() => {
     if (commandId === undefined) {
       inFlight.current = false
+      pendingCommandRef.current = null
       return
     }
     const timer = setTimeout(
@@ -110,10 +148,19 @@ export function useGameActions(
     }
     const id = command === null ? null : client.send(command)
     if (id === null) {
+      if (action === 'play' || action === 'pass') {
+        telegramRef.current?.hapticNotification('error')
+      }
       dispatch({ kind: 'send_failed', game: live })
       return
     }
     inFlight.current = true
+    pendingCommandRef.current = {
+      action,
+      commandId: id,
+      gameId: live.game_id,
+      settled: false,
+    }
     dispatch({ kind: 'sent', action, commandId: id })
   }
 

@@ -56,7 +56,7 @@ export default function AppShell({
               {status}
             </p>
             <div className="app-header-controls">
-              <AppearancePicker controller={controller} />
+              <AppearancePicker controller={controller} telegram={telegram} />
               <div className="app-header-action" ref={setSlot} />
             </div>
           </header>

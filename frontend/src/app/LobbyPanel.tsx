@@ -14,6 +14,8 @@ import {
   difficulties,
 } from '../protocol/types'
 import type { Difficulty, RoomState } from '../protocol/types'
+import type { TelegramAdapter } from '../telegram/adapter'
+import { useTelegramBackButton } from '../telegram/backButton'
 
 // A lobby command with no result keeps the controls disabled. The client
 // re-sends it after a reconnect, and the controls stay disabled until its
@@ -23,17 +25,21 @@ export default function LobbyPanel({
   client,
   room,
   connected,
+  telegram,
 }: {
   client: GameClient
   room: RoomState
   connected: boolean
+  telegram?: TelegramAdapter
 }) {
   const [state, dispatch] = useReducer(commandReducer, initialCommandState)
   // Leaving is confirmed in a dialog, so the question never moves the lobby.
   const leaveDialog = useRef<HTMLDialogElement>(null)
   const leaveButton = useRef<HTMLButtonElement>(null)
   const stayButton = useRef<HTMLButtonElement>(null)
+  const [leaveOpen, setLeaveOpen] = useState(false)
   const leaveTitleId = useId()
+  useTelegramBackButton(telegram, leaveOpen, () => leaveDialog.current?.close())
   const [difficulty, setDifficulty] = useState<Difficulty>(difficulties[0])
   const view = lobbyView(room)
   const locked = state.pending !== null || !connected
@@ -203,7 +209,13 @@ export default function LobbyPanel({
           disabled={locked}
           onClick={() => {
             dispatch({ kind: 'interact' })
-            leaveDialog.current?.showModal()
+            const dialog = leaveDialog.current
+            if (dialog) {
+              if (!dialog.open) {
+                dialog.showModal()
+              }
+              setLeaveOpen(true)
+            }
             stayButton.current?.focus()
           }}
         >
@@ -215,7 +227,10 @@ export default function LobbyPanel({
         ref={leaveDialog}
         className="appearance-dialog"
         aria-labelledby={leaveTitleId}
-        onClose={() => leaveButton.current?.focus()}
+        onClose={() => {
+          setLeaveOpen(false)
+          leaveButton.current?.focus()
+        }}
       >
         <h2 id={leaveTitleId}>Leave room {room.room_code}?</h2>
         <p>Your seat will be given up.</p>

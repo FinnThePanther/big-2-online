@@ -38,4 +38,6 @@ These rules apply to the active game, as defined in [principles.md](principles.m
 
 ## V0 non-goals
 
-V0 does not require sound, haptics, or drag-to-play.
+V0 does not require sound, haptics, or drag-to-play on the standalone web client.
+
+Telegram Mini App builds add optional native haptic feedback on supported clients. Haptics fire on card selection, accepted plays and passes, rejected or unsent plays and passes, and 1st-place wins. Server authority and standalone web behavior stay unchanged.
