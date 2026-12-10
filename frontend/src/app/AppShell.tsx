@@ -12,12 +12,14 @@ import {
   createAppearanceController,
   type AppearanceController,
 } from '../appearance/controller'
+import { syncTelegramTheme, type TelegramAdapter } from '../telegram/adapter'
 
 interface AppShellProps {
   status: ReactNode
   children: ReactNode
   notice?: ReactNode
   appearance?: AppearanceController
+  telegram?: TelegramAdapter
 }
 
 // The element HeaderAction renders into; null outside an AppShell.
@@ -28,14 +30,21 @@ export default function AppShell({
   children,
   notice,
   appearance,
+  telegram,
 }: AppShellProps) {
   const [controller] = useState(
     () => appearance ?? createAppearanceController(),
   )
   useLayoutEffect(() => {
     controller.start()
-    return () => controller.stop()
-  }, [controller])
+    const stopTelegramTheme = telegram
+      ? syncTelegramTheme(telegram, controller)
+      : undefined
+    return () => {
+      stopTelegramTheme?.()
+      controller.stop()
+    }
+  }, [controller, telegram])
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   return (
     <MotionPreferences controller={controller}>

@@ -15,12 +15,19 @@ import type { GameClient } from '../net/client'
 import type { RoomState } from '../protocol/types'
 import type { StoredSession } from '../session/session'
 import GameTable from '../table/GameTable'
+import {
+  isActiveIncompleteGame,
+  type TelegramAdapter,
+} from '../telegram/adapter'
+import { createTelegramPageLifecycle } from '../telegram/lifecycle'
 
 interface RoomScreenProps {
   session: StoredSession
   onMembershipEnded: () => void
   onStartOver: () => void
   onPendingChange?: (pending: boolean) => void
+  onActiveGameChange?: (active: boolean) => void
+  telegram?: TelegramAdapter
 }
 
 // Owns one game client per connection. The client reconnects by itself after a
@@ -30,6 +37,8 @@ export default function RoomScreen({
   onMembershipEnded,
   onStartOver,
   onPendingChange,
+  onActiveGameChange,
+  telegram,
 }: RoomScreenProps) {
   const [attempt, setAttempt] = useState(0)
   const [client, setClient] = useState<GameClient | null>(null)
@@ -37,6 +46,8 @@ export default function RoomScreen({
   endedRef.current = onMembershipEnded
   const pendingRef = useRef(onPendingChange)
   pendingRef.current = onPendingChange
+  const activeGameRef = useRef(onActiveGameChange)
+  activeGameRef.current = onActiveGameChange
 
   useEffect(() => {
     void preloadCardImages()
@@ -46,6 +57,7 @@ export default function RoomScreen({
     let current = true
     const created = createGameClient({
       sessionToken: session.session_token,
+      lifecycle: telegram ? createTelegramPageLifecycle(telegram) : undefined,
       onMembershipEnded: () => endedRef.current(),
       onPendingMutationsChange: (pending) => {
         if (current) pendingRef.current?.(pending)
@@ -57,8 +69,9 @@ export default function RoomScreen({
       current = false
       created.close()
       pendingRef.current?.(false)
+      activeGameRef.current?.(false)
     }
-  }, [session.session_token, attempt])
+  }, [session.session_token, attempt, telegram])
 
   if (client === null) {
     return <ConnectionNote roomCode={session.room_code} />
@@ -69,6 +82,7 @@ export default function RoomScreen({
       session={session}
       onRetry={() => setAttempt((value) => value + 1)}
       onStartOver={onStartOver}
+      onActiveGameChange={onActiveGameChange}
     />
   )
 }
@@ -82,10 +96,22 @@ interface RoomViewProps {
   session: StoredSession
   onRetry: () => void
   onStartOver: () => void
+  onActiveGameChange?: (active: boolean) => void
 }
 
-function RoomView({ client, session, onRetry, onStartOver }: RoomViewProps) {
+function RoomView({
+  client,
+  session,
+  onRetry,
+  onStartOver,
+  onActiveGameChange,
+}: RoomViewProps) {
   const snapshot = useSyncExternalStore(client.subscribe, client.getSnapshot)
+  const activeGame = isActiveIncompleteGame(snapshot)
+
+  useEffect(() => {
+    onActiveGameChange?.(activeGame)
+  }, [activeGame, onActiveGameChange])
 
   // A started game only falls back to the lobby when members leave or the host
   // sends a finished game back. The notice saying so is kept through later

@@ -62,7 +62,7 @@ type WithoutEnvelopeIDs<C> = C extends AuthenticateCommand
   : Omit<C, 'version' | 'command_id'>
 export type OutgoingCommand = WithoutEnvelopeIDs<ClientCommand>
 
-export type LifecycleTrigger = 'visible' | 'online' | 'pageshow'
+export type LifecycleTrigger = 'visible' | 'online' | 'pageshow' | 'activated'
 
 // The page events that make a connection worth checking or retrying now.
 export interface PageLifecycle {
@@ -178,7 +178,7 @@ function parseServerEvent(
   return { event: frame as unknown as ServerEvent }
 }
 
-function browserLifecycle(): PageLifecycle {
+export function browserLifecycle(): PageLifecycle {
   return {
     visible: () => document.visibilityState !== 'hidden',
     subscribe(listener) {

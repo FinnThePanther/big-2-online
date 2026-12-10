@@ -6,6 +6,7 @@ import RoomScreen from './RoomScreen'
 import { decideStartup, inviteFromSearch, urlWithoutRoom } from './flow'
 import { createSessionStore } from '../session/session'
 import type { StoredSession } from '../session/session'
+import type { TelegramAdapter } from '../telegram/adapter'
 import type { AppUpdates } from '../updates/controller'
 import UpdateNotice from '../updates/UpdateNotice'
 
@@ -23,12 +24,15 @@ function removeRoomParameter() {
 export default function App({
   updates = null,
   appearance,
+  telegram,
 }: {
   updates?: AppUpdates | null
   appearance?: AppearanceController
+  telegram?: TelegramAdapter
 }) {
   const pendingRef = useRef({ registration: false, mutation: false })
   const [pending, setPending] = useState(false)
+  const [activeGame, setActiveGame] = useState(false)
   const registrationPending = useCallback((value: boolean) => {
     pendingRef.current.registration = value
     setPending(value || pendingRef.current.mutation)
@@ -75,6 +79,16 @@ export default function App({
       !pendingRef.current.mutation,
     [session],
   )
+
+  const confirmClosing = screen.kind === 'room' && activeGame
+  useEffect(() => {
+    telegram?.setClosingConfirmation(confirmClosing)
+  }, [telegram, confirmClosing])
+  useEffect(() => {
+    return () => {
+      telegram?.setClosingConfirmation(false)
+    }
+  }, [telegram])
 
   // Any invite parameter — usable or not — is consumed so a reload does not
   // repeat it. A conflicting link is consumed only after the user chooses.
@@ -190,6 +204,8 @@ export default function App({
           onMembershipEnded={handleMembershipEnded}
           onStartOver={handleMembershipEnded}
           onPendingChange={mutationPending}
+          onActiveGameChange={setActiveGame}
+          telegram={telegram}
         />
       )
       break
@@ -198,6 +214,7 @@ export default function App({
   return (
     <AppShell
       appearance={appearance}
+      telegram={telegram}
       status={`Backend: ${backendStatus}`}
       notice={
         updates && (
