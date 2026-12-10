@@ -28,20 +28,35 @@ func run() int {
 		return 1
 	}
 
-	var telegramVerifier *telegram.Verifier
+	var (
+		telegramVerifier     *telegram.Verifier
+		telegramClient       *telegram.Client
+		telegramBotUsername  string
+		telegramAppShortName string
+	)
 	if config.Telegram != nil {
 		telegramVerifier, err = telegram.NewVerifier(config.Telegram.BotToken, telegram.Options{})
 		if err != nil {
 			logger.Error("telegram verifier configuration failed", "error", err)
 			return 1
 		}
+		telegramClient, err = telegram.NewClient(config.Telegram.BotToken, telegram.ClientOptions{})
+		if err != nil {
+			logger.Error("telegram client configuration failed", "error", err)
+			return 1
+		}
+		telegramBotUsername = config.Telegram.BotUsername
+		telegramAppShortName = config.Telegram.AppShortName
 	}
 
 	manager := rooms.New(rooms.Options{})
 	sockets, err := live.New(manager, live.Options{
-		AllowedOrigins:   config.AllowedOrigins,
-		Logger:           logger,
-		TelegramVerifier: telegramVerifier,
+		AllowedOrigins:       config.AllowedOrigins,
+		Logger:               logger,
+		TelegramVerifier:     telegramVerifier,
+		TelegramClient:       telegramClient,
+		TelegramBotUsername:  telegramBotUsername,
+		TelegramAppShortName: telegramAppShortName,
 	})
 	if err != nil {
 		logger.Error("server socket configuration failed")

@@ -39,9 +39,11 @@ class FakeSocket implements WebSocketLike {
 function createFakeTelegram(
   options: { isActive?: boolean; version?: string } = {},
 ) {
-  const listeners: Record<TelegramEventName, Set<() => void>> = {
+  const listeners: Record<TelegramEventName, Set<(event?: unknown) => void>> = {
     activated: new Set(),
     deactivated: new Set(),
+    shareMessageSent: new Set(),
+    shareMessageFailed: new Set(),
   };
   const webApp: TelegramWebApp = {
     initData: "user=%7B%22id%22%3A1%7D&hash=abc",

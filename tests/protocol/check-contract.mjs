@@ -24,6 +24,7 @@ const telegramRequestTypes = {
   telegram_join_room: "TelegramJoinRoomRequest",
   telegram_create_practice_room: "TelegramCreatePracticeRoomRequest",
   telegram_leave_room: "TelegramLeaveRoomRequest",
+  telegram_prepare_invite: "TelegramPrepareInviteRequest",
 };
 const telegramResponseTypes = {
   telegram_session_active: "TelegramSessionResponse",
@@ -32,6 +33,7 @@ const telegramResponseTypes = {
   telegram_join_room: "RegistrationResponse",
   telegram_create_practice_room: "RegistrationResponse",
   telegram_leave_room: "CommandResult",
+  telegram_prepare_invite: "TelegramPrepareInviteResponse",
 };
 const commandTypes = {
   authenticate: "AuthenticateCommand",
@@ -78,6 +80,7 @@ const importedTypes = [
   "TelegramRequest",
   "RegistrationResponse",
   "TelegramSessionResponse",
+  "TelegramPrepareInviteResponse",
   "ClientCommand",
   "CommandResult",
   "StateEvent",

@@ -4,18 +4,21 @@ import {
   ErrInvalidTelegramAuth,
   ErrRoomFull,
   ErrRoomNotFound,
+  ErrRoomStarted,
   ErrTelegramUnavailable,
   ErrUnsupportedVersion,
   TypeTelegramCreatePracticeRoom,
   TypeTelegramCreateRoom,
   TypeTelegramJoinRoom,
   TypeTelegramLeaveRoom,
+  TypeTelegramPrepareInvite,
   TypeTelegramSession,
   Version,
 } from "../../frontend/src/protocol/types";
 import {
   telegramLeaveRoom,
   telegramLookupSession,
+  telegramPrepareInvite,
   telegramRegister,
 } from "../../frontend/src/registration/telegram";
 import fixtures from "../protocol/fixtures.json";
@@ -391,5 +394,94 @@ describe("telegramLeaveRoom", () => {
         fetch: missingStub.fetch,
       }),
     ).toEqual({ ok: false, error: ErrRoomNotFound });
+  });
+});
+
+describe("telegramPrepareInvite", () => {
+  it("posts telegram_prepare_invite, accepts HTTP 200 payload, and maps rejections and failures", async () => {
+    expect(await telegramPrepareInvite("", "ABCDEF")).toEqual({
+      ok: false,
+      error: ErrInvalidTelegramAuth,
+    });
+
+    const okStub = fakeFetch((call) =>
+      json(
+        {
+          ...fixtures.telegram_responses.telegram_prepare_invite,
+          command_id: call.body.command_id,
+        },
+        200,
+      ),
+    );
+    expect(
+      await telegramPrepareInvite(SampleInitData, "ABCDEF", {
+        fetch: okStub.fetch,
+      }),
+    ).toEqual({
+      ok: true,
+      prepared_message_id: "msg-prepared-1",
+      expiration_date: 1735690200,
+    });
+    expect(okStub.calls[0].url).toBe("/api/telegram/rooms/invite");
+    expect(okStub.calls[0].body).toEqual({
+      version: Version,
+      type: TypeTelegramPrepareInvite,
+      command_id: expect.any(String),
+      init_data: SampleInitData,
+      room_code: "ABCDEF",
+    });
+
+    const startedStub = fakeFetch((call) =>
+      json(
+        {
+          ...fixtures.events.registration_rejected,
+          command_id: call.body.command_id,
+          error: { code: ErrRoomStarted, message: "started", reason: null },
+        },
+        409,
+      ),
+    );
+    expect(
+      await telegramPrepareInvite(SampleInitData, "ABCDEF", {
+        fetch: startedStub.fetch,
+      }),
+    ).toEqual({ ok: false, error: ErrRoomStarted });
+
+    const unavailableStub = fakeFetch((call) =>
+      json(
+        {
+          ...fixtures.events.telegram_unavailable,
+          command_id: call.body.command_id,
+        },
+        503,
+      ),
+    );
+    expect(
+      await telegramPrepareInvite(SampleInitData, "ABCDEF", {
+        fetch: unavailableStub.fetch,
+      }),
+    ).toEqual({ ok: false, error: ErrTelegramUnavailable });
+
+    const badPayloadStub = fakeFetch((call) =>
+      json(
+        {
+          ...fixtures.telegram_responses.telegram_prepare_invite,
+          command_id: call.body.command_id,
+          prepared_message_id: "",
+        },
+        200,
+      ),
+    );
+    expect(
+      await telegramPrepareInvite(SampleInitData, "ABCDEF", {
+        fetch: badPayloadStub.fetch,
+      }),
+    ).toEqual({ ok: false, error: ErrInternal });
+
+    expect(
+      await telegramPrepareInvite(SampleInitData, "ABCDEF", {
+        fetch: () => Promise.reject(new Error("offline")),
+      }),
+    ).toEqual({ ok: false, error: "network" });
   });
 });

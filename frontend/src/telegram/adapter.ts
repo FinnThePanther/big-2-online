@@ -1,7 +1,10 @@
 import type { AppearanceController } from '../appearance/controller'
 import type { ClientSnapshot } from '../net/client'
 
-export type TelegramEventName = 'activated' | 'deactivated'
+export type TelegramEventName =
+  'activated' | 'deactivated' | 'shareMessageSent' | 'shareMessageFailed'
+
+export type TelegramShareOutcome = 'sent' | 'cancelled' | 'failed'
 
 export interface TelegramWebAppInitDataUnsafe {
   readonly start_param?: unknown
@@ -21,8 +24,16 @@ export interface TelegramWebApp {
   setBottomBarColor?: (color: string) => void
   enableClosingConfirmation?: () => void
   disableClosingConfirmation?: () => void
-  onEvent?: (eventType: TelegramEventName, handler: () => void) => void
-  offEvent?: (eventType: TelegramEventName, handler: () => void) => void
+  shareMessage?: (msgId: string, callback?: (sent?: boolean) => void) => void
+  openTelegramLink?: (url: string) => void
+  onEvent?: (
+    eventType: TelegramEventName,
+    handler: (event?: unknown) => void,
+  ) => void
+  offEvent?: (
+    eventType: TelegramEventName,
+    handler: (event?: unknown) => void,
+  ) => void
 }
 
 export interface TelegramActivationHandlers {
@@ -39,6 +50,9 @@ export interface TelegramAdapter {
   isActive(): boolean
   applyThemeColor(hex: string): void
   setClosingConfirmation(enabled: boolean): void
+  canShareMessage(): boolean
+  shareMessage(msgId: string): Promise<TelegramShareOutcome>
+  openTelegramLink(url: string): boolean
   subscribeActivation(handlers: TelegramActivationHandlers): () => void
 }
 
@@ -54,6 +68,7 @@ const MinVersionHeaderHexColor = '6.9'
 const MinVersionDisableVerticalSwipes = '7.7'
 const MinVersionBottomBarColor = '7.10'
 const MinVersionActivationEvents = '8.0'
+const MinVersionShareMessage = '8.0'
 
 function readGlobalWebApp(): TelegramWebApp | null | undefined {
   try {
@@ -210,6 +225,123 @@ export function createTelegramAdapter(
         invokeSafe(app, MinVersionClosingConfirmation, () =>
           app.disableClosingConfirmation?.(),
         )
+      }
+    },
+    canShareMessage(): boolean {
+      const app = activeWebApp()
+      return (
+        app !== null &&
+        supportsVersion(app, MinVersionShareMessage) &&
+        typeof app.shareMessage === 'function'
+      )
+    },
+    shareMessage(msgId: string): Promise<TelegramShareOutcome> {
+      const app = activeWebApp()
+      if (
+        app === null ||
+        msgId === '' ||
+        !supportsVersion(app, MinVersionShareMessage) ||
+        typeof app.shareMessage !== 'function'
+      ) {
+        return Promise.resolve('failed')
+      }
+      return new Promise<TelegramShareOutcome>((resolve) => {
+        let settled = false
+        let failedReason: string | null = null
+        let callbackResolvedFalse = false
+        const canListen =
+          typeof app.onEvent === 'function' &&
+          typeof app.offEvent === 'function'
+
+        const onSent = () => {
+          finish('sent')
+        }
+        const onFailed = (event?: unknown) => {
+          const reason =
+            typeof event === 'object' &&
+            event !== null &&
+            'error' in event &&
+            typeof (event as { error?: unknown }).error === 'string'
+              ? (event as { error: string }).error
+              : 'UNKNOWN_ERROR'
+          failedReason = reason
+          finish(reason === 'USER_DECLINED' ? 'cancelled' : 'failed')
+        }
+        const cleanup = () => {
+          if (!canListen) {
+            return
+          }
+          try {
+            app.offEvent?.('shareMessageSent', onSent)
+            app.offEvent?.('shareMessageFailed', onFailed)
+          } catch {
+            // Bridge cleanup errors must never disrupt gameplay.
+          }
+        }
+        const finish = (outcome: TelegramShareOutcome) => {
+          if (settled) {
+            return
+          }
+          settled = true
+          cleanup()
+          resolve(outcome)
+        }
+
+        if (canListen) {
+          try {
+            app.onEvent?.('shareMessageSent', onSent)
+            app.onEvent?.('shareMessageFailed', onFailed)
+          } catch {
+            // Fall back to callback-only settlement if event registration throws.
+          }
+        }
+
+        try {
+          app.shareMessage?.(msgId, (sent) => {
+            if (sent === true) {
+              finish('sent')
+              return
+            }
+            if (failedReason !== null) {
+              finish(failedReason === 'USER_DECLINED' ? 'cancelled' : 'failed')
+              return
+            }
+            if (callbackResolvedFalse) {
+              return
+            }
+            callbackResolvedFalse = true
+            // Wait one microtask in case Telegram emits shareMessageFailed
+            // synchronously right after invoking the callback with false.
+            queueMicrotask(() => {
+              if (settled) {
+                return
+              }
+              finish(
+                failedReason !== null && failedReason !== 'USER_DECLINED'
+                  ? 'failed'
+                  : 'cancelled',
+              )
+            })
+          })
+        } catch {
+          finish('failed')
+        }
+      })
+    },
+    openTelegramLink(url: string): boolean {
+      const app = activeWebApp()
+      if (
+        app === null ||
+        url === '' ||
+        typeof app.openTelegramLink !== 'function'
+      ) {
+        return false
+      }
+      try {
+        app.openTelegramLink(url)
+        return true
+      } catch {
+        return false
       }
     },
     subscribeActivation(handlers: TelegramActivationHandlers): () => void {

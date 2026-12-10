@@ -37,6 +37,14 @@ type TelegramSessionResult struct {
 	AutoLeft  *TelegramLeaveResult
 }
 
+// TelegramInviteInfo captures the public lobby metadata needed to prepare a
+// Telegram invite card for an unstarted room with open seats.
+type TelegramInviteInfo struct {
+	RoomCode      string
+	PlayerCount   int
+	AllowTriplets bool
+}
+
 type preparedTelegramLeave struct {
 	room         *room
 	candidate    room
@@ -278,6 +286,31 @@ func (m *Manager) LeaveTelegramSession(telegramUserID int64, code string) (Teleg
 		return TelegramLeaveResult{}, err
 	}
 	return m.commitTelegramLeave(prepared), nil
+}
+
+// TelegramInviteRoom checks that telegramUserID holds an active seat in code
+// and that the room is an unstarted lobby with fewer than four members.
+func (m *Manager) TelegramInviteRoom(telegramUserID int64, code string) (TelegramInviteInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if telegramUserID <= 0 {
+		return TelegramInviteInfo{}, ErrInvalidCommand
+	}
+	r, _, ok := m.resolveTelegramSeat(telegramUserID)
+	if !ok || r.code != strings.ToUpper(strings.TrimSpace(code)) {
+		return TelegramInviteInfo{}, ErrRoomNotFound
+	}
+	if r.state != nil {
+		return TelegramInviteInfo{}, ErrRoomStarted
+	}
+	if len(r.members) >= 4 {
+		return TelegramInviteInfo{}, ErrRoomFull
+	}
+	return TelegramInviteInfo{
+		RoomCode:      r.code,
+		PlayerCount:   len(r.members),
+		AllowTriplets: r.rules.AllowTriplets,
+	}, nil
 }
 
 // resolveTelegramSeat requires m.mu and verifies the indexed seat still exists
