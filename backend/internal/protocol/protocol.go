@@ -28,6 +28,7 @@ const (
 	TypeTelegramJoinRoom           = "telegram_join_room"
 	TypeTelegramCreatePracticeRoom = "telegram_create_practice_room"
 	TypeTelegramLeaveRoom          = "telegram_leave_room"
+	TypeTelegramPrepareInvite      = "telegram_prepare_invite"
 	TypeAuthenticate               = "authenticate"
 	TypeSetReady                   = "set_ready"
 	TypeSetRules                   = "set_rules"
@@ -173,6 +174,12 @@ type TelegramLeaveRoomRequest struct {
 	RoomCode string `json:"room_code"`
 }
 
+type TelegramPrepareInviteRequest struct {
+	Command
+	InitData string `json:"init_data"`
+	RoomCode string `json:"room_code"`
+}
+
 type AuthenticateCommand struct {
 	Command
 	SessionToken string `json:"session_token"`
@@ -249,6 +256,15 @@ type TelegramSessionResponse struct {
 	SessionToken *string `json:"session_token"`
 	RoomCode     *string `json:"room_code"`
 	PlayerID     *string `json:"player_id"`
+}
+
+// TelegramPrepareInviteResponse returns a single-use prepared inline message
+// identifier and Unix expiration timestamp for Telegram WebApp.shareMessage.
+type TelegramPrepareInviteResponse struct {
+	Envelope
+	CommandID         string `json:"command_id"`
+	PreparedMessageID string `json:"prepared_message_id"`
+	ExpirationDate    int64  `json:"expiration_date"`
 }
 
 type Error struct {

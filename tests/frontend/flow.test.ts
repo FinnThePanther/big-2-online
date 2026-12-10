@@ -8,8 +8,10 @@ import {
   registrationMessage,
   roomFromSearch,
   shareUrl,
+  telegramDirectLink,
   telegramInviteFromLaunch,
   telegramRegistrationMessage,
+  telegramShareFallbackUrl,
   urlWithoutRoom,
   urlWithoutTelegramInvite,
 } from "../../frontend/src/app/flow";
@@ -249,6 +251,28 @@ describe("Telegram start_param parsing, precedence, and consumption", () => {
     );
     expect(telegramRegistrationMessage("telegram_unavailable", null)).toBe(
       "Telegram sign-in is currently unavailable. Try again later.",
+    );
+  });
+
+  it("builds Direct Links that round-trip through parseTelegramStartParam and builds share fallback URLs", () => {
+    const direct = telegramDirectLink(
+      { botUsername: "Big2TableBot", appShortName: "big2" },
+      " abc234 ",
+    );
+    expect(direct).toBe("https://t.me/Big2TableBot/big2?startapp=room_ABC234");
+    const parsedDirect = new URL(direct);
+    expect(
+      parseTelegramStartParam(parsedDirect.searchParams.get("startapp") ?? ""),
+    ).toEqual({ kind: "join", roomCode: "ABC234" });
+
+    const fallback = telegramShareFallbackUrl(direct, "abc234");
+    const parsedFallback = new URL(fallback);
+    expect(parsedFallback.origin + parsedFallback.pathname).toBe(
+      "https://t.me/share/url",
+    );
+    expect(parsedFallback.searchParams.get("url")).toBe(direct);
+    expect(parsedFallback.searchParams.get("text")).toBe(
+      "Join my Big 2 Online table (Room ABC234)",
     );
   });
 });

@@ -23,6 +23,7 @@ const tgCreateCommandID = "55555555-5555-4555-8555-555555555555"
 const tgJoinCommandID = "66666666-6666-4666-8666-666666666666"
 const tgPracticeCommandID = "77777777-7777-4777-8777-777777777777"
 const tgLeaveCommandID = "88888888-8888-4888-8888-888888888888"
+const tgInviteCommandID = "99999999-9999-4999-8999-999999999999"
 const syntheticInitData = "auth_date=1735689600&user=%7B%22id%22%3A42%2C%22first_name%22%3A%22Ada%22%7D&hash=0000000000000000000000000000000000000000000000000000000000000000"
 const sessionToken = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 const joinToken = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
@@ -161,6 +162,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 		{"telegram_join_room", "telegram_join_room"},
 		{"telegram_create_practice_room", "telegram_create_practice_room"},
 		{"telegram_leave_room", "telegram_leave_room"},
+		{"telegram_prepare_invite", "telegram_prepare_invite"},
 	} {
 		t.Run("telegram_correlation/"+pair.response, func(t *testing.T) {
 			request := decodeJSON(t, fixtures["telegram_requests"][pair.request]).(map[string]any)
@@ -246,6 +248,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 		{"telegram_requests", "telegram_join_room", protocol.TelegramJoinRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeTelegramJoinRoom), CommandID: tgJoinCommandID}, InitData: syntheticInitData, RoomCode: "ABCDEF"}, nil},
 		{"telegram_requests", "telegram_create_practice_room", protocol.TelegramCreatePracticeRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeTelegramCreatePracticeRoom), CommandID: tgPracticeCommandID}, InitData: syntheticInitData, Difficulty: protocol.DifficultyHard}, nil},
 		{"telegram_requests", "telegram_leave_room", protocol.TelegramLeaveRoomRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeTelegramLeaveRoom), CommandID: tgLeaveCommandID}, InitData: syntheticInitData, RoomCode: "ABCDEF"}, nil},
+		{"telegram_requests", "telegram_prepare_invite", protocol.TelegramPrepareInviteRequest{Command: protocol.Command{Envelope: envelope(protocol.TypeTelegramPrepareInvite), CommandID: tgInviteCommandID}, InitData: syntheticInitData, RoomCode: "ABCDEF"}, nil},
 		{"commands", "authenticate", protocol.AuthenticateCommand{Command: command(protocol.TypeAuthenticate), SessionToken: sessionToken}, nil},
 		{"commands", "set_ready", protocol.SetReadyCommand{RoomMutationCommand: roomCommand(protocol.TypeSetReady), Ready: false}, nil},
 		{"commands", "set_rules", protocol.SetRulesCommand{RoomMutationCommand: roomCommand(protocol.TypeSetRules), Rules: protocol.Rules{AllowTriplets: true}}, nil},
@@ -273,6 +276,7 @@ func TestMessagesMatchSharedWireFixtures(t *testing.T) {
 		{"telegram_responses", "telegram_join_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: tgJoinCommandID, SessionToken: joinToken, RoomCode: "ABCDEF", PlayerID: "player-b"}, nil},
 		{"telegram_responses", "telegram_create_practice_room", protocol.RegistrationResponse{Envelope: envelope(protocol.TypeSessionCreated), CommandID: tgPracticeCommandID, SessionToken: practiceToken, RoomCode: "ABCDEF", PlayerID: "player-a"}, nil},
 		{"telegram_responses", "telegram_leave_room", protocol.CommandResult{Envelope: envelope(protocol.TypeCommandResult), CommandID: pointer(tgLeaveCommandID), Status: protocol.StatusAccepted, RoomCode: pointer("ABCDEF"), RoomRevision: pointer(int64(3))}, nil},
+		{"telegram_responses", "telegram_prepare_invite", protocol.TelegramPrepareInviteResponse{Envelope: envelope(protocol.TypeTelegramPrepareInvite), CommandID: tgInviteCommandID, PreparedMessageID: "msg-prepared-1", ExpirationDate: 1735690200}, nil},
 		{"events", "lobby", protocol.StateEvent{Envelope: envelope(protocol.TypeStateSnapshot), State: lobby}, nil},
 		{"events", "room_updated", protocol.StateEvent{Envelope: envelope(protocol.TypeRoomUpdated), State: withBot}, nil},
 		{"events", "game_started", protocol.StateEvent{Envelope: envelope(protocol.TypeGameStarted), State: state(opening, 9)}, own},

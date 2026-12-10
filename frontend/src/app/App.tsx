@@ -41,6 +41,10 @@ import {
 import { createSessionStore } from '../session/session'
 import type { SessionStore, StoredSession } from '../session/session'
 import type { TelegramAdapter } from '../telegram/adapter'
+import {
+  fetchTelegramConfig,
+  type TelegramPublicConfig,
+} from '../telegram/config'
 import type { AppUpdates } from '../updates/controller'
 import UpdateNotice from '../updates/UpdateNotice'
 
@@ -203,6 +207,8 @@ export default function App({
     setPending(value || pendingRef.current.registration)
   }, [])
   const [backendStatus, setBackendStatus] = useState<BackendStatus>('Checking')
+  const [telegramConfig, setTelegramConfig] =
+    useState<TelegramPublicConfig | null>(null)
   const [start] = useState<StartupContext>(() => {
     const store = createSessionStore()
     const isTelegram = telegram?.isTelegram() ?? false
@@ -291,6 +297,21 @@ export default function App({
     removeTelegramInviteParameters()
     markStartParamConsumed(start.telegramAuthDate, start.telegramRawStartParam)
   }, [start.telegramAuthDate, start.telegramRawStartParam])
+
+  useEffect(() => {
+    if (!start.isTelegram) {
+      return
+    }
+    let cancelled = false
+    void fetchTelegramConfig().then((config) => {
+      if (!cancelled) {
+        setTelegramConfig(config)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [start.isTelegram])
 
   // Web: any invite parameter — usable or not — is consumed so a reload does
   // not repeat it. A conflicting link is consumed only after the user chooses.
@@ -907,6 +928,7 @@ export default function App({
           onPendingChange={mutationPending}
           onActiveGameChange={setActiveGame}
           telegram={telegram}
+          telegramConfig={telegramConfig}
         />
       )
       break

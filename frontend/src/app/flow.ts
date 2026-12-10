@@ -2,6 +2,7 @@ import { normalizeRoomCode } from '../registration/input'
 import type { RegistrationFailure } from '../registration/registration'
 import type { CloseInfo } from '../net/client'
 import type { StoredSession } from '../session/session'
+import type { TelegramPublicConfig } from '../telegram/config'
 
 export type InviteFromSearch =
   { kind: 'none' } | { kind: 'join'; roomCode: string } | { kind: 'invalid' }
@@ -140,6 +141,23 @@ export function urlWithoutRoom(href: string): string {
 
 export function shareUrl(origin: string, roomCode: string): string {
   return `${origin}/?room=${encodeURIComponent(roomCode)}`
+}
+
+export function telegramDirectLink(
+  config: TelegramPublicConfig,
+  roomCode: string,
+): string {
+  const code = normalizeRoomCode(roomCode)
+  return `https://t.me/${config.botUsername}/${config.appShortName}?startapp=room_${encodeURIComponent(code)}`
+}
+
+export function telegramShareFallbackUrl(
+  inviteUrl: string,
+  roomCode: string,
+): string {
+  const code = normalizeRoomCode(roomCode)
+  const text = `Join my Big 2 Online table (Room ${code})`
+  return `https://t.me/share/url?url=${encodeURIComponent(inviteUrl)}&text=${encodeURIComponent(text)}`
 }
 
 export type StartupDecision =

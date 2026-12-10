@@ -18,6 +18,7 @@ export const TypeTelegramCreateRoom = 'telegram_create_room'
 export const TypeTelegramCreatePracticeRoom = 'telegram_create_practice_room'
 export const TypeTelegramJoinRoom = 'telegram_join_room'
 export const TypeTelegramLeaveRoom = 'telegram_leave_room'
+export const TypeTelegramPrepareInvite = 'telegram_prepare_invite'
 export const TypeAuthenticate = 'authenticate'
 export const TypeSetReady = 'set_ready'
 export const TypeSetRules = 'set_rules'
@@ -208,12 +209,18 @@ export interface TelegramLeaveRoomRequest extends Command {
   init_data: string
   room_code: string
 }
+export interface TelegramPrepareInviteRequest extends Command {
+  type: typeof TypeTelegramPrepareInvite
+  init_data: string
+  room_code: string
+}
 export type TelegramRequest =
   | TelegramSessionRequest
   | TelegramCreateRoomRequest
   | TelegramCreatePracticeRoomRequest
   | TelegramJoinRoomRequest
   | TelegramLeaveRoomRequest
+  | TelegramPrepareInviteRequest
 export interface AuthenticateCommand extends Command {
   type: typeof TypeAuthenticate
   session_token: string
@@ -292,6 +299,12 @@ export type TelegramSessionResponse = Envelope & {
     | { session_token: string; room_code: string; player_id: string }
     | { session_token: null; room_code: null; player_id: null }
   )
+export interface TelegramPrepareInviteResponse extends Envelope {
+  type: typeof TypeTelegramPrepareInvite
+  command_id: string
+  prepared_message_id: string
+  expiration_date: number
+}
 export type PlayRejectionReason =
   | 'already_passed'
   | 'invalid_card_count'

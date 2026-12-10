@@ -5,8 +5,14 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
-import { closedView, shareUrl, telegramRegistrationMessage } from './flow'
-import { departureNotice } from './lobby'
+import {
+  closedView,
+  shareUrl,
+  telegramDirectLink,
+  telegramRegistrationMessage,
+  telegramShareFallbackUrl,
+} from './flow'
+import { departureNotice, lobbyErrorMessage } from './lobby'
 import LobbyPanel from './LobbyPanel'
 import ReconnectStrip from './ReconnectStrip'
 import { preloadCardImages } from '../cards/cards'
@@ -21,9 +27,11 @@ import {
   type RoomState,
 } from '../protocol/types'
 import {
+  telegramPrepareInvite,
   telegramRegister,
   type TelegramActionInput,
   type TelegramConflictContext,
+  type TelegramPrepareInviteOutcome,
   type TelegramRegistrationOutcome,
 } from '../registration/telegram'
 import type { StoredSession } from '../session/session'
@@ -32,6 +40,10 @@ import {
   isActiveIncompleteGame,
   type TelegramAdapter,
 } from '../telegram/adapter'
+import {
+  fetchTelegramConfig,
+  type TelegramPublicConfig,
+} from '../telegram/config'
 import { createTelegramPageLifecycle } from '../telegram/lifecycle'
 
 interface RoomScreenProps {
@@ -47,6 +59,7 @@ interface RoomScreenProps {
   onPendingChange?: (pending: boolean) => void
   onActiveGameChange?: (active: boolean) => void
   telegram?: TelegramAdapter
+  telegramConfig?: TelegramPublicConfig | null
 }
 
 // Owns one game client per connection. The client reconnects by itself after a
@@ -61,6 +74,7 @@ export default function RoomScreen({
   onPendingChange,
   onActiveGameChange,
   telegram,
+  telegramConfig,
 }: RoomScreenProps) {
   const [attempt, setAttempt] = useState(0)
   const [client, setClient] = useState<GameClient | null>(null)
@@ -185,6 +199,8 @@ export default function RoomScreen({
       seatEnded={seatEnded}
       onStartOver={onStartOver}
       onActiveGameChange={onActiveGameChange}
+      telegram={telegram}
+      telegramConfig={telegramConfig}
     />
   )
 }
@@ -203,6 +219,8 @@ interface RoomViewProps {
   seatEnded: boolean
   onStartOver: () => void
   onActiveGameChange?: (active: boolean) => void
+  telegram?: TelegramAdapter
+  telegramConfig?: TelegramPublicConfig | null
 }
 
 function RoomView({
@@ -215,6 +233,8 @@ function RoomView({
   seatEnded,
   onStartOver,
   onActiveGameChange,
+  telegram,
+  telegramConfig,
 }: RoomViewProps) {
   const snapshot = useSyncExternalStore(client.subscribe, client.getSnapshot)
   const activeGame = isActiveIncompleteGame(snapshot)
@@ -354,6 +374,8 @@ function RoomView({
       connected={connected}
       strip={strip}
       notice={notice}
+      telegram={telegram}
+      telegramConfig={telegramConfig}
     />
   )
 }
@@ -364,27 +386,147 @@ function InRoom({
   connected,
   strip,
   notice,
+  telegram,
+  telegramConfig,
 }: {
   client: GameClient
   room: RoomState
   connected: boolean
   strip: ReactNode
   notice: string | null
+  telegram?: TelegramAdapter
+  telegramConfig?: TelegramPublicConfig | null
 }) {
   const roomCode = room.room_code
-  const link = shareUrl(window.location.origin, roomCode)
+  const isTelegram = telegram?.isTelegram() ?? false
+  const [loadedConfig, setLoadedConfig] = useState<TelegramPublicConfig | null>(
+    null,
+  )
+  const effectiveConfig =
+    telegramConfig !== undefined ? telegramConfig : loadedConfig
+  const webLink = shareUrl(window.location.origin, roomCode)
+  const link =
+    isTelegram && effectiveConfig !== null
+      ? telegramDirectLink(effectiveConfig, roomCode)
+      : webLink
   const linkField = useRef<HTMLInputElement>(null)
+  const inRoomMounted = useRef(true)
+  const invitingRef = useRef(false)
   const [copyNote, setCopyNote] = useState('')
+  const [inviting, setInviting] = useState(false)
+  const [shareStatus, setShareStatus] = useState<string | null>(null)
+  const [shareError, setShareError] = useState<string | null>(null)
 
-  async function copy() {
+  useEffect(() => {
+    inRoomMounted.current = true
+    return () => {
+      inRoomMounted.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isTelegram || telegramConfig !== undefined) {
+      return
+    }
+    let cancelled = false
+    void fetchTelegramConfig().then((config) => {
+      if (!cancelled) {
+        setLoadedConfig(config)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [isTelegram, telegramConfig])
+
+  async function copyWeb() {
     try {
-      await navigator.clipboard.writeText(link)
+      await navigator.clipboard.writeText(webLink)
       setCopyNote('Link copied.')
     } catch {
       linkField.current?.select()
       setCopyNote('Copy the link above.')
     }
   }
+
+  async function copyTelegram() {
+    setShareError(null)
+    try {
+      await navigator.clipboard.writeText(link)
+      if (inRoomMounted.current) {
+        setShareStatus('Link copied.')
+      }
+    } catch {
+      if (inRoomMounted.current) {
+        setShareStatus(`Couldn't copy link. Share room code ${roomCode}.`)
+      }
+    }
+  }
+
+  function openShareFallback() {
+    if (
+      telegram?.openTelegramLink(telegramShareFallbackUrl(link, roomCode)) !==
+      true
+    ) {
+      setShareError("Couldn't open Telegram share. Use Copy link instead.")
+    }
+  }
+
+  async function invite() {
+    if (!telegram || invitingRef.current) {
+      return
+    }
+    setShareStatus(null)
+    setShareError(null)
+    if (!telegram.canShareMessage()) {
+      openShareFallback()
+      return
+    }
+    invitingRef.current = true
+    setInviting(true)
+    const initData = telegram.getInitData() ?? ''
+    let outcome: TelegramPrepareInviteOutcome
+    try {
+      outcome = await telegramPrepareInvite(initData, roomCode)
+    } catch {
+      outcome = { ok: false, error: 'internal_error' }
+    }
+    if (!inRoomMounted.current) {
+      invitingRef.current = false
+      return
+    }
+    if (!outcome.ok) {
+      invitingRef.current = false
+      setInviting(false)
+      if (outcome.error === ErrRoomStarted || outcome.error === ErrRoomFull) {
+        setShareError(lobbyErrorMessage(outcome.error))
+        return
+      }
+      openShareFallback()
+      return
+    }
+    let shareOutcome: 'sent' | 'cancelled' | 'failed'
+    try {
+      shareOutcome = await telegram.shareMessage(outcome.prepared_message_id)
+    } catch {
+      shareOutcome = 'failed'
+    } finally {
+      invitingRef.current = false
+    }
+    if (!inRoomMounted.current) {
+      return
+    }
+    setInviting(false)
+    if (shareOutcome === 'sent') {
+      setShareStatus('Invite sent.')
+      return
+    }
+    if (shareOutcome === 'failed') {
+      openShareFallback()
+    }
+  }
+
+  const inviteDisabled = inviting || !connected || room.members.length >= 4
 
   return (
     <section className="panel">
@@ -393,22 +535,54 @@ function InRoom({
       </h2>
       {connected ? <p role="status">Connection: Connected</p> : strip}
       {notice !== null && <p role="status">{notice}</p>}
-      <label className="field">
-        Share link
-        <input
-          ref={linkField}
-          type="text"
-          readOnly
-          value={link}
-          onFocus={(event) => event.currentTarget.select()}
-        />
-      </label>
-      <div className="actions">
-        <button type="button" onClick={() => void copy()}>
-          Copy link
-        </button>
-      </div>
-      {copyNote !== '' && <p role="status">{copyNote}</p>}
+      {isTelegram ? (
+        <>
+          <div className="actions">
+            <button
+              type="button"
+              disabled={inviteDisabled}
+              onClick={() => void invite()}
+            >
+              Invite friends
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => void copyTelegram()}
+            >
+              Copy link
+            </button>
+          </div>
+          {inviting && <p role="status">Preparing invite…</p>}
+          {!inviting && shareStatus !== null && (
+            <p role="status">{shareStatus}</p>
+          )}
+          {shareError !== null && (
+            <p className="form-error" role="alert">
+              {shareError}
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <label className="field">
+            Share link
+            <input
+              ref={linkField}
+              type="text"
+              readOnly
+              value={webLink}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          </label>
+          <div className="actions">
+            <button type="button" onClick={() => void copyWeb()}>
+              Copy link
+            </button>
+          </div>
+          {copyNote !== '' && <p role="status">{copyNote}</p>}
+        </>
+      )}
       <LobbyPanel client={client} room={room} connected={connected} />
     </section>
   )

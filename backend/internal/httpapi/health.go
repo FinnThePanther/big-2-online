@@ -56,6 +56,7 @@ func Handler(sockets *live.Server, opts ...Options) http.Handler {
 		mux.HandleFunc("POST /telegram/rooms/join", sockets.TelegramJoinRoom)
 		mux.HandleFunc("POST /telegram/rooms/practice", sockets.TelegramCreatePracticeRoom)
 		mux.HandleFunc("POST /telegram/session/leave", sockets.TelegramLeaveRoom)
+		mux.HandleFunc("POST /telegram/rooms/invite", sockets.TelegramPrepareInvite)
 	}
 	return mux
 }

@@ -9,9 +9,12 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"sync"
+	"time"
 
 	"big2online/backend/internal/protocol"
 	"big2online/backend/internal/rooms"
+	"big2online/backend/internal/telegram"
 	"github.com/gorilla/websocket"
 )
 
@@ -42,6 +45,11 @@ func (s *Server) TelegramCreatePracticeRoom(w http.ResponseWriter, r *http.Reque
 // TelegramLeaveRoom handles POST /telegram/session/leave.
 func (s *Server) TelegramLeaveRoom(w http.ResponseWriter, r *http.Request) {
 	s.handleTelegram(w, r, protocol.TypeTelegramLeaveRoom)
+}
+
+// TelegramPrepareInvite handles POST /telegram/rooms/invite.
+func (s *Server) TelegramPrepareInvite(w http.ResponseWriter, r *http.Request) {
+	s.handleTelegram(w, r, protocol.TypeTelegramPrepareInvite)
 }
 
 type telegramRequest struct {
@@ -82,7 +90,7 @@ func decodeTelegramRequest(raw []byte, route string) telegramRequest {
 	keys := []string{"version", "type", "command_id", "init_data"}
 	switch r.kind {
 	case protocol.TypeTelegramSession, protocol.TypeTelegramCreateRoom:
-	case protocol.TypeTelegramJoinRoom, protocol.TypeTelegramLeaveRoom:
+	case protocol.TypeTelegramJoinRoom, protocol.TypeTelegramLeaveRoom, protocol.TypeTelegramPrepareInvite:
 		keys = append(keys, "room_code")
 	case protocol.TypeTelegramCreatePracticeRoom:
 		keys = append(keys, "difficulty")
@@ -93,7 +101,7 @@ func decodeTelegramRequest(raw []byte, route string) telegramRequest {
 	if r.kind != route || !shape(fields, keys) || !text(fields["init_data"], &r.initData) {
 		return r
 	}
-	if (r.kind == protocol.TypeTelegramJoinRoom || r.kind == protocol.TypeTelegramLeaveRoom) && !text(fields["room_code"], &r.roomCode) {
+	if (r.kind == protocol.TypeTelegramJoinRoom || r.kind == protocol.TypeTelegramLeaveRoom || r.kind == protocol.TypeTelegramPrepareInvite) && !text(fields["room_code"], &r.roomCode) {
 		return r
 	}
 	if r.kind == protocol.TypeTelegramCreatePracticeRoom {
@@ -129,7 +137,8 @@ func (s *Server) handleTelegram(w http.ResponseWriter, r *http.Request, route st
 		s.telegramRejected(w, route, request.id, nil, request.code, nil, nil)
 		return
 	}
-	if s.options.TelegramVerifier == nil {
+	if s.options.TelegramVerifier == nil ||
+		(route == protocol.TypeTelegramPrepareInvite && (s.options.TelegramClient == nil || s.options.TelegramBotUsername == "" || s.options.TelegramAppShortName == "")) {
 		s.telegramRejected(w, route, request.id, nil, protocol.ErrTelegramUnavailable, nil, nil)
 		return
 	}
@@ -140,7 +149,7 @@ func (s *Server) handleTelegram(w http.ResponseWriter, r *http.Request, route st
 	}
 
 	var roomAttr []slog.Attr
-	if route == protocol.TypeTelegramJoinRoom || route == protocol.TypeTelegramLeaveRoom {
+	if route == protocol.TypeTelegramJoinRoom || route == protocol.TypeTelegramLeaveRoom || route == protocol.TypeTelegramPrepareInvite {
 		roomAttr = roomCodeAttr(request.roomCode)
 	}
 
@@ -172,6 +181,38 @@ func (s *Server) handleTelegram(w http.ResponseWriter, r *http.Request, route st
 			return
 		}
 		writeRegistration(w, http.StatusOK, mutationResult(request.id, departed.Result, "", nil))
+
+	case protocol.TypeTelegramPrepareInvite:
+		info, err := s.telegramInviteRoom(verified.User.ID, request.roomCode)
+		if err != nil {
+			s.telegramRejected(w, route, request.id, roomAttr, telegramError(err), nil, err)
+			return
+		}
+		if !s.inviteLimiter.allow(verified.User.ID) {
+			s.log(slog.LevelInfo, "telegram invite rate limited", slog.String("room_code", info.RoomCode))
+			writeTelegramError(w, request.id, protocol.ErrTelegramUnavailable, nil)
+			return
+		}
+		prepared, err := s.options.TelegramClient.SavePreparedInlineMessage(r.Context(), verified.User.ID, telegram.InviteCard{
+			RoomCode:      info.RoomCode,
+			PlayerCount:   info.PlayerCount,
+			AllowTriplets: info.AllowTriplets,
+			BotUsername:   s.options.TelegramBotUsername,
+			AppShortName:  s.options.TelegramAppShortName,
+		})
+		if err != nil {
+			s.log(slog.LevelWarn, "telegram invite preparation failed",
+				slog.String("room_code", info.RoomCode),
+				slog.String("error", err.Error()))
+			writeTelegramError(w, request.id, protocol.ErrTelegramUnavailable, nil)
+			return
+		}
+		writeRegistration(w, http.StatusOK, protocol.TelegramPrepareInviteResponse{
+			Envelope:          protocol.Envelope{Version: protocol.Version, Type: protocol.TypeTelegramPrepareInvite},
+			CommandID:         *request.id,
+			PreparedMessageID: prepared.ID,
+			ExpirationDate:    prepared.ExpirationDate,
+		})
 
 	case protocol.TypeTelegramCreateRoom, protocol.TypeTelegramCreatePracticeRoom, protocol.TypeTelegramJoinRoom:
 		var result rooms.TelegramSessionResult
@@ -271,6 +312,68 @@ func (s *Server) telegramLeaveRoom(telegramUserID int64, code string) (rooms.Tel
 		s.finishTelegramLeaveLocked(departed)
 	}
 	return departed, err
+}
+
+func (s *Server) telegramInviteRoom(telegramUserID int64, code string) (rooms.TelegramInviteInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.manager.TelegramInviteRoom(telegramUserID, code)
+}
+
+const (
+	inviteRateLimitMax    = 5
+	inviteRateLimitWindow = 60 * time.Second
+)
+
+type inviteRateLimiter struct {
+	mu        sync.Mutex
+	now       func() time.Time
+	events    map[int64][]time.Time
+	lastSweep time.Time
+}
+
+func newInviteRateLimiter(now func() time.Time) *inviteRateLimiter {
+	return &inviteRateLimiter{
+		now:    now,
+		events: map[int64][]time.Time{},
+	}
+}
+
+func (l *inviteRateLimiter) allow(userID int64) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	cutoff := now.Add(-inviteRateLimitWindow)
+
+	if len(l.events) > 64 && now.Sub(l.lastSweep) >= inviteRateLimitWindow {
+		for id, timestamps := range l.events {
+			kept := filterAfter(timestamps, cutoff)
+			if len(kept) == 0 {
+				delete(l.events, id)
+			} else {
+				l.events[id] = kept
+			}
+		}
+		l.lastSweep = now
+	}
+
+	kept := filterAfter(l.events[userID], cutoff)
+	if len(kept) >= inviteRateLimitMax {
+		l.events[userID] = kept
+		return false
+	}
+	l.events[userID] = append(kept, now)
+	return true
+}
+
+func filterAfter(timestamps []time.Time, cutoff time.Time) []time.Time {
+	kept := timestamps[:0]
+	for _, ts := range timestamps {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	return kept
 }
 
 // finishTelegramLeaveLocked closes any active WebSocket held by the departed

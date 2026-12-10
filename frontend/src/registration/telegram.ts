@@ -10,6 +10,7 @@ import {
   TypeTelegramCreateRoom,
   TypeTelegramJoinRoom,
   TypeTelegramLeaveRoom,
+  TypeTelegramPrepareInvite,
   TypeTelegramSession,
   Version,
 } from '../protocol/types'
@@ -50,6 +51,10 @@ export type TelegramSessionLookupOutcome =
 export type TelegramLeaveOutcome =
   { ok: true } | { ok: false; error: RegistrationFailure }
 
+export type TelegramPrepareInviteOutcome =
+  | { ok: true; prepared_message_id: string; expiration_date: number }
+  | { ok: false; error: RegistrationFailure }
+
 const telegramActionPaths: Record<TelegramActionInput['type'], string> = {
   [TypeTelegramCreateRoom]: '/api/telegram/rooms',
   [TypeTelegramCreatePracticeRoom]: '/api/telegram/rooms/practice',
@@ -58,6 +63,7 @@ const telegramActionPaths: Record<TelegramActionInput['type'], string> = {
 
 const TelegramSessionPath = '/api/telegram/session'
 const TelegramLeavePath = '/api/telegram/session/leave'
+const TelegramInvitePath = '/api/telegram/rooms/invite'
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -307,6 +313,55 @@ export function telegramLeaveRoom(
         body.command_id === commandID
       ) {
         return { ok: true }
+      }
+      if (!ok) {
+        const code = parseRejectedCode(body)
+        if (code !== null) {
+          return { ok: false, error: code }
+        }
+      }
+      return { ok: false, error: ErrInternal }
+    },
+    () => ({ ok: false, error: 'network' }),
+  )
+}
+
+export function telegramPrepareInvite(
+  initData: string,
+  roomCode: string,
+  options: RegistrationOptions = {},
+): Promise<TelegramPrepareInviteOutcome> {
+  if (initData === '') {
+    return Promise.resolve({ ok: false, error: ErrInvalidTelegramAuth })
+  }
+  const commandID = crypto.randomUUID()
+  return postJson<TelegramPrepareInviteOutcome>(
+    TelegramInvitePath,
+    {
+      version: Version,
+      type: TypeTelegramPrepareInvite,
+      command_id: commandID,
+      init_data: initData,
+      room_code: roomCode,
+    },
+    options,
+    (status, ok, body) => {
+      if (!isObject(body)) {
+        return { ok: false, error: ErrInternal }
+      }
+      if (
+        status === 200 &&
+        body.version === Version &&
+        body.type === TypeTelegramPrepareInvite &&
+        body.command_id === commandID &&
+        nonEmptyString(body.prepared_message_id) &&
+        positiveInteger(body.expiration_date)
+      ) {
+        return {
+          ok: true,
+          prepared_message_id: body.prepared_message_id,
+          expiration_date: body.expiration_date,
+        }
       }
       if (!ok) {
         const code = parseRejectedCode(body)

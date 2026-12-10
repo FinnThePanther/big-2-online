@@ -38,9 +38,11 @@ function createFakeWebApp(
   } = {},
 ) {
   const calls: Array<{ method: string; args: unknown[] }> = [];
-  const listeners: Record<TelegramEventName, Set<() => void>> = {
+  const listeners: Record<TelegramEventName, Set<(event?: unknown) => void>> = {
     activated: new Set(),
     deactivated: new Set(),
+    shareMessageSent: new Set(),
+    shareMessageFailed: new Set(),
   };
   const version = options.version === undefined ? "8.0" : options.version;
 
@@ -508,5 +510,150 @@ describe("TelegramAdapter launch payload accessors", () => {
     });
     expect(badValues.getStartParam()).toBeNull();
     expect(badValues.getAuthDate()).toBeNull();
+  });
+});
+
+describe("TelegramAdapter shareMessage and openTelegramLink", () => {
+  it("gates canShareMessage on active Telegram, version 8.0+, and function availability", () => {
+    expect(createTelegramAdapter({ webApp: null }).canShareMessage()).toBe(
+      false,
+    );
+
+    const oldClient = createTelegramAdapter({
+      webApp: {
+        initData: "user=1&hash=abc",
+        isVersionAtLeast: () => false,
+        shareMessage: vi.fn(),
+      },
+    });
+    expect(oldClient.canShareMessage()).toBe(false);
+
+    const missingFn = createTelegramAdapter({
+      webApp: {
+        initData: "user=1&hash=abc",
+        isVersionAtLeast: () => true,
+      },
+    });
+    expect(missingFn.canShareMessage()).toBe(false);
+
+    const supported = createTelegramAdapter({
+      webApp: {
+        initData: "user=1&hash=abc",
+        isVersionAtLeast: (v) => v === "8.0",
+        shareMessage: vi.fn(),
+      },
+    });
+    expect(supported.canShareMessage()).toBe(true);
+  });
+
+  it("distinguishes sent, cancelled (USER_DECLINED / callback false), and failed shareMessage outcomes and cleans up listeners", async () => {
+    const makeShareApp = (
+      impl: (
+        id: string,
+        cb: ((sent?: boolean) => void) | undefined,
+        emit: (event: TelegramEventName, payload?: unknown) => void,
+      ) => void,
+    ) => {
+      const listeners: Record<
+        TelegramEventName,
+        Set<(event?: unknown) => void>
+      > = {
+        activated: new Set(),
+        deactivated: new Set(),
+        shareMessageSent: new Set(),
+        shareMessageFailed: new Set(),
+      };
+      const emit = (event: TelegramEventName, payload?: unknown) => {
+        for (const fn of [...listeners[event]]) fn(payload);
+      };
+      const adapter = createTelegramAdapter({
+        webApp: {
+          initData: "user=1&hash=abc",
+          isVersionAtLeast: () => true,
+          onEvent: (event, fn) => listeners[event].add(fn),
+          offEvent: (event, fn) => listeners[event].delete(fn),
+          shareMessage: (id, cb) => impl(id, cb, emit),
+        },
+      });
+      return { adapter, listeners };
+    };
+
+    const sentViaCallback = makeShareApp((_id, cb) => cb?.(true));
+    await expect(sentViaCallback.adapter.shareMessage("msg-1")).resolves.toBe(
+      "sent",
+    );
+    expect(sentViaCallback.listeners.shareMessageSent.size).toBe(0);
+    expect(sentViaCallback.listeners.shareMessageFailed.size).toBe(0);
+
+    const sentViaEvent = makeShareApp((_id, _cb, emit) =>
+      emit("shareMessageSent"),
+    );
+    await expect(sentViaEvent.adapter.shareMessage("msg-2")).resolves.toBe(
+      "sent",
+    );
+
+    const declined = makeShareApp((_id, cb, emit) => {
+      emit("shareMessageFailed", { error: "USER_DECLINED" });
+      cb?.(false);
+    });
+    await expect(declined.adapter.shareMessage("msg-3")).resolves.toBe(
+      "cancelled",
+    );
+
+    const callbackFalseOnly = makeShareApp((_id, cb) => cb?.(false));
+    await expect(callbackFalseOnly.adapter.shareMessage("msg-4")).resolves.toBe(
+      "cancelled",
+    );
+
+    const expiredAfterCallback = makeShareApp((_id, cb, emit) => {
+      cb?.(false);
+      emit("shareMessageFailed", { error: "MESSAGE_EXPIRED" });
+    });
+    await expect(
+      expiredAfterCallback.adapter.shareMessage("msg-5"),
+    ).resolves.toBe("failed");
+    expect(expiredAfterCallback.listeners.shareMessageFailed.size).toBe(0);
+
+    const throwing = makeShareApp(() => {
+      throw new Error("bridge boom");
+    });
+    await expect(throwing.adapter.shareMessage("msg-6")).resolves.toBe(
+      "failed",
+    );
+    expect(throwing.listeners.shareMessageFailed.size).toBe(0);
+
+    await expect(sentViaCallback.adapter.shareMessage("")).resolves.toBe(
+      "failed",
+    );
+  });
+
+  it("wraps openTelegramLink safely", () => {
+    expect(
+      createTelegramAdapter({ webApp: null }).openTelegramLink(
+        "https://t.me/share/url?url=x",
+      ),
+    ).toBe(false);
+
+    const openTelegramLink = vi.fn();
+    const adapter = createTelegramAdapter({
+      webApp: { initData: "user=1&hash=abc", openTelegramLink },
+    });
+    expect(adapter.openTelegramLink("")).toBe(false);
+    expect(adapter.openTelegramLink("https://t.me/share/url?url=x")).toBe(true);
+    expect(openTelegramLink).toHaveBeenCalledExactlyOnceWith(
+      "https://t.me/share/url?url=x",
+    );
+
+    const throwing = createTelegramAdapter({
+      webApp: {
+        initData: "user=1&hash=abc",
+        openTelegramLink: () => {
+          throw new Error("denied");
+        },
+      },
+    });
+    expect(throwing.openTelegramLink("https://t.me/share/url?url=x")).toBe(
+      false,
+    );
   });
 });

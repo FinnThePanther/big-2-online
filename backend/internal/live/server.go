@@ -30,6 +30,16 @@ type Options struct {
 	// TelegramVerifier verifies signed Telegram Mini App initData for /telegram/*
 	// HTTP endpoints. Nil causes those endpoints to return 503 telegram_unavailable.
 	TelegramVerifier *telegram.Verifier
+	// TelegramClient calls Telegram Bot API methods for /telegram/rooms/invite.
+	// Nil causes invite preparation to return 503 telegram_unavailable.
+	TelegramClient *telegram.Client
+	// TelegramBotUsername and TelegramAppShortName build Direct Link URLs for
+	// Telegram invite cards. Empty values cause invite preparation to return
+	// 503 telegram_unavailable.
+	TelegramBotUsername  string
+	TelegramAppShortName string
+	// Now supplies the clock for per-user Telegram invite rate limiting. Nil uses time.Now.
+	Now func() time.Time
 	// BotDelay returns one bot move's thinking delay. Nil draws uniformly from
 	// [800ms, 1600ms] using BotRand. The delay does not depend on difficulty.
 	BotDelay func() time.Duration
@@ -79,9 +89,10 @@ type Server struct {
 	// moves holds at most one pending bot move per room code, and standIns at
 	// most one stand-in wait. moveCalls counts the callbacks of both that have
 	// not been stopped or returned.
-	moves     map[string]*botMove
-	standIns  map[string]*standInWait
-	moveCalls sync.WaitGroup
+	moves         map[string]*botMove
+	standIns      map[string]*standInWait
+	moveCalls     sync.WaitGroup
+	inviteLimiter *inviteRateLimiter
 }
 
 // Each batch captures one transaction's complete output before enqueue can
@@ -122,7 +133,21 @@ func New(manager *rooms.Manager, options Options) (*Server, error) {
 	if err := defaultBotOptions(&options); err != nil {
 		return nil, err
 	}
-	s := &Server{manager: manager, options: options, all: map[*connection]bool{}, pending: map[net.Conn]bool{}, active: map[rooms.Identity]*connection{}, moves: map[string]*botMove{}, standIns: map[string]*standInWait{}, finished: make(chan struct{})}
+	now := options.Now
+	if now == nil {
+		now = time.Now
+	}
+	s := &Server{
+		manager:       manager,
+		options:       options,
+		all:           map[*connection]bool{},
+		pending:       map[net.Conn]bool{},
+		active:        map[rooms.Identity]*connection{},
+		moves:         map[string]*botMove{},
+		standIns:      map[string]*standInWait{},
+		finished:      make(chan struct{}),
+		inviteLimiter: newInviteRateLimiter(now),
+	}
 	return s, nil
 }
 
