@@ -5,14 +5,27 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
-import { closedView, shareUrl } from './flow'
+import { closedView, shareUrl, telegramRegistrationMessage } from './flow'
 import { departureNotice } from './lobby'
 import LobbyPanel from './LobbyPanel'
 import ReconnectStrip from './ReconnectStrip'
 import { preloadCardImages } from '../cards/cards'
 import { createGameClient } from '../net/client'
 import type { GameClient } from '../net/client'
-import type { RoomState } from '../protocol/types'
+import {
+  ErrAlreadyInRoom,
+  ErrRoomFull,
+  ErrRoomNotFound,
+  ErrRoomStarted,
+  TypeTelegramJoinRoom,
+  type RoomState,
+} from '../protocol/types'
+import {
+  telegramRegister,
+  type TelegramActionInput,
+  type TelegramConflictContext,
+  type TelegramRegistrationOutcome,
+} from '../registration/telegram'
 import type { StoredSession } from '../session/session'
 import GameTable from '../table/GameTable'
 import {
@@ -25,6 +38,12 @@ interface RoomScreenProps {
   session: StoredSession
   onMembershipEnded: () => void
   onStartOver: () => void
+  onSessionRefreshed?: (session: StoredSession) => void
+  onSessionCleared?: () => void
+  onConflict?: (
+    conflict: TelegramConflictContext,
+    pendingAction: TelegramActionInput,
+  ) => void
   onPendingChange?: (pending: boolean) => void
   onActiveGameChange?: (active: boolean) => void
   telegram?: TelegramAdapter
@@ -36,12 +55,20 @@ export default function RoomScreen({
   session,
   onMembershipEnded,
   onStartOver,
+  onSessionRefreshed,
+  onSessionCleared,
+  onConflict,
   onPendingChange,
   onActiveGameChange,
   telegram,
 }: RoomScreenProps) {
   const [attempt, setAttempt] = useState(0)
   const [client, setClient] = useState<GameClient | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshError, setRefreshError] = useState<string | null>(null)
+  const [seatEnded, setSeatEnded] = useState(false)
+  const mounted = useRef(true)
+  const refreshingRef = useRef(false)
   const endedRef = useRef(onMembershipEnded)
   endedRef.current = onMembershipEnded
   const pendingRef = useRef(onPendingChange)
@@ -50,10 +77,21 @@ export default function RoomScreen({
   activeGameRef.current = onActiveGameChange
 
   useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  useEffect(() => {
     void preloadCardImages()
   }, [])
 
   useEffect(() => {
+    setRefreshing(false)
+    setRefreshError(null)
+    setSeatEnded(false)
+    refreshingRef.current = false
     let current = true
     const created = createGameClient({
       sessionToken: session.session_token,
@@ -73,6 +111,66 @@ export default function RoomScreen({
     }
   }, [session.session_token, attempt, telegram])
 
+  async function handleUseHere() {
+    if (!telegram?.isTelegram()) {
+      setAttempt((value) => value + 1)
+      return
+    }
+    if (refreshingRef.current) {
+      return
+    }
+    refreshingRef.current = true
+    setRefreshing(true)
+    setRefreshError(null)
+    const initData = telegram.getInitData() ?? ''
+    const joinAction: TelegramActionInput = {
+      type: TypeTelegramJoinRoom,
+      room_code: session.room_code,
+    }
+    let outcome: TelegramRegistrationOutcome
+    try {
+      outcome = await telegramRegister(initData, joinAction)
+    } catch {
+      outcome = { ok: false, error: 'internal_error' }
+    } finally {
+      refreshingRef.current = false
+      if (mounted.current) {
+        setRefreshing(false)
+      }
+    }
+    if (!mounted.current) {
+      return
+    }
+    if (outcome.ok) {
+      if (outcome.session.session_token === session.session_token) {
+        setAttempt((value) => value + 1)
+      }
+      onSessionRefreshed?.(outcome.session)
+      return
+    }
+    if (outcome.error === ErrAlreadyInRoom) {
+      if (onConflict) {
+        onConflict(outcome.conflict, joinAction)
+      } else {
+        onSessionCleared?.()
+        setSeatEnded(true)
+      }
+      return
+    }
+    if (
+      outcome.error === ErrRoomNotFound ||
+      outcome.error === ErrRoomStarted ||
+      outcome.error === ErrRoomFull
+    ) {
+      onSessionCleared?.()
+      setSeatEnded(true)
+      return
+    }
+    setRefreshError(
+      telegramRegistrationMessage(outcome.error, session.room_code),
+    )
+  }
+
   if (client === null) {
     return <ConnectionNote roomCode={session.room_code} />
   }
@@ -81,6 +179,10 @@ export default function RoomScreen({
       client={client}
       session={session}
       onRetry={() => setAttempt((value) => value + 1)}
+      onUseHere={() => void handleUseHere()}
+      useHereBusy={refreshing}
+      useHereError={refreshError}
+      seatEnded={seatEnded}
       onStartOver={onStartOver}
       onActiveGameChange={onActiveGameChange}
     />
@@ -95,6 +197,10 @@ interface RoomViewProps {
   client: GameClient
   session: StoredSession
   onRetry: () => void
+  onUseHere: () => void
+  useHereBusy: boolean
+  useHereError: string | null
+  seatEnded: boolean
   onStartOver: () => void
   onActiveGameChange?: (active: boolean) => void
 }
@@ -103,6 +209,10 @@ function RoomView({
   client,
   session,
   onRetry,
+  onUseHere,
+  useHereBusy,
+  useHereError,
+  seatEnded,
   onStartOver,
   onActiveGameChange,
 }: RoomViewProps) {
@@ -136,15 +246,33 @@ function RoomView({
     }
     const view = closedView(snapshot.close)
     if (view === 'replaced') {
+      if (seatEnded) {
+        return (
+          <section className="panel">
+            <h2>This game is no longer available</h2>
+            <div className="actions">
+              <button type="button" onClick={onStartOver}>
+                Start over
+              </button>
+            </div>
+          </section>
+        )
+      }
       return (
         <section className="panel">
           <h2>Opened in another tab or device</h2>
           <p>Room {session.room_code} is open somewhere else.</p>
           <div className="actions">
-            <button type="button" onClick={onRetry}>
+            <button type="button" disabled={useHereBusy} onClick={onUseHere}>
               Use here
             </button>
           </div>
+          {useHereBusy && <p className="note">Working…</p>}
+          {useHereError !== null && (
+            <p className="form-error" role="alert">
+              {useHereError}
+            </p>
+          )}
         </section>
       )
     }

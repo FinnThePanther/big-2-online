@@ -1,11 +1,19 @@
 import {
   closedView,
+  ConsumedStartParamStorageKey,
   decideStartup,
+  isStartParamConsumed,
+  markStartParamConsumed,
+  parseTelegramStartParam,
   registrationMessage,
   roomFromSearch,
   shareUrl,
+  telegramInviteFromLaunch,
+  telegramRegistrationMessage,
   urlWithoutRoom,
+  urlWithoutTelegramInvite,
 } from "../../frontend/src/app/flow";
+import { MemoryStorage } from "./fakeStorage";
 import type { RegistrationFailure } from "../../frontend/src/registration/registration";
 import { classifyClose } from "../../frontend/src/net/client";
 import type { StoredSession } from "../../frontend/src/session/session";
@@ -143,5 +151,104 @@ describe("registrationMessage", () => {
     const message = registrationMessage("invalid_message", null);
     expect(message.field).toBe("display_name");
     expect(message.text).not.toBe("");
+  });
+});
+
+describe("Telegram start_param parsing, precedence, and consumption", () => {
+  it.each([
+    ["room_ABC234", { kind: "join", roomCode: "ABC234" }],
+    ["ROOM_abc234", { kind: "join", roomCode: "ABC234" }],
+    ["  room_xyz789  ", { kind: "join", roomCode: "XYZ789" }],
+    ["", { kind: "none" }],
+    ["   ", { kind: "invalid" }],
+    ["ABC234", { kind: "invalid" }],
+    ["room_", { kind: "invalid" }],
+    ["room_AB-CD", { kind: "invalid" }],
+    ["practice_hard", { kind: "invalid" }],
+  ])("parseTelegramStartParam(%j) gives %j", (raw, expected) => {
+    expect(parseTelegramStartParam(raw)).toEqual(expected);
+  });
+
+  it("applies source precedence: initDataUnsafe.start_param > tgWebAppStartParam > ?room", () => {
+    expect(
+      telegramInviteFromLaunch(
+        "room_AAA222",
+        "?tgWebAppStartParam=room_BBB333&room=CCC444",
+      ),
+    ).toEqual({
+      invite: { kind: "join", roomCode: "AAA222" },
+      rawStartParam: "room_AAA222",
+    });
+
+    expect(
+      telegramInviteFromLaunch(
+        null,
+        "?tgWebAppStartParam=room_BBB333&room=CCC444",
+      ),
+    ).toEqual({
+      invite: { kind: "join", roomCode: "BBB333" },
+      rawStartParam: "room_BBB333",
+    });
+
+    expect(
+      telegramInviteFromLaunch(null, "?tgWebAppStartParam=&room=CCC444"),
+    ).toEqual({
+      invite: { kind: "join", roomCode: "CCC444" },
+      rawStartParam: null,
+    });
+
+    expect(telegramInviteFromLaunch("bad_payload", "?room=CCC444")).toEqual({
+      invite: { kind: "invalid" },
+      rawStartParam: "bad_payload",
+    });
+  });
+
+  it("strips tgWebAppStartParam and room while preserving other query params and hash", () => {
+    expect(
+      urlWithoutTelegramInvite(
+        "https://x.test/play?foo=1&tgWebAppStartParam=room_ABC234&room=ABC234&bar=2#tgWebAppData=xyz",
+      ),
+    ).toBe("https://x.test/play?foo=1&bar=2#tgWebAppData=xyz");
+  });
+
+  it("tracks consumed start_param by auth_date:start_param and tolerates storage errors", () => {
+    const storage = new MemoryStorage();
+    expect(isStartParamConsumed(1735689600, "room_ABC234", () => storage)).toBe(
+      false,
+    );
+
+    markStartParamConsumed(1735689600, "room_ABC234", () => storage);
+    expect(storage.getItem(ConsumedStartParamStorageKey)).toBe(
+      "1735689600:room_ABC234",
+    );
+    expect(isStartParamConsumed(1735689600, "room_ABC234", () => storage)).toBe(
+      true,
+    );
+    expect(isStartParamConsumed(1735689999, "room_ABC234", () => storage)).toBe(
+      false,
+    );
+    expect(isStartParamConsumed(null, "room_ABC234", () => storage)).toBe(
+      false,
+    );
+
+    const broken = () => {
+      throw new Error("storage blocked");
+    };
+    expect(() =>
+      markStartParamConsumed(1735689600, "room_ABC234", broken),
+    ).not.toThrow();
+    expect(isStartParamConsumed(1735689600, "room_ABC234", broken)).toBe(false);
+  });
+
+  it("maps Telegram-specific errors without leaking display-name copy on invalid_message", () => {
+    expect(telegramRegistrationMessage("invalid_message", null)).toBe(
+      "Something went wrong. Try again.",
+    );
+    expect(telegramRegistrationMessage("invalid_telegram_auth", null)).toBe(
+      "Your Telegram session expired. Close and reopen Big 2 from Telegram.",
+    );
+    expect(telegramRegistrationMessage("telegram_unavailable", null)).toBe(
+      "Telegram sign-in is currently unavailable. Try again later.",
+    );
   });
 });
