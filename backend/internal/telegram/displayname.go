@@ -11,7 +11,9 @@ import (
 
 const maxDisplayNameCodePoints = 32
 
-func deriveDisplayName(user User) (string, error) {
+// DeriveDisplayName produces a normalized Big 2 display name from Telegram user
+// metadata, falling back to username and then "Player <id>".
+func DeriveDisplayName(user User) (string, error) {
 	first := sanitizeSegment(user.FirstName)
 	last := sanitizeSegment(user.LastName)
 

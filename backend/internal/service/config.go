@@ -12,27 +12,36 @@ import (
 
 // TelegramConfig contains optional Telegram bot runtime configuration.
 type TelegramConfig struct {
-	BotToken     string `json:"-"`
-	BotUsername  string
-	AppShortName string
+	BotToken      string `json:"-"`
+	BotUsername   string
+	AppShortName  string
+	WebhookSecret string `json:"-"`
 }
 
-// String redacts BotToken so formatting cannot leak secrets.
+func (c TelegramConfig) redactedWebhookSecret() string {
+	if c.WebhookSecret == "" {
+		return ""
+	}
+	return "[REDACTED]"
+}
+
+// String redacts secrets so formatting cannot leak credentials.
 func (c TelegramConfig) String() string {
-	return fmt.Sprintf("TelegramConfig{BotToken:[REDACTED], BotUsername:%q, AppShortName:%q}", c.BotUsername, c.AppShortName)
+	return fmt.Sprintf("TelegramConfig{BotToken:[REDACTED], BotUsername:%q, AppShortName:%q, WebhookSecret:%q}", c.BotUsername, c.AppShortName, c.redactedWebhookSecret())
 }
 
-// GoString redacts BotToken so %#v formatting cannot leak secrets.
+// GoString redacts secrets so %#v formatting cannot leak credentials.
 func (c TelegramConfig) GoString() string {
 	return c.String()
 }
 
-// LogValue redacts BotToken in structured slog output.
+// LogValue redacts secrets in structured slog output.
 func (c TelegramConfig) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("bot_token", "[REDACTED]"),
 		slog.String("bot_username", c.BotUsername),
 		slog.String("app_short_name", c.AppShortName),
+		slog.String("webhook_secret", c.redactedWebhookSecret()),
 	)
 }
 
@@ -78,8 +87,9 @@ func loadTelegramConfig(getenv func(string) string) (*TelegramConfig, error) {
 	token := getenv("TELEGRAM_BOT_TOKEN")
 	username := getenv("TELEGRAM_BOT_USERNAME")
 	shortName := getenv("TELEGRAM_APP_SHORT_NAME")
+	webhookSecret := getenv("TELEGRAM_WEBHOOK_SECRET")
 
-	if token == "" && username == "" && shortName == "" {
+	if token == "" && username == "" && shortName == "" && webhookSecret == "" {
 		return nil, nil
 	}
 	if token == "" || username == "" || shortName == "" {
@@ -105,11 +115,17 @@ func loadTelegramConfig(getenv func(string) string) (*TelegramConfig, error) {
 	if err := validateTelegramAppShortName(shortName); err != nil {
 		return nil, err
 	}
+	if webhookSecret != "" {
+		if err := validateTelegramWebhookSecret(webhookSecret); err != nil {
+			return nil, err
+		}
+	}
 
 	return &TelegramConfig{
-		BotToken:     token,
-		BotUsername:  username,
-		AppShortName: shortName,
+		BotToken:      token,
+		BotUsername:   username,
+		AppShortName:  shortName,
+		WebhookSecret: webhookSecret,
 	}, nil
 }
 
@@ -170,6 +186,19 @@ func validateTelegramAppShortName(shortName string) error {
 		c := shortName[i]
 		if !isASCIILetter(c) && !isASCIIDigit(c) && c != '_' {
 			return fmt.Errorf("TELEGRAM_APP_SHORT_NAME must be 3 to 30 ASCII letters, digits, or underscores without whitespace")
+		}
+	}
+	return nil
+}
+
+func validateTelegramWebhookSecret(secret string) error {
+	if containsSpace(secret) || len(secret) < 1 || len(secret) > 256 {
+		return fmt.Errorf("TELEGRAM_WEBHOOK_SECRET must be 1 to 256 ASCII letters, digits, underscores, or hyphens without whitespace")
+	}
+	for i := 0; i < len(secret); i++ {
+		c := secret[i]
+		if !isASCIILetter(c) && !isASCIIDigit(c) && c != '_' && c != '-' {
+			return fmt.Errorf("TELEGRAM_WEBHOOK_SECRET must be 1 to 256 ASCII letters, digits, underscores, or hyphens without whitespace")
 		}
 	}
 	return nil

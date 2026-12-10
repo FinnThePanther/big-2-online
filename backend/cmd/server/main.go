@@ -29,10 +29,11 @@ func run() int {
 	}
 
 	var (
-		telegramVerifier     *telegram.Verifier
-		telegramClient       *telegram.Client
-		telegramBotUsername  string
-		telegramAppShortName string
+		telegramVerifier      *telegram.Verifier
+		telegramClient        *telegram.Client
+		telegramBotUsername   string
+		telegramAppShortName  string
+		telegramWebhookSecret string
 	)
 	if config.Telegram != nil {
 		telegramVerifier, err = telegram.NewVerifier(config.Telegram.BotToken, telegram.Options{})
@@ -47,16 +48,18 @@ func run() int {
 		}
 		telegramBotUsername = config.Telegram.BotUsername
 		telegramAppShortName = config.Telegram.AppShortName
+		telegramWebhookSecret = config.Telegram.WebhookSecret
 	}
 
 	manager := rooms.New(rooms.Options{})
 	sockets, err := live.New(manager, live.Options{
-		AllowedOrigins:       config.AllowedOrigins,
-		Logger:               logger,
-		TelegramVerifier:     telegramVerifier,
-		TelegramClient:       telegramClient,
-		TelegramBotUsername:  telegramBotUsername,
-		TelegramAppShortName: telegramAppShortName,
+		AllowedOrigins:        config.AllowedOrigins,
+		Logger:                logger,
+		TelegramVerifier:      telegramVerifier,
+		TelegramClient:        telegramClient,
+		TelegramBotUsername:   telegramBotUsername,
+		TelegramAppShortName:  telegramAppShortName,
+		TelegramWebhookSecret: telegramWebhookSecret,
 	})
 	if err != nil {
 		logger.Error("server socket configuration failed")

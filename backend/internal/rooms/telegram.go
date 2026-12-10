@@ -45,6 +45,23 @@ type TelegramInviteInfo struct {
 	AllowTriplets bool
 }
 
+// TelegramRoomStatus captures read-only metadata for a Telegram user's active
+// seat without mutating room state or allocating a session token.
+type TelegramRoomStatus struct {
+	RoomCode      string
+	PlayerCount   int
+	AllowTriplets bool
+	Started       bool
+	Complete      bool
+}
+
+// TelegramInlineLobbyResult captures an unstarted lobby created from a Telegram
+// inline query along with any finished-room auto-leave committed atomically.
+type TelegramInlineLobbyResult struct {
+	Room     TelegramInviteInfo
+	AutoLeft *TelegramLeaveResult
+}
+
 type preparedTelegramLeave struct {
 	room         *room
 	candidate    room
@@ -310,6 +327,73 @@ func (m *Manager) TelegramInviteRoom(telegramUserID int64, code string) (Telegra
 		RoomCode:      r.code,
 		PlayerCount:   len(r.members),
 		AllowTriplets: r.rules.AllowTriplets,
+	}, nil
+}
+
+// LookupTelegramRoom returns read-only metadata for telegramUserID's active
+// seat without mutating room state or allocating bearer tokens.
+func (m *Manager) LookupTelegramRoom(telegramUserID int64) (TelegramRoomStatus, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if telegramUserID <= 0 {
+		return TelegramRoomStatus{}, false, ErrInvalidCommand
+	}
+	r, _, ok := m.resolveTelegramSeat(telegramUserID)
+	if !ok {
+		return TelegramRoomStatus{}, false, nil
+	}
+	return TelegramRoomStatus{
+		RoomCode:      r.code,
+		PlayerCount:   len(r.members),
+		AllowTriplets: r.rules.AllowTriplets,
+		Started:       r.state != nil,
+		Complete:      r.isComplete(),
+	}, true, nil
+}
+
+// CreateTelegramInlineLobby atomically creates an unstarted lobby bound to
+// telegramUserID without minting an unused bearer token tombstone. Any finished
+// room held by telegramUserID is auto-left atomically. An active unfinished
+// seat returns *ConflictError.
+func (m *Manager) CreateTelegramInlineLobby(telegramUserID int64, displayName string) (TelegramInlineLobbyResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if telegramUserID <= 0 {
+		return TelegramInlineLobbyResult{}, ErrInvalidCommand
+	}
+	displayName, err := normalizeName(displayName)
+	if err != nil {
+		return TelegramInlineLobbyResult{}, err
+	}
+	autoLeave, err := m.checkTelegramConflict(telegramUserID)
+	if err != nil {
+		return TelegramInlineLobbyResult{}, err
+	}
+	playerID, nextPlayerID, err := m.playerID(m.nextPlayerID)
+	if err != nil {
+		return TelegramInlineLobbyResult{}, err
+	}
+	r, err := m.newRoom(playerID, displayName)
+	if err != nil {
+		return TelegramInlineLobbyResult{}, errors.New("inline lobby creation failed")
+	}
+	r.members[0].TelegramUserID = telegramUserID
+
+	var departed *TelegramLeaveResult
+	if autoLeave != nil {
+		leave := m.commitTelegramLeave(*autoLeave)
+		departed = &leave
+	}
+	m.rooms[r.code] = r
+	m.nextPlayerID = nextPlayerID
+	m.telegramSeats[telegramUserID] = sessionRecord{room: r, playerID: playerID}
+	return TelegramInlineLobbyResult{
+		Room: TelegramInviteInfo{
+			RoomCode:      r.code,
+			PlayerCount:   len(r.members),
+			AllowTriplets: r.rules.AllowTriplets,
+		},
+		AutoLeft: departed,
 	}, nil
 }
 

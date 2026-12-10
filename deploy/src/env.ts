@@ -3,12 +3,14 @@ export interface ContainerEnvInput {
   TELEGRAM_BOT_TOKEN?: string
   TELEGRAM_BOT_USERNAME?: string
   TELEGRAM_APP_SHORT_NAME?: string
+  TELEGRAM_WEBHOOK_SECRET?: string
 }
 
 const optionalTelegramEnvKeys = [
   'TELEGRAM_BOT_TOKEN',
   'TELEGRAM_BOT_USERNAME',
   'TELEGRAM_APP_SHORT_NAME',
+  'TELEGRAM_WEBHOOK_SECRET',
 ] as const
 
 export function buildContainerEnv(

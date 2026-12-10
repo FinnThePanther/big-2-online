@@ -19,6 +19,7 @@ describe("buildContainerEnv", () => {
       TELEGRAM_BOT_TOKEN: "",
       TELEGRAM_BOT_USERNAME: "",
       TELEGRAM_APP_SHORT_NAME: "",
+      TELEGRAM_WEBHOOK_SECRET: "",
     });
 
     assert.deepEqual(result, {
@@ -26,12 +27,13 @@ describe("buildContainerEnv", () => {
     });
   });
 
-  it("forwards all three Telegram variables when set", () => {
+  it("forwards all four Telegram variables when set", () => {
     const result = buildContainerEnv({
       WS_ALLOWED_ORIGINS: "https://big-2.finnthepanther.com",
       TELEGRAM_BOT_TOKEN: "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11",
       TELEGRAM_BOT_USERNAME: "Big2_Table_Bot",
       TELEGRAM_APP_SHORT_NAME: "Big2_Play",
+      TELEGRAM_WEBHOOK_SECRET: "whsec_A1b2C3-d4E5f6",
     });
 
     assert.deepEqual(result, {
@@ -39,6 +41,7 @@ describe("buildContainerEnv", () => {
       TELEGRAM_BOT_TOKEN: "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11",
       TELEGRAM_BOT_USERNAME: "Big2_Table_Bot",
       TELEGRAM_APP_SHORT_NAME: "Big2_Play",
+      TELEGRAM_WEBHOOK_SECRET: "whsec_A1b2C3-d4E5f6",
     });
   });
 

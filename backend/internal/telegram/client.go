@@ -112,10 +112,46 @@ func (c Client) LogValue() slog.Value {
 	)
 }
 
+// AppDirectLink builds the base Telegram Mini App Direct Link without a startapp
+// parameter.
+func AppDirectLink(botUsername, appShortName string) string {
+	return fmt.Sprintf("https://t.me/%s/%s", botUsername, appShortName)
+}
+
 // DirectLink builds the canonical Telegram Mini App Direct Link for roomCode.
 func DirectLink(botUsername, appShortName, roomCode string) string {
 	code := strings.ToUpper(strings.TrimSpace(roomCode))
 	return fmt.Sprintf("https://t.me/%s/%s?startapp=room_%s", botUsername, appShortName, url.QueryEscape(code))
+}
+
+// InlineButton describes one URL button inside a Telegram inline keyboard row.
+type InlineButton struct {
+	Text string
+	URL  string
+}
+
+// SendMessageRequest describes a plain-text Telegram Bot API sendMessage call.
+type SendMessageRequest struct {
+	ChatID             int64
+	Text               string
+	DisableLinkPreview bool
+	InlineKeyboard     [][]InlineButton
+}
+
+// InlineQueryResultsButton describes a button shown above inline query results
+// that opens the bot in private chat with StartParameter.
+type InlineQueryResultsButton struct {
+	Text           string `json:"text"`
+	StartParameter string `json:"start_parameter"`
+}
+
+// AnswerInlineQueryRequest describes a Telegram Bot API answerInlineQuery call.
+type AnswerInlineQueryRequest struct {
+	InlineQueryID string
+	Results       []InviteCard
+	CacheTime     int
+	IsPersonal    bool
+	Button        *InlineQueryResultsButton
 }
 
 type savePreparedInlineMessageRequest struct {
@@ -161,96 +197,230 @@ type preparedInlineMessageAPIResponse struct {
 	Description string                 `json:"description"`
 }
 
+type botAPIStatusResponse struct {
+	OK          bool   `json:"ok"`
+	ErrorCode   int    `json:"error_code"`
+	Description string `json:"description"`
+}
+
+type sendMessagePayload struct {
+	ChatID             int64                 `json:"chat_id"`
+	Text               string                `json:"text"`
+	LinkPreviewOptions *linkPreviewOptions   `json:"link_preview_options,omitempty"`
+	ReplyMarkup        *inlineKeyboardMarkup `json:"reply_markup,omitempty"`
+}
+
+type answerInlineQueryPayload struct {
+	InlineQueryID string                     `json:"inline_query_id"`
+	Results       []inlineQueryResultArticle `json:"results"`
+	CacheTime     int                        `json:"cache_time"`
+	IsPersonal    bool                       `json:"is_personal"`
+	Button        *InlineQueryResultsButton  `json:"button,omitempty"`
+}
+
+func buildInviteArticle(card InviteCard) (inlineQueryResultArticle, error) {
+	code := strings.ToUpper(strings.TrimSpace(card.RoomCode))
+	if code == "" || card.PlayerCount < 1 || card.PlayerCount > 4 || card.BotUsername == "" || card.AppShortName == "" {
+		return inlineQueryResultArticle{}, fmt.Errorf("%w: invalid invite card arguments", ErrInvalidConfig)
+	}
+	tripletsLabel := "Not allowed"
+	if card.AllowTriplets {
+		tripletsLabel = "Allowed"
+	}
+	directLink := DirectLink(card.BotUsername, card.AppShortName, code)
+	return inlineQueryResultArticle{
+		Type:        "article",
+		ID:          "invite_" + code,
+		Title:       fmt.Sprintf("Big 2 · Room %s", code),
+		Description: fmt.Sprintf("%d/4 players · Standalone triplets: %s", card.PlayerCount, tripletsLabel),
+		InputMessageContent: inputTextMessageContent{
+			MessageText: fmt.Sprintf("Big 2 Online — Room %s\nPlayers: %d/4\nStandalone triplets: %s", code, card.PlayerCount, tripletsLabel),
+			LinkPreviewOptions: linkPreviewOptions{
+				IsDisabled: true,
+			},
+		},
+		ReplyMarkup: inlineKeyboardMarkup{
+			InlineKeyboard: [][]inlineKeyboardButton{
+				{
+					{
+						Text: "Join Table",
+						URL:  directLink,
+					},
+				},
+			},
+		},
+	}, nil
+}
+
 // SavePreparedInlineMessage prepares a single-user Telegram inline invite card
 // for an unstarted Big 2 lobby.
 func (c *Client) SavePreparedInlineMessage(ctx context.Context, userID int64, card InviteCard) (PreparedInlineMessage, error) {
 	if c == nil {
 		return PreparedInlineMessage{}, ErrInvalidConfig
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	code := strings.ToUpper(strings.TrimSpace(card.RoomCode))
-	if userID <= 0 || code == "" || card.PlayerCount < 1 || card.PlayerCount > 4 || card.BotUsername == "" || card.AppShortName == "" {
+	if userID <= 0 {
 		return PreparedInlineMessage{}, fmt.Errorf("%w: invalid prepared invite arguments", ErrInvalidConfig)
 	}
-
-	tripletsLabel := "Not allowed"
-	if card.AllowTriplets {
-		tripletsLabel = "Allowed"
+	article, err := buildInviteArticle(card)
+	if err != nil {
+		return PreparedInlineMessage{}, fmt.Errorf("%w: invalid prepared invite arguments", ErrInvalidConfig)
 	}
-	directLink := DirectLink(card.BotUsername, card.AppShortName, code)
 	body := savePreparedInlineMessageRequest{
-		UserID: userID,
-		Result: inlineQueryResultArticle{
-			Type:        "article",
-			ID:          "invite_" + code,
-			Title:       fmt.Sprintf("Big 2 · Room %s", code),
-			Description: fmt.Sprintf("%d/4 players · Standalone triplets: %s", card.PlayerCount, tripletsLabel),
-			InputMessageContent: inputTextMessageContent{
-				MessageText: fmt.Sprintf("Big 2 Online — Room %s\nPlayers: %d/4\nStandalone triplets: %s", code, card.PlayerCount, tripletsLabel),
-				LinkPreviewOptions: linkPreviewOptions{
-					IsDisabled: true,
-				},
-			},
-			ReplyMarkup: inlineKeyboardMarkup{
-				InlineKeyboard: [][]inlineKeyboardButton{
-					{
-						{
-							Text: "Join Table",
-							URL:  directLink,
-						},
-					},
-				},
-			},
-		},
+		UserID:            userID,
+		Result:            article,
 		AllowUserChats:    true,
 		AllowBotChats:     false,
 		AllowGroupChats:   true,
 		AllowChannelChats: false,
 	}
 
+	statusCode, raw, err := c.postJSON(ctx, "savePreparedInlineMessage", body)
+	if err != nil {
+		return PreparedInlineMessage{}, err
+	}
+
+	var decoded preparedInlineMessageAPIResponse
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return PreparedInlineMessage{}, fmt.Errorf("%w: invalid response JSON (status %d)", ErrBotAPI, statusCode)
+	}
+	if statusCode != http.StatusOK || !decoded.OK {
+		return PreparedInlineMessage{}, fmt.Errorf("%w: status %d (code %d)", ErrBotAPI, statusCode, decoded.ErrorCode)
+	}
+	if decoded.Result == nil || decoded.Result.ID == "" || decoded.Result.ExpirationDate <= 0 {
+		return PreparedInlineMessage{}, fmt.Errorf("%w: incomplete prepared message payload", ErrBotAPI)
+	}
+	return *decoded.Result, nil
+}
+
+// SendMessage sends a plain-text Telegram message with optional inline URL buttons.
+func (c *Client) SendMessage(ctx context.Context, req SendMessageRequest) error {
+	if c == nil {
+		return ErrInvalidConfig
+	}
+	if req.ChatID == 0 || strings.TrimSpace(req.Text) == "" {
+		return fmt.Errorf("%w: invalid sendMessage arguments", ErrInvalidConfig)
+	}
+	payload := sendMessagePayload{
+		ChatID: req.ChatID,
+		Text:   req.Text,
+	}
+	if req.DisableLinkPreview {
+		payload.LinkPreviewOptions = &linkPreviewOptions{IsDisabled: true}
+	}
+	if len(req.InlineKeyboard) > 0 {
+		rows := make([][]inlineKeyboardButton, len(req.InlineKeyboard))
+		for i, row := range req.InlineKeyboard {
+			if len(row) == 0 {
+				return fmt.Errorf("%w: empty inline keyboard row", ErrInvalidConfig)
+			}
+			buttons := make([]inlineKeyboardButton, len(row))
+			for j, button := range row {
+				if button.Text == "" || button.URL == "" {
+					return fmt.Errorf("%w: invalid inline keyboard button", ErrInvalidConfig)
+				}
+				buttons[j] = inlineKeyboardButton(button)
+			}
+			rows[i] = buttons
+		}
+		payload.ReplyMarkup = &inlineKeyboardMarkup{InlineKeyboard: rows}
+	}
+	return c.postStatus(ctx, "sendMessage", payload)
+}
+
+// AnswerInlineQuery responds to a Telegram inline_query with zero or more
+// invite cards and an optional InlineQueryResultsButton.
+func (c *Client) AnswerInlineQuery(ctx context.Context, req AnswerInlineQueryRequest) error {
+	if c == nil {
+		return ErrInvalidConfig
+	}
+	if req.InlineQueryID == "" || req.CacheTime < 0 {
+		return fmt.Errorf("%w: invalid answerInlineQuery arguments", ErrInvalidConfig)
+	}
+	if req.Button != nil {
+		if req.Button.Text == "" || !validStartParameter(req.Button.StartParameter) {
+			return fmt.Errorf("%w: invalid inline query results button", ErrInvalidConfig)
+		}
+	}
+	articles := make([]inlineQueryResultArticle, 0, len(req.Results))
+	for _, card := range req.Results {
+		article, err := buildInviteArticle(card)
+		if err != nil {
+			return err
+		}
+		articles = append(articles, article)
+	}
+	payload := answerInlineQueryPayload{
+		InlineQueryID: req.InlineQueryID,
+		Results:       articles,
+		CacheTime:     req.CacheTime,
+		IsPersonal:    req.IsPersonal,
+		Button:        req.Button,
+	}
+	return c.postStatus(ctx, "answerInlineQuery", payload)
+}
+
+func validStartParameter(param string) bool {
+	if len(param) < 1 || len(param) > 64 {
+		return false
+	}
+	for i := 0; i < len(param); i++ {
+		c := param[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Client) postStatus(ctx context.Context, method string, body any) error {
+	statusCode, raw, err := c.postJSON(ctx, method, body)
+	if err != nil {
+		return err
+	}
+	var decoded botAPIStatusResponse
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return fmt.Errorf("%w: invalid response JSON (status %d)", ErrBotAPI, statusCode)
+	}
+	if statusCode != http.StatusOK || !decoded.OK {
+		return fmt.Errorf("%w: status %d (code %d)", ErrBotAPI, statusCode, decoded.ErrorCode)
+	}
+	return nil
+}
+
+func (c *Client) postJSON(ctx context.Context, method string, body any) (int, []byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
-		return PreparedInlineMessage{}, fmt.Errorf("%w: encode request", ErrBotAPI)
+		return 0, nil, fmt.Errorf("%w: encode request", ErrBotAPI)
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
-	endpoint := c.baseURL + "/bot" + c.botToken + "/savePreparedInlineMessage"
+	endpoint := c.baseURL + "/bot" + c.botToken + "/" + method
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(encoded))
 	if err != nil {
-		return PreparedInlineMessage{}, fmt.Errorf("%w: build request", ErrBotAPI)
+		return 0, nil, fmt.Errorf("%w: build request", ErrBotAPI)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return PreparedInlineMessage{}, c.sanitizeTransportError(err)
+		return 0, nil, c.sanitizeTransportError(err)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxBotAPIResponseBytes+1))
 	if err != nil {
-		return PreparedInlineMessage{}, c.sanitizeTransportError(err)
+		return 0, nil, c.sanitizeTransportError(err)
 	}
 	if len(raw) > MaxBotAPIResponseBytes {
-		return PreparedInlineMessage{}, fmt.Errorf("%w: response exceeded %d bytes", ErrBotAPI, MaxBotAPIResponseBytes)
+		return 0, nil, fmt.Errorf("%w: response exceeded %d bytes", ErrBotAPI, MaxBotAPIResponseBytes)
 	}
-
-	var decoded preparedInlineMessageAPIResponse
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return PreparedInlineMessage{}, fmt.Errorf("%w: invalid response JSON (status %d)", ErrBotAPI, resp.StatusCode)
-	}
-	if resp.StatusCode != http.StatusOK || !decoded.OK {
-		return PreparedInlineMessage{}, fmt.Errorf("%w: status %d (code %d)", ErrBotAPI, resp.StatusCode, decoded.ErrorCode)
-	}
-	if decoded.Result == nil || decoded.Result.ID == "" || decoded.Result.ExpirationDate <= 0 {
-		return PreparedInlineMessage{}, fmt.Errorf("%w: incomplete prepared message payload", ErrBotAPI)
-	}
-	return *decoded.Result, nil
+	return resp.StatusCode, raw, nil
 }
 
 // sanitizeTransportError strips *url.Error wrappers and redacts the bot token
