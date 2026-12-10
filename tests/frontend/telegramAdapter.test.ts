@@ -1,0 +1,450 @@
+// @vitest-environment jsdom
+import {
+  createTelegramAdapter,
+  isActiveIncompleteGame,
+  syncTelegramTheme,
+  type TelegramEventName,
+  type TelegramWebApp,
+} from "../../frontend/src/telegram/adapter";
+import { createAppearanceController } from "../../frontend/src/appearance/controller";
+import type { ClientSnapshot } from "../../frontend/src/net/client";
+import type { RoomState } from "../../frontend/src/protocol/types";
+import fixtures from "../protocol/fixtures.json";
+import { installSettingsHarness } from "./settingsHarness";
+
+function parseVersion(version: string): number[] {
+  return version.split(".").map((part) => Number(part));
+}
+
+function versionAtLeast(current: string, min: string): boolean {
+  const a = parseVersion(current);
+  const b = parseVersion(min);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const left = a[i] ?? 0;
+    const right = b[i] ?? 0;
+    if (left !== right) {
+      return left > right;
+    }
+  }
+  return true;
+}
+
+function createFakeWebApp(
+  options: {
+    initData?: unknown;
+    version?: string | null;
+    isActive?: boolean;
+  } = {},
+) {
+  const calls: Array<{ method: string; args: unknown[] }> = [];
+  const listeners: Record<TelegramEventName, Set<() => void>> = {
+    activated: new Set(),
+    deactivated: new Set(),
+  };
+  const version = options.version === undefined ? "8.0" : options.version;
+
+  const webApp: TelegramWebApp = {
+    initData:
+      options.initData === undefined
+        ? "user=%7B%22id%22%3A1%7D&hash=abc"
+        : options.initData,
+    isActive: options.isActive,
+    ...(version === null
+      ? {}
+      : {
+          isVersionAtLeast: (min: string) => {
+            calls.push({ method: "isVersionAtLeast", args: [min] });
+            return versionAtLeast(version, min);
+          },
+        }),
+    ready: () => calls.push({ method: "ready", args: [] }),
+    expand: () => calls.push({ method: "expand", args: [] }),
+    disableVerticalSwipes: () =>
+      calls.push({ method: "disableVerticalSwipes", args: [] }),
+    setHeaderColor: (color: string) =>
+      calls.push({ method: "setHeaderColor", args: [color] }),
+    setBackgroundColor: (color: string) =>
+      calls.push({ method: "setBackgroundColor", args: [color] }),
+    setBottomBarColor: (color: string) =>
+      calls.push({ method: "setBottomBarColor", args: [color] }),
+    enableClosingConfirmation: () =>
+      calls.push({ method: "enableClosingConfirmation", args: [] }),
+    disableClosingConfirmation: () =>
+      calls.push({ method: "disableClosingConfirmation", args: [] }),
+    onEvent: (eventType, handler) => {
+      calls.push({ method: "onEvent", args: [eventType] });
+      listeners[eventType].add(handler);
+    },
+    offEvent: (eventType, handler) => {
+      calls.push({ method: "offEvent", args: [eventType] });
+      listeners[eventType].delete(handler);
+    },
+  };
+
+  return {
+    webApp,
+    calls,
+    listeners,
+    emit(eventType: TelegramEventName) {
+      for (const handler of [...listeners[eventType]]) handler();
+    },
+  };
+}
+
+describe("createTelegramAdapter detection and web no-ops", () => {
+  it.each<[string, TelegramWebApp | null]>([
+    ["null WebApp", null],
+    ["missing initData", {}],
+    ["empty initData", { initData: "" }],
+    ["non-string initData", { initData: 12345 }],
+  ])("reports non-Telegram and acts as safe no-op for %s", (_label, webApp) => {
+    const ready = vi.fn();
+    const adapter = createTelegramAdapter({
+      webApp: webApp === null ? null : { ...webApp, ready },
+    });
+
+    expect(adapter.isTelegram()).toBe(false);
+    expect(adapter.isActive()).toBe(true);
+    adapter.start();
+    adapter.applyThemeColor("#f4f6f1");
+    adapter.setClosingConfirmation(true);
+    adapter.setClosingConfirmation(false);
+    const unsubscribe = adapter.subscribeActivation({
+      onActivated: vi.fn(),
+      onDeactivated: vi.fn(),
+    });
+    unsubscribe();
+
+    expect(ready).not.toHaveBeenCalled();
+  });
+
+  it("detects Telegram when initData is a non-empty string", () => {
+    const fake = createFakeWebApp();
+    const adapter = createTelegramAdapter({ webApp: fake.webApp });
+
+    expect(adapter.isTelegram()).toBe(true);
+  });
+});
+
+describe("createTelegramAdapter startup, version gating, and resilience", () => {
+  it("calls ready, expand, and disableVerticalSwipes on startup for Bot API 8.0", () => {
+    const fake = createFakeWebApp({ version: "8.0" });
+    const adapter = createTelegramAdapter({ webApp: fake.webApp });
+
+    adapter.start();
+
+    expect(fake.calls.filter((c) => c.method !== "isVersionAtLeast")).toEqual([
+      { method: "ready", args: [] },
+      { method: "expand", args: [] },
+      { method: "disableVerticalSwipes", args: [] },
+    ]);
+  });
+
+  it("gates version-sensitive methods according to Bot API minimums", () => {
+    const fake60 = createFakeWebApp({ version: "6.0" });
+    const adapter60 = createTelegramAdapter({ webApp: fake60.webApp });
+    adapter60.start();
+    adapter60.applyThemeColor("#101917");
+    adapter60.setClosingConfirmation(true);
+    const unsub60 = adapter60.subscribeActivation({
+      onActivated: vi.fn(),
+      onDeactivated: vi.fn(),
+    });
+    unsub60();
+
+    expect(
+      fake60.calls
+        .filter((c) => c.method !== "isVersionAtLeast")
+        .map((c) => c.method),
+    ).toEqual(["ready", "expand"]);
+
+    const fake61 = createFakeWebApp({ version: "6.1" });
+    const adapter61 = createTelegramAdapter({ webApp: fake61.webApp });
+    adapter61.applyThemeColor("#101917");
+    adapter61.setClosingConfirmation(true);
+    expect(
+      fake61.calls
+        .filter((c) => c.method !== "isVersionAtLeast")
+        .map((c) => c.method),
+    ).toEqual(["setBackgroundColor"]);
+
+    const fake69 = createFakeWebApp({ version: "6.9" });
+    const adapter69 = createTelegramAdapter({ webApp: fake69.webApp });
+    adapter69.start();
+    adapter69.applyThemeColor("#101917");
+    adapter69.setClosingConfirmation(true);
+    expect(
+      fake69.calls
+        .filter((c) => c.method !== "isVersionAtLeast")
+        .map((c) => c.method),
+    ).toEqual([
+      "ready",
+      "expand",
+      "setHeaderColor",
+      "setBackgroundColor",
+      "enableClosingConfirmation",
+    ]);
+
+    const fake710 = createFakeWebApp({ version: "7.10" });
+    const adapter710 = createTelegramAdapter({ webApp: fake710.webApp });
+    adapter710.start();
+    adapter710.applyThemeColor("#101917");
+    const unsub710 = adapter710.subscribeActivation({
+      onActivated: vi.fn(),
+      onDeactivated: vi.fn(),
+    });
+    unsub710();
+    expect(
+      fake710.calls
+        .filter((c) => c.method !== "isVersionAtLeast")
+        .map((c) => c.method),
+    ).toEqual([
+      "ready",
+      "expand",
+      "disableVerticalSwipes",
+      "setHeaderColor",
+      "setBackgroundColor",
+      "setBottomBarColor",
+    ]);
+  });
+
+  it("falls back to feature detection when isVersionAtLeast is absent", () => {
+    const fake = createFakeWebApp({ version: null });
+    const adapter = createTelegramAdapter({ webApp: fake.webApp });
+
+    adapter.start();
+    adapter.applyThemeColor("#f4f6f1");
+    adapter.setClosingConfirmation(true);
+    const unsub = adapter.subscribeActivation({
+      onActivated: vi.fn(),
+      onDeactivated: vi.fn(),
+    });
+    unsub();
+
+    expect(fake.calls.map((c) => c.method)).toEqual([
+      "ready",
+      "expand",
+      "disableVerticalSwipes",
+      "setHeaderColor",
+      "setBackgroundColor",
+      "setBottomBarColor",
+      "enableClosingConfirmation",
+      "onEvent",
+      "onEvent",
+      "offEvent",
+      "offEvent",
+    ]);
+  });
+
+  it("swallows unexpected throws from WebApp methods and isVersionAtLeast", () => {
+    const throwingApp: TelegramWebApp = {
+      initData: "user=1&hash=abc",
+      isVersionAtLeast: () => {
+        throw new Error("boom version");
+      },
+      ready: () => {
+        throw new Error("boom ready");
+      },
+      expand: () => {
+        throw new Error("boom expand");
+      },
+      disableVerticalSwipes: () => {
+        throw new Error("boom swipes");
+      },
+      setHeaderColor: () => {
+        throw new Error("boom header");
+      },
+      setBackgroundColor: () => {
+        throw new Error("boom bg");
+      },
+      setBottomBarColor: () => {
+        throw new Error("boom bottom");
+      },
+      enableClosingConfirmation: () => {
+        throw new Error("boom confirm");
+      },
+      disableClosingConfirmation: () => {
+        throw new Error("boom disable confirm");
+      },
+      onEvent: () => {
+        throw new Error("boom onEvent");
+      },
+      offEvent: () => {
+        throw new Error("boom offEvent");
+      },
+    };
+    const adapter = createTelegramAdapter({ webApp: throwingApp });
+
+    expect(() => adapter.start()).not.toThrow();
+    expect(() => adapter.applyThemeColor("#101917")).not.toThrow();
+    expect(() => adapter.setClosingConfirmation(true)).not.toThrow();
+    expect(() => adapter.setClosingConfirmation(false)).not.toThrow();
+    expect(() => {
+      const unsub = adapter.subscribeActivation({
+        onActivated: vi.fn(),
+        onDeactivated: vi.fn(),
+      });
+      unsub();
+    }).not.toThrow();
+  });
+});
+
+describe("closing confirmation deduplication and active-game predicate", () => {
+  it("deduplicates repeated setClosingConfirmation calls and toggles on change", () => {
+    const fake = createFakeWebApp({ version: "8.0" });
+    const adapter = createTelegramAdapter({ webApp: fake.webApp });
+
+    adapter.setClosingConfirmation(false);
+    adapter.setClosingConfirmation(false);
+    adapter.setClosingConfirmation(true);
+    adapter.setClosingConfirmation(true);
+    adapter.setClosingConfirmation(false);
+    adapter.setClosingConfirmation(false);
+
+    expect(
+      fake.calls
+        .filter((c) => c.method !== "isVersionAtLeast")
+        .map((c) => c.method),
+    ).toEqual([
+      "disableClosingConfirmation",
+      "enableClosingConfirmation",
+      "disableClosingConfirmation",
+    ]);
+  });
+
+  it("enables closing confirmation only for started incomplete games while ready or reconnecting", () => {
+    const lobbyRoom = fixtures.events.lobby.state as unknown as RoomState;
+    const activeRoom = fixtures.events.game_started
+      .state as unknown as RoomState;
+    const completedRoom: RoomState = {
+      ...activeRoom,
+      game: { ...activeRoom.game!, complete: true },
+    };
+
+    const cases: Array<[string, ClientSnapshot, boolean]> = [
+      ["connecting", { status: "connecting", room: null, close: null }, false],
+      [
+        "unstarted lobby",
+        { status: "ready", room: lobbyRoom, close: null },
+        false,
+      ],
+      [
+        "started incomplete game (ready)",
+        { status: "ready", room: activeRoom, close: null },
+        true,
+      ],
+      [
+        "started incomplete game (reconnecting)",
+        { status: "reconnecting", room: activeRoom, close: null },
+        true,
+      ],
+      [
+        "completed game",
+        { status: "ready", room: completedRoom, close: null },
+        false,
+      ],
+      [
+        "closed terminal state during game",
+        {
+          status: "closed",
+          room: activeRoom,
+          close: { code: 4001, reason: "replaced", retryable: false },
+        },
+        false,
+      ],
+    ];
+
+    for (const [_label, snapshot, expected] of cases) {
+      expect(isActiveIncompleteGame(snapshot)).toBe(expected);
+    }
+  });
+});
+
+describe("syncTelegramTheme", () => {
+  const h = installSettingsHarness();
+
+  it("reads --color-page-bg on startup, palette change, appearance change, and OS theme change", () => {
+    const fake = createFakeWebApp({ version: "8.0" });
+    const adapter = createTelegramAdapter({ webApp: fake.webApp });
+    const appearance = createAppearanceController();
+    appearance.start();
+
+    const paletteColors: Record<string, string> = {
+      "monochrome:light": "#f5f5f5",
+      "monochrome:dark": "#171717",
+      "green:light": "#f4f6f1",
+      "green:dark": "#101917",
+    };
+
+    const fakeStyle = ((el: Element) => {
+      const root = el as HTMLElement;
+      const key = `${root.dataset.palette}:${root.dataset.resolvedAppearance}`;
+      return {
+        getPropertyValue: (prop: string) =>
+          prop === "--color-page-bg" ? (paletteColors[key] ?? "") : "",
+      } as CSSStyleDeclaration;
+    }) as typeof window.getComputedStyle;
+
+    const stopSync = syncTelegramTheme(adapter, appearance, {
+      getComputedStyle: fakeStyle,
+    });
+
+    const colorCalls = () =>
+      fake.calls.filter((c) =>
+        ["setHeaderColor", "setBackgroundColor", "setBottomBarColor"].includes(
+          c.method,
+        ),
+      );
+
+    expect(colorCalls()).toEqual([
+      { method: "setHeaderColor", args: ["#f5f5f5"] },
+      { method: "setBackgroundColor", args: ["#f5f5f5"] },
+      { method: "setBottomBarColor", args: ["#f5f5f5"] },
+    ]);
+
+    fake.calls.length = 0;
+    appearance.setPalette("green");
+    expect(colorCalls()).toEqual([
+      { method: "setHeaderColor", args: ["#f4f6f1"] },
+      { method: "setBackgroundColor", args: ["#f4f6f1"] },
+      { method: "setBottomBarColor", args: ["#f4f6f1"] },
+    ]);
+
+    fake.calls.length = 0;
+    h.env.device.color.change(true);
+    expect(colorCalls()).toEqual([
+      { method: "setHeaderColor", args: ["#101917"] },
+      { method: "setBackgroundColor", args: ["#101917"] },
+      { method: "setBottomBarColor", args: ["#101917"] },
+    ]);
+
+    fake.calls.length = 0;
+    appearance.setAppearance("light");
+    expect(colorCalls()).toEqual([
+      { method: "setHeaderColor", args: ["#f4f6f1"] },
+      { method: "setBackgroundColor", args: ["#f4f6f1"] },
+      { method: "setBottomBarColor", args: ["#f4f6f1"] },
+    ]);
+
+    stopSync();
+    fake.calls.length = 0;
+    appearance.setPalette("monochrome");
+    expect(colorCalls()).toEqual([]);
+
+    appearance.stop();
+  });
+
+  it("ignores invalid or empty CSS custom property values", () => {
+    const fake = createFakeWebApp({ version: "8.0" });
+    const adapter = createTelegramAdapter({ webApp: fake.webApp });
+
+    adapter.applyThemeColor("");
+    adapter.applyThemeColor("rgb(245, 245, 245)");
+    adapter.applyThemeColor("#fff");
+
+    expect(fake.calls.filter((c) => c.method !== "isVersionAtLeast")).toEqual(
+      [],
+    );
+  });
+});
