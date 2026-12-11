@@ -38,7 +38,7 @@ func TestLoadConfigDefaultsAndValidatesPort(t *testing.T) {
 				switch key {
 				case "PORT":
 					return tc.port
-				case "WS_ALLOWED_ORIGINS", "TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_USERNAME", "TELEGRAM_APP_SHORT_NAME":
+				case "WS_ALLOWED_ORIGINS", "TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_USERNAME", "TELEGRAM_APP_SHORT_NAME", "TELEGRAM_WEBHOOK_SECRET":
 					return ""
 				default:
 					t.Fatalf("unexpected environment control %q", key)
@@ -93,7 +93,7 @@ func TestLoadConfigValidatesExactAllowedOrigins(t *testing.T) {
 					return "8080"
 				case "WS_ALLOWED_ORIGINS":
 					return tc.raw
-				case "TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_USERNAME", "TELEGRAM_APP_SHORT_NAME":
+				case "TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_USERNAME", "TELEGRAM_APP_SHORT_NAME", "TELEGRAM_WEBHOOK_SECRET":
 					return ""
 				default:
 					t.Fatalf("unexpected environment control %q", key)
@@ -121,10 +121,12 @@ func TestLoadConfigValidatesExactAllowedOrigins(t *testing.T) {
 
 func TestLoadConfigTelegram(t *testing.T) {
 	const (
-		validToken     = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
-		validUsername  = "Big2_Table_Bot"
-		validShortName = "Big2_Play"
-		sentinelToken  = "987654321:SUPER_SECRET_SENTINEL_TOKEN_VALUE"
+		validToken         = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
+		validUsername      = "Big2_Table_Bot"
+		validShortName     = "Big2_Play"
+		validWebhookSecret = "whsec_A1b2C3-d4E5f6_7890"
+		sentinelToken      = "987654321:SUPER_SECRET_SENTINEL_TOKEN_VALUE"
+		sentinelWebhook    = "SUPER_SECRET_WEBHOOK_SENTINEL_VALUE_99"
 	)
 
 	t.Run("all unset disables Telegram", func(t *testing.T) {
@@ -132,7 +134,7 @@ func TestLoadConfigTelegram(t *testing.T) {
 			switch key {
 			case "PORT":
 				return "8080"
-			case "WS_ALLOWED_ORIGINS", "TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_USERNAME", "TELEGRAM_APP_SHORT_NAME":
+			case "WS_ALLOWED_ORIGINS", "TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_USERNAME", "TELEGRAM_APP_SHORT_NAME", "TELEGRAM_WEBHOOK_SECRET":
 				return ""
 			default:
 				t.Fatalf("unexpected environment control %q", key)
@@ -148,10 +150,11 @@ func TestLoadConfigTelegram(t *testing.T) {
 	})
 
 	for _, tc := range []struct {
-		name      string
-		token     string
-		username  string
-		shortName string
+		name          string
+		token         string
+		username      string
+		shortName     string
+		webhookSecret string
 	}{
 		{
 			name:      "standard mixed casing preserved",
@@ -160,16 +163,25 @@ func TestLoadConfigTelegram(t *testing.T) {
 			shortName: validShortName,
 		},
 		{
-			name:      "minimum boundary lengths and uppercase suffix",
-			token:     "1:a",
-			username:  "a_BOT",
-			shortName: "a_1",
+			name:          "with webhook secret",
+			token:         validToken,
+			username:      validUsername,
+			shortName:     validShortName,
+			webhookSecret: validWebhookSecret,
 		},
 		{
-			name:      "maximum boundary lengths",
-			token:     "123456789012:AbCdEf0123456789_-XyZ",
-			username:  "A" + strings.Repeat("b", 28) + "bot",
-			shortName: strings.Repeat("s", 30),
+			name:          "minimum boundary lengths and uppercase suffix",
+			token:         "1:a",
+			username:      "a_BOT",
+			shortName:     "a_1",
+			webhookSecret: "x",
+		},
+		{
+			name:          "maximum boundary lengths",
+			token:         "123456789012:AbCdEf0123456789_-XyZ",
+			username:      "A" + strings.Repeat("b", 28) + "bot",
+			shortName:     strings.Repeat("s", 30),
+			webhookSecret: strings.Repeat("A1_-", 64),
 		},
 	} {
 		t.Run("valid/"+tc.name, func(t *testing.T) {
@@ -185,6 +197,8 @@ func TestLoadConfigTelegram(t *testing.T) {
 					return tc.username
 				case "TELEGRAM_APP_SHORT_NAME":
 					return tc.shortName
+				case "TELEGRAM_WEBHOOK_SECRET":
+					return tc.webhookSecret
 				default:
 					t.Fatalf("unexpected environment control %q", key)
 					return ""
@@ -194,9 +208,10 @@ func TestLoadConfigTelegram(t *testing.T) {
 				t.Fatalf("LoadConfig() error = %v; want nil", err)
 			}
 			want := &service.TelegramConfig{
-				BotToken:     tc.token,
-				BotUsername:  tc.username,
-				AppShortName: tc.shortName,
+				BotToken:      tc.token,
+				BotUsername:   tc.username,
+				AppShortName:  tc.shortName,
+				WebhookSecret: tc.webhookSecret,
 			}
 			if !reflect.DeepEqual(config.Telegram, want) {
 				t.Fatalf("Telegram = %#v; want %#v", config.Telegram, want)
@@ -205,19 +220,23 @@ func TestLoadConfigTelegram(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name      string
-		token     string
-		username  string
-		shortName string
+		name          string
+		token         string
+		username      string
+		shortName     string
+		webhookSecret string
 	}{
 		// Partial subsets.
 		{name: "only token", token: sentinelToken},
 		{name: "only username", username: validUsername},
 		{name: "only short name", shortName: validShortName},
+		{name: "only webhook secret", webhookSecret: sentinelWebhook},
+		{name: "webhook secret with partial telegram config", token: sentinelToken, username: validUsername, webhookSecret: sentinelWebhook},
 		{name: "missing short name", token: sentinelToken, username: validUsername},
 		{name: "missing username", token: sentinelToken, shortName: validShortName},
 		{name: "missing token", username: validUsername, shortName: validShortName},
 		{name: "whitespace-only token alone", token: "   "},
+		{name: "whitespace-only webhook secret alone", webhookSecret: "   "},
 
 		// Malformed tokens.
 		{name: "token missing colon", token: "123456SECRET_NO_COLON", username: validUsername, shortName: validShortName},
@@ -247,6 +266,14 @@ func TestLoadConfigTelegram(t *testing.T) {
 		{name: "short name too long", token: sentinelToken, username: validUsername, shortName: strings.Repeat("a", 31)},
 		{name: "short name hyphen", token: sentinelToken, username: validUsername, shortName: "big-2"},
 		{name: "short name whitespace", token: sentinelToken, username: validUsername, shortName: "big2 "},
+
+		// Malformed webhook secrets.
+		{name: "webhook secret too long", token: sentinelToken, username: validUsername, shortName: validShortName, webhookSecret: strings.Repeat("a", 257)},
+		{name: "webhook secret invalid char", token: sentinelToken, username: validUsername, shortName: validShortName, webhookSecret: sentinelWebhook + "/bad"},
+		{name: "webhook secret colon", token: sentinelToken, username: validUsername, shortName: validShortName, webhookSecret: "abc:def"},
+		{name: "webhook secret leading space", token: sentinelToken, username: validUsername, shortName: validShortName, webhookSecret: " " + sentinelWebhook},
+		{name: "webhook secret trailing newline", token: sentinelToken, username: validUsername, shortName: validShortName, webhookSecret: sentinelWebhook + "\n"},
+		{name: "webhook secret inner space", token: sentinelToken, username: validUsername, shortName: validShortName, webhookSecret: "abc def"},
 	} {
 		t.Run("invalid/"+tc.name, func(t *testing.T) {
 			_, err := service.LoadConfig(func(key string) string {
@@ -261,6 +288,8 @@ func TestLoadConfigTelegram(t *testing.T) {
 					return tc.username
 				case "TELEGRAM_APP_SHORT_NAME":
 					return tc.shortName
+				case "TELEGRAM_WEBHOOK_SECRET":
+					return tc.webhookSecret
 				default:
 					t.Fatalf("unexpected environment control %q", key)
 					return ""
@@ -272,18 +301,22 @@ func TestLoadConfigTelegram(t *testing.T) {
 			if trimmed := strings.TrimSpace(tc.token); trimmed != "" && strings.Contains(err.Error(), trimmed) {
 				t.Fatalf("LoadConfig error leaked raw bot token: %v", err)
 			}
+			if trimmed := strings.TrimSpace(tc.webhookSecret); trimmed != "" && strings.Contains(err.Error(), trimmed) {
+				t.Fatalf("LoadConfig error leaked raw webhook secret: %v", err)
+			}
 		})
 	}
 
-	t.Run("TelegramConfig redacts BotToken in formatting and slog", func(t *testing.T) {
+	t.Run("TelegramConfig redacts BotToken and WebhookSecret in formatting and slog", func(t *testing.T) {
 		cfg := service.TelegramConfig{
-			BotToken:     sentinelToken,
-			BotUsername:  validUsername,
-			AppShortName: validShortName,
+			BotToken:      sentinelToken,
+			BotUsername:   validUsername,
+			AppShortName:  validShortName,
+			WebhookSecret: sentinelWebhook,
 		}
 		for _, rendered := range []string{fmt.Sprint(cfg), fmt.Sprintf("%#v", cfg)} {
-			if strings.Contains(rendered, sentinelToken) {
-				t.Fatalf("formatted TelegramConfig leaked BotToken: %s", rendered)
+			if strings.Contains(rendered, sentinelToken) || strings.Contains(rendered, sentinelWebhook) {
+				t.Fatalf("formatted TelegramConfig leaked secret: %s", rendered)
 			}
 			if !strings.Contains(rendered, validUsername) || !strings.Contains(rendered, validShortName) {
 				t.Fatalf("formatted TelegramConfig omitted public fields: %s", rendered)
@@ -292,15 +325,15 @@ func TestLoadConfigTelegram(t *testing.T) {
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewJSONHandler(&buf, nil))
 		logger.Info("loaded", "telegram", cfg)
-		if strings.Contains(buf.String(), sentinelToken) {
-			t.Fatalf("slog output leaked BotToken: %s", buf.String())
+		if strings.Contains(buf.String(), sentinelToken) || strings.Contains(buf.String(), sentinelWebhook) {
+			t.Fatalf("slog output leaked secret: %s", buf.String())
 		}
 		marshaled, err := json.Marshal(cfg)
 		if err != nil {
 			t.Fatalf("json.Marshal(TelegramConfig) error = %v", err)
 		}
-		if strings.Contains(string(marshaled), sentinelToken) {
-			t.Fatalf("json.Marshal(TelegramConfig) leaked BotToken: %s", marshaled)
+		if strings.Contains(string(marshaled), sentinelToken) || strings.Contains(string(marshaled), sentinelWebhook) {
+			t.Fatalf("json.Marshal(TelegramConfig) leaked secret: %s", marshaled)
 		}
 	})
 }

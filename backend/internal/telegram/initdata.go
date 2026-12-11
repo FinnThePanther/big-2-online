@@ -190,7 +190,7 @@ func (v *Verifier) Verify(rawInitData string) (InitData, error) {
 		return InitData{}, err
 	}
 
-	displayName, err := deriveDisplayName(user)
+	displayName, err := DeriveDisplayName(user)
 	if err != nil {
 		return InitData{}, fmt.Errorf("%w: invalid derived display name", ErrMalformedInitData)
 	}
