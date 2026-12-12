@@ -45,6 +45,7 @@ type PreparedInlineMessage struct {
 // InviteCard describes an unstarted lobby invite card sent to
 // savePreparedInlineMessage.
 type InviteCard struct {
+	Instance      string
 	RoomCode      string
 	PlayerCount   int
 	AllowTriplets bool
@@ -220,7 +221,7 @@ type answerInlineQueryPayload struct {
 
 func buildInviteArticle(card InviteCard) (inlineQueryResultArticle, error) {
 	code := strings.ToUpper(strings.TrimSpace(card.RoomCode))
-	if code == "" || card.PlayerCount < 1 || card.PlayerCount > 4 || card.BotUsername == "" || card.AppShortName == "" {
+	if !validInstance(card.Instance) || len(code) != 6 || card.PlayerCount < 1 || card.PlayerCount > 4 || card.BotUsername == "" || card.AppShortName == "" {
 		return inlineQueryResultArticle{}, fmt.Errorf("%w: invalid invite card arguments", ErrInvalidConfig)
 	}
 	tripletsLabel := "Not allowed"
@@ -230,7 +231,7 @@ func buildInviteArticle(card InviteCard) (inlineQueryResultArticle, error) {
 	directLink := DirectLink(card.BotUsername, card.AppShortName, code)
 	return inlineQueryResultArticle{
 		Type:        "article",
-		ID:          "invite_" + code,
+		ID:          "invite_" + code + "_" + card.Instance,
 		Title:       fmt.Sprintf("Big 2 · Room %s", code),
 		Description: fmt.Sprintf("%d/4 players · Standalone triplets: %s", card.PlayerCount, tripletsLabel),
 		InputMessageContent: inputTextMessageContent{

@@ -384,9 +384,9 @@ func TestTelegramWebhookInlineQueryLifecycleAndRateLimit(t *testing.T) {
 		card1 := results[0].(map[string]any)
 		id1 := card1["id"].(string)
 		if !strings.HasPrefix(id1, "invite_") {
-			t.Fatalf("result id = %q, want invite_<CODE>", id1)
+			t.Fatalf("result id = %q, want invite_<CODE>_<INSTANCE>", id1)
 		}
-		roomCode := strings.TrimPrefix(id1, "invite_")
+		roomCode := strings.Split(id1, "_")[1]
 
 		// Second keystroke with query text reuses the exact same room.
 		second := sendInline(t, "iq-create-2", 501, "Alice", "big2")
@@ -476,7 +476,7 @@ func TestTelegramWebhookInlineQueryLifecycleAndRateLimit(t *testing.T) {
 		if len(results) != 1 {
 			t.Fatalf("finished room inline results = %v, want 1 new lobby card", results)
 		}
-		newCode := strings.TrimPrefix(results[0].(map[string]any)["id"].(string), "invite_")
+		newCode := strings.Split(results[0].(map[string]any)["id"].(string), "_")[1]
 		if newCode == finishedCode {
 			t.Fatalf("expected a new room code after auto-leaving finished room %s", finishedCode)
 		}
@@ -493,7 +493,7 @@ func TestTelegramWebhookInlineQueryLifecycleAndRateLimit(t *testing.T) {
 			if len(results) != 1 {
 				t.Fatalf("creation %d len(results) = %d, want 1", i, len(results))
 			}
-			code := strings.TrimPrefix(results[0].(map[string]any)["id"].(string), "invite_")
+			code := strings.Split(results[0].(map[string]any)["id"].(string), "_")[1]
 			_, err := env.manager.LeaveTelegramSession(userID, code)
 			must(t, err)
 		}
@@ -558,6 +558,12 @@ func createCompletedTelegramRoom(t *testing.T, manager *rooms.Manager, userID in
 	code := created.Session.Identity.RoomCode
 	claim, _, err := manager.ConnectSession(created.Session.Token)
 	must(t, err)
+	finishTable(t, manager, code, claim)
+	return code
+}
+
+func finishTable(t *testing.T, manager *rooms.Manager, code string, claim rooms.Connection) {
+	t.Helper()
 	handChunks := [][]cards.Rank{
 		{cards.Three, cards.Four, cards.Five, cards.Six, cards.Seven},
 		{cards.Eight, cards.Nine, cards.Ten, cards.Jack, cards.Queen},
@@ -607,5 +613,112 @@ func createCompletedTelegramRoom(t *testing.T, manager *rooms.Manager, userID in
 	if snap.Game == nil || !snap.Game.Complete {
 		t.Fatalf("expected completed game in %s, got %+v", code, snap.Game)
 	}
-	return code
+}
+
+func TestPostedInviteLifecycle(t *testing.T) {
+	env := newWebhookTestEnv(t, tgWebhookSecret, nil)
+	post := func(body string) {
+		t.Helper()
+		response, _ := env.postWebhook(t, body, map[string]string{"Content-Type": "application/json", "X-Telegram-Bot-Api-Secret-Token": tgWebhookSecret})
+		if response.StatusCode != 200 {
+			t.Fatalf("webhook status %d", response.StatusCode)
+		}
+	}
+	post(`{"inline_query":{"id":"invite","from":{"id":17,"first_name":"Ada"}}}`)
+	result := env.calls()[0].Payload["results"].([]any)[0].(map[string]any)["id"].(string)
+	status, found, err := env.manager.LookupTelegramRoom(17)
+	must(t, err)
+	code := status.RoomCode
+	if !found || result != "invite_"+code+"_"+status.Instance || len(result) > 64 {
+		t.Fatalf("inline result %q for %+v", result, status)
+	}
+	bind := func(result, id string) {
+		post(fmt.Sprintf(`{"chosen_inline_result":{"result_id":%q,"inline_message_id":%q,"from":{"id":17}}}`, result, id))
+	}
+	bind("invite_"+code, "legacy")
+	bind(result, "")
+	bind(result+"!", "invalid")
+	bind(result, "posted")
+	bind(result, "posted")
+	next := 1
+	expect := func(id, text, button string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for len(env.calls()) <= next {
+			if time.Now().After(deadline) {
+				t.Fatalf("missing %q for %s, got %v", text, id, env.calls())
+			}
+			time.Sleep(time.Millisecond)
+		}
+		call := env.calls()[next]
+		next++
+		p := call.Payload
+		if call.Method != "editMessageText" || p["inline_message_id"] != id || p["text"] != "Big 2 Online — Room "+code+"\n"+text || p["parse_mode"] != nil || p["link_preview_options"].(map[string]any)["is_disabled"] != true {
+			t.Fatalf("unexpected edit: %+v", call)
+		}
+		keyboard := p["reply_markup"].(map[string]any)["inline_keyboard"].([]any)
+		if button == "" {
+			if len(keyboard) != 0 {
+				t.Fatalf("ended keyboard %v", keyboard)
+			}
+			return
+		}
+		if len(keyboard) != 1 || len(keyboard[0].([]any)) != 1 {
+			t.Fatalf("keyboard %v", keyboard)
+		}
+		b := keyboard[0].([]any)[0].(map[string]any)
+		if b["text"] != button || b["url"] != "https://t.me/Big2TableBot/big2?startapp=room_"+code {
+			t.Fatalf("button %v", b)
+		}
+	}
+	expect("posted", "1/4 players\nAda\nStandalone triplets: Not allowed", "Join Table")
+	m := env.manager
+	host, err := m.JoinTelegramSession(17, code, "Ada")
+	must(t, err)
+	claim, _, err := m.ConnectSession(host.Session.Token)
+	must(t, err)
+	command := func(kind rooms.CommandKind) {
+		t.Helper()
+		snap, err := m.Lookup(code)
+		must(t, err)
+		_, err = m.Execute(claim, rooms.Command{Kind: kind, ExpectedRoomRevision: snap.RoomRevision, GameID: snap.GameID, Difficulty: rooms.Easy, Ready: true, Rules: combinations.Rules{AllowTriplets: true}})
+		must(t, err)
+	}
+	command(rooms.SetRules)
+	must(t, m.Join(code, "web", "Web"))
+	_, err = m.JoinTelegramSession(18, code, "Bob")
+	must(t, err)
+	command(rooms.AddBot)
+	snap, err := m.Lookup(code)
+	must(t, err)
+	bot := snap.Members[3].DisplayName + " (bot)"
+	expect("posted", "4/4 players · Table full\nAda, Web, Bob, "+bot+"\nStandalone triplets: Allowed", "Rejoin Table")
+	_, err = m.LeaveTelegramSession(18, code)
+	must(t, err)
+	expect("posted", "3/4 players\nAda, Web, "+bot+"\nStandalone triplets: Allowed", "Join Table")
+	must(t, m.Leave(code, "web"))
+	command(rooms.AddBot)
+	command(rooms.AddBot)
+	command(rooms.SetReady)
+	command(rooms.StartGame)
+	snap, err = m.Lookup(code)
+	must(t, err)
+	names := "Ada"
+	for _, member := range snap.Members[1:] {
+		names += ", " + member.DisplayName + " (bot)"
+	}
+	expect("posted", "Game in progress\n"+names, "Rejoin Table")
+	finishTable(t, m, code, claim)
+	expect("posted", "Game completed\nWinner: Ada", "Play Again / Rejoin")
+	command(rooms.RequestRematch)
+	expect("posted", "Game in progress\n"+names, "Rejoin Table")
+	finishTable(t, m, code, claim)
+	expect("posted", "Game completed\nWinner: Ada", "Play Again / Rejoin")
+	command(rooms.ReturnToLobby)
+	expect("posted", "4/4 players · Table full\n"+names+"\nStandalone triplets: Allowed", "Rejoin Table")
+	_, err = m.LeaveTelegramSession(17, code)
+	must(t, err)
+	expect("posted", "This table has ended.", "")
+	bind(result, "late")
+	expect("late", "This table has ended.", "")
 }

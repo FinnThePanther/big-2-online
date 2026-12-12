@@ -38,9 +38,10 @@ const (
 // under the manager's lock and must finish without calling back into the manager. Returned decks
 // remain caller-owned and must not be mutated concurrently with initialization.
 type Options struct {
-	GenerateCode  func() (string, error)
-	GenerateToken func() (string, error)
-	NewDeck       func() ([]cards.Card, error)
+	GenerateInstance func() string
+	GenerateCode     func() (string, error)
+	GenerateToken    func() (string, error)
+	NewDeck          func() ([]cards.Card, error)
 	// Now supplies the manager's clock. Nil uses time.Now. Called under the manager lock.
 	Now func() time.Time
 }
@@ -115,6 +116,8 @@ type Snapshot struct {
 }
 
 type room struct {
+	instance     string
+	observe      func(TableState)
 	revision     int64
 	gameID       string
 	gameRevision int64
@@ -145,6 +148,9 @@ type Manager struct {
 
 // New constructs an empty manager with the supplied generation boundaries.
 func New(options Options) *Manager {
+	if options.GenerateInstance == nil {
+		options.GenerateInstance = func() string { return rand.Text()[:26] }
+	}
 	if options.GenerateCode == nil {
 		options.GenerateCode = generateCode
 	}
@@ -203,7 +209,7 @@ func (m *Manager) newRoom(playerID, displayName string) (*room, error) {
 		if _, exists := m.rooms[code]; exists {
 			continue
 		}
-		return &room{code: code, hostID: playerID, revision: 1, connections: make(map[string]uint64), members: []Member{{ID: playerID, DisplayName: displayName}}, idleSince: m.options.Now()}, nil
+		return &room{code: code, instance: m.options.GenerateInstance(), hostID: playerID, revision: 1, connections: make(map[string]uint64), members: []Member{{ID: playerID, DisplayName: displayName}}, idleSince: m.options.Now()}, nil
 	}
 	return nil, fmt.Errorf("room code collisions exhausted %d retries", collisionRetries)
 }
@@ -242,6 +248,7 @@ func (m *Manager) join(code, playerID, displayName string) error {
 	if len(r.members) == 1 {
 		r.hostID = playerID
 	}
+	r.notify()
 	return nil
 }
 
@@ -293,7 +300,11 @@ func (m *Manager) SetRules(code, playerID string, rules combinations.Rules) erro
 	if err != nil {
 		return err
 	}
-	return r.setRules(playerID, rules)
+	if err := r.setRules(playerID, rules); err != nil {
+		return err
+	}
+	r.notify()
+	return nil
 }
 
 // setRules requires m.mu and an unstarted room.
@@ -364,12 +375,12 @@ func (m *Manager) seatBotID(r *room, playerID string) (string, uint64, error) {
 // It deletes a room that only bots remain in, and otherwise revokes the leaver.
 func (m *Manager) release(r, after *room, playerID string) {
 	if after.botsOnly() {
-		m.revokeSessions(r, "")
-		delete(m.rooms, r.code)
+		m.remove(r)
 		return
 	}
 	m.revokeSessions(r, playerID)
 	delete(r.connections, playerID)
+	after.notify()
 }
 
 // leave updates room state; the caller revokes ownership after success. A
@@ -470,6 +481,7 @@ func (m *Manager) Start(code, playerID string) error {
 		return err
 	}
 	m.nextGameID++
+	r.notify()
 	return nil
 }
 
@@ -577,8 +589,7 @@ func (m *Manager) RemoveEmpty(code string) error {
 	if len(r.members) != 0 {
 		return fmt.Errorf("room is not empty")
 	}
-	m.revokeSessions(r, "")
-	delete(m.rooms, r.code)
+	m.remove(r)
 	return nil
 }
 
@@ -591,8 +602,7 @@ func (m *Manager) Expire(code string) error {
 	if err != nil {
 		return err
 	}
-	m.revokeSessions(r, "")
-	delete(m.rooms, r.code)
+	m.remove(r)
 	return nil
 }
 
@@ -614,8 +624,7 @@ func (m *Manager) ExpireIdle() []Expired {
 			continue
 		}
 		removed = append(removed, Expired{Code: r.code, State: state, Members: len(r.members), Idle: idle})
-		m.revokeSessions(r, "")
-		delete(m.rooms, r.code)
+		m.remove(r)
 	}
 	slices.SortFunc(removed, func(a, b Expired) int { return strings.Compare(a.Code, b.Code) })
 	return removed

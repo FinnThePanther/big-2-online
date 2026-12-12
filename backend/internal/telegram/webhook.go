@@ -13,10 +13,16 @@ import (
 // syntactically malformed Telegram webhook payloads.
 var ErrMalformedWebhookUpdate = errors.New("malformed telegram webhook update")
 
+type ChosenInlineResult struct {
+	ResultID  string `json:"result_id"`
+	MessageID string `json:"inline_message_id"`
+}
+
 // WebhookUpdate captures the Telegram Bot API Update fields handled by Big 2.
 // Unknown fields are intentionally tolerated so future Telegram Bot API
 // additions do not break webhook decoding.
 type WebhookUpdate struct {
+	Chosen      *ChosenInlineResult `json:"chosen_inline_result"`
 	UpdateID    int64               `json:"update_id"`
 	Message     *WebhookMessage     `json:"message"`
 	InlineQuery *WebhookInlineQuery `json:"inline_query"`

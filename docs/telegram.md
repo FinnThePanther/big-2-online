@@ -33,7 +33,7 @@ Inline Mode lets players type `@<bot_username>` in any chat to share a table car
 
 1. Send `/setinline` to `@BotFather` and select your bot.
 2. Enter a short inline placeholder prompt (for example, `Start or share a Big 2 table`).
-3. Leave `/setinlinefeedback` unchanged for `TG-08`. You will enable `/setinlinefeedback` at `100%` later when setting up live card edits (`TG-09`).
+3. For live invite cards, send `/setinlinefeedback` to `@BotFather`. Select the same bot and choose `100%`.
 
 ## Configure Production Secrets on Cloudflare
 
@@ -76,12 +76,12 @@ If you want to return production to standalone web mode, remove `TELEGRAM_BOT_US
 
 After `TELEGRAM_WEBHOOK_SECRET` is active in production, register the webhook (an HTTPS callback URL that Telegram posts bot updates to) with the Telegram Bot API. Export `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` in your shell first so the secrets stay out of command history templates.
 
-1. Call `setWebhook` with `allowed_updates` limited to `message` and `inline_query`:
+1. Call `setWebhook` with `message`, `inline_query`, and `chosen_inline_result` in `allowed_updates`.
 
 ```sh
 curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
   -H "Content-Type: application/json" \
-  -d "{\"url\":\"https://big-2.finnthepanther.com/api/telegram/webhook\",\"secret_token\":\"${TELEGRAM_WEBHOOK_SECRET}\",\"allowed_updates\":[\"message\",\"inline_query\"]}"
+  -d "{\"url\":\"https://big-2.finnthepanther.com/api/telegram/webhook\",\"secret_token\":\"${TELEGRAM_WEBHOOK_SECRET}\",\"allowed_updates\":[\"message\",\"inline_query\",\"chosen_inline_result\"]}"
 ```
 
 2. Call `getWebhookInfo` and make sure that `url` matches your endpoint and `last_error_message` is empty:
@@ -123,7 +123,7 @@ cloudflared tunnel --url http://127.0.0.1:5173 --http-host-header 127.0.0.1:5173
 ```
 
 2. Copy the printed `https://<tunnel-host>` origin.
-3. In a second terminal at the repository root, start the Go backend with your development bot variables, optional `TELEGRAM_WEBHOOK_SECRET`, and `WS_ALLOWED_ORIGINS`:
+3. In a second terminal at the repository root, start the Go backend with your development bot variables, `TELEGRAM_WEBHOOK_SECRET`, and `WS_ALLOWED_ORIGINS`:
 
 ```sh
 WS_ALLOWED_ORIGINS=https://<tunnel-host> \
@@ -136,6 +136,47 @@ make backend-dev
 
 4. In a third terminal at the repository root, start Vite with `make frontend-dev`. Vite proxies `/api/telegram/webhook` to `http://127.0.0.1:8080/telegram/webhook`.
 5. Request `http://127.0.0.1:5173/api/config` and make sure that the backend returns your development bot identifiers.
-6. Set the Web App URL for your development bot in `@BotFather` to `https://<tunnel-host>` and enable `/setinline`.
-7. Register your development bot webhook against `https://<tunnel-host>/api/telegram/webhook` with `setWebhook` using your `<dev-webhook-secret>`, then test `/start` in a private chat and `@<dev-bot-username>` in any chat.
-8. Run `deleteWebhook` on the development bot when you stop the tunnel.
+6. Record the development bot's current Mini App URL, inline mode, and feedback settings. Use a dedicated bot without an existing webhook.
+7. In `@BotFather`, set its Mini App URL to `https://<tunnel-host>`. Enable `/setinline` and set `/setinlinefeedback` to `100%`.
+8. In a separate shell, export the development bot's `TELEGRAM_BOT_TOKEN` and the same `TELEGRAM_WEBHOOK_SECRET` as the local backend.
+9. Set `TUNNEL_ORIGIN` to the HTTPS origin from step 2 without a trailing slash. Register the development webhook.
+
+```sh
+curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+  -H "Content-Type: application/json" \
+  -d "{\"url\":\"${TUNNEL_ORIGIN}/api/telegram/webhook\",\"secret_token\":\"${TELEGRAM_WEBHOOK_SECRET}\",\"allowed_updates\":[\"message\",\"inline_query\",\"chosen_inline_result\"]}"
+curl -sS "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo"
+```
+
+10. Make sure that the webhook URL matches the tunnel and Telegram lists all three update types.
+11. Test `/start` in a private chat. Run the card tests below before stopping the tunnel.
+
+## Test live invite cards
+
+Use a private test group and a direct chat with consenting testers. Cards show display names for web and Telegram players.
+
+| Sharing path                                         | Direct chat   | Test group    |
+| ---------------------------------------------------- | ------------- | ------------- |
+| Mini App lobby, `Invite friends` with native sharing | Record result | Record result |
+| `@<dev-bot-username>` inline result                  | Record result | Record result |
+
+1. Post all four cards for the same open lobby. Exclude plain link fallbacks from the native sharing test.
+2. For each card, look for the player names on the original message. This first edit shows that the bot linked the card.
+3. Add players or bots. At four seats, make sure that the button changes to `Rejoin Table`.
+4. Start the game and look for `Game in progress`. Finish the game and record the winner and `Play Again / Rejoin` button.
+5. Let the finished room expire with all players disconnected. Allow 15 minutes plus one minute for the next cleanup sweep.
+6. Make sure that each linked card shows `This table has ended.` without a button.
+7. Record the client, sharing path, chat type, and each observed transition. If feedback lacks an editable message ID, record the static card limitation. If the cause is unknown, record the missing edit without assuming why it failed.
+
+Only the eight most recent distinct cards per room receive updates. A backend restart discards all links. Live updates require Telegram to deliver `chosen_inline_result` with an `inline_message_id`.
+
+## Clean up the development bot
+
+1. In the development shell, make sure that `TELEGRAM_BOT_TOKEN` still identifies the development bot. Remove its webhook.
+
+```sh
+curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/deleteWebhook"
+```
+
+2. Restore the development bot's previous URL, inline mode, and feedback settings in `@BotFather`.
+3. Stop the tunnel, Vite, and backend processes you started. Close the development shell.

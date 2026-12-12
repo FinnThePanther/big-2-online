@@ -40,6 +40,7 @@ type TelegramSessionResult struct {
 // TelegramInviteInfo captures the public lobby metadata needed to prepare a
 // Telegram invite card for an unstarted room with open seats.
 type TelegramInviteInfo struct {
+	Instance      string
 	RoomCode      string
 	PlayerCount   int
 	AllowTriplets bool
@@ -48,6 +49,7 @@ type TelegramInviteInfo struct {
 // TelegramRoomStatus captures read-only metadata for a Telegram user's active
 // seat without mutating room state or allocating a session token.
 type TelegramRoomStatus struct {
+	Instance      string
 	RoomCode      string
 	PlayerCount   int
 	AllowTriplets bool
@@ -273,6 +275,7 @@ func (m *Manager) JoinTelegramSession(telegramUserID int64, code, displayName st
 	})
 	target.revision++
 	target.idleSince = m.options.Now()
+	target.notify()
 	if len(target.members) == 1 {
 		target.hostID = playerID
 	}
@@ -325,6 +328,7 @@ func (m *Manager) TelegramInviteRoom(telegramUserID int64, code string) (Telegra
 	}
 	return TelegramInviteInfo{
 		RoomCode:      r.code,
+		Instance:      r.instance,
 		PlayerCount:   len(r.members),
 		AllowTriplets: r.rules.AllowTriplets,
 	}, nil
@@ -344,6 +348,7 @@ func (m *Manager) LookupTelegramRoom(telegramUserID int64) (TelegramRoomStatus, 
 	}
 	return TelegramRoomStatus{
 		RoomCode:      r.code,
+		Instance:      r.instance,
 		PlayerCount:   len(r.members),
 		AllowTriplets: r.rules.AllowTriplets,
 		Started:       r.state != nil,
@@ -390,6 +395,7 @@ func (m *Manager) CreateTelegramInlineLobby(telegramUserID int64, displayName st
 	return TelegramInlineLobbyResult{
 		Room: TelegramInviteInfo{
 			RoomCode:      r.code,
+			Instance:      r.instance,
 			PlayerCount:   len(r.members),
 			AllowTriplets: r.rules.AllowTriplets,
 		},

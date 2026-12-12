@@ -73,8 +73,9 @@ const (
 )
 
 type Server struct {
-	manager *rooms.Manager
-	options Options
+	notifier *telegram.Notifier
+	manager  *rooms.Manager
+	options  Options
 	// mu serializes admission, claims, application scheduling and presence.
 	// Its lock order is always Server.mu then the rooms manager lock.
 	mu           sync.Mutex
@@ -152,6 +153,9 @@ func New(manager *rooms.Manager, options Options) (*Server, error) {
 		finished:            make(chan struct{}),
 		inviteLimiter:       newInviteRateLimiter(now),
 		inlineCreateLimiter: newInviteRateLimiter(now),
+	}
+	if options.TelegramClient != nil && options.TelegramWebhookSecret != "" {
+		s.notifier = telegram.NewNotifier(options.TelegramClient, options.TelegramBotUsername, options.TelegramAppShortName)
 	}
 	return s, nil
 }
@@ -243,6 +247,9 @@ func (s *Server) beginShutdown() {
 			s.cancelStandInLocked(code)
 		}
 		s.mu.Unlock()
+		if s.notifier != nil {
+			s.notifier.Close()
+		}
 		handlersDone := make(chan struct{})
 		go func() { s.handlers.Wait(); close(handlersDone) }()
 		movesDone := make(chan struct{})
