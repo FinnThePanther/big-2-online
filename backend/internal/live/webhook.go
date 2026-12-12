@@ -68,6 +68,8 @@ func (s *Server) TelegramWebhook(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	switch {
+	case update.Chosen != nil:
+		s.notifier.Bind(s.manager, *update.Chosen)
 	case update.Message != nil:
 		s.handleTelegramWebhookMessage(ctx, update.Message)
 	case update.InlineQuery != nil:
@@ -156,6 +158,7 @@ func (s *Server) resolveTelegramInlineQuery(from telegram.WebhookUser) ([]telegr
 		if !status.Started && status.PlayerCount < 4 {
 			return []telegram.InviteCard{{
 				RoomCode:      status.RoomCode,
+				Instance:      status.Instance,
 				PlayerCount:   status.PlayerCount,
 				AllowTriplets: status.AllowTriplets,
 				BotUsername:   s.options.TelegramBotUsername,
@@ -193,6 +196,7 @@ func (s *Server) resolveTelegramInlineQuery(from telegram.WebhookUser) ([]telegr
 
 	return []telegram.InviteCard{{
 		RoomCode:      created.Room.RoomCode,
+		Instance:      created.Room.Instance,
 		PlayerCount:   created.Room.PlayerCount,
 		AllowTriplets: created.Room.AllowTriplets,
 		BotUsername:   s.options.TelegramBotUsername,

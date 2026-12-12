@@ -254,6 +254,11 @@ func TestTelegramPrepareInviteEligibilityAndCardData(t *testing.T) {
 		t.Fatalf("bot API user_id = %v, want 202", last["user_id"])
 	}
 	result := last["result"].(map[string]any)
+	info, err := env.manager.TelegramInviteRoom(202, code)
+	must(t, err)
+	if result["id"] != "invite_"+code+"_"+info.Instance || info.Instance == "" {
+		t.Fatalf("prepared result ID = %v", result["id"])
+	}
 	content := result["input_message_content"].(map[string]any)
 	wantText := fmt.Sprintf("Big 2 Online — Room %s\nPlayers: 2/4\nStandalone triplets: Allowed", code)
 	if content["message_text"] != wantText {

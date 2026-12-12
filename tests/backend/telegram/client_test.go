@@ -99,6 +99,7 @@ func TestSavePreparedInlineMessageRequestAndResponse(t *testing.T) {
 			}
 
 			prepared, err := client.SavePreparedInlineMessage(context.Background(), 42, telegram.InviteCard{
+				Instance:      "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
 				RoomCode:      "abcdef",
 				PlayerCount:   2,
 				AllowTriplets: allowTriplets,
@@ -134,8 +135,8 @@ func TestSavePreparedInlineMessageRequestAndResponse(t *testing.T) {
 			}
 
 			result := gotPayload["result"].(map[string]any)
-			if result["type"] != "article" || result["id"] != "invite_ABCDEF" {
-				t.Fatalf("result type/id = %v/%v, want article/invite_ABCDEF", result["type"], result["id"])
+			if result["type"] != "article" || result["id"] != "invite_ABCDEF_ABCDEFGHIJKLMNOPQRSTUVWXYZ" {
+				t.Fatalf("result type/id = %v/%v, want article/invite_ABCDEF_ABCDEFGHIJKLMNOPQRSTUVWXYZ", result["type"], result["id"])
 			}
 			if result["title"] != "Big 2 · Room ABCDEF" {
 				t.Fatalf("title = %q", result["title"])
@@ -174,6 +175,7 @@ func TestSavePreparedInlineMessageRequestAndResponse(t *testing.T) {
 
 func TestSavePreparedInlineMessageErrorsAndTokenRedaction(t *testing.T) {
 	validCard := telegram.InviteCard{
+		Instance:     "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
 		RoomCode:     "ABCDEF",
 		PlayerCount:  1,
 		BotUsername:  "Big2TableBot",

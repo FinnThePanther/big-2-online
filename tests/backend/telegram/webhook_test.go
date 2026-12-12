@@ -127,6 +127,7 @@ func TestAnswerInlineQueryRequestValidationAndErrors(t *testing.T) {
 		err = client.AnswerInlineQuery(context.Background(), telegram.AnswerInlineQueryRequest{
 			InlineQueryID: "iq-1",
 			Results: []telegram.InviteCard{{
+				Instance:      "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
 				RoomCode:      "ab12cd",
 				PlayerCount:   3,
 				AllowTriplets: true,
@@ -163,7 +164,7 @@ func TestAnswerInlineQueryRequestValidationAndErrors(t *testing.T) {
 			t.Fatalf("len(results) = %d, want 1", len(results))
 		}
 		card := results[0].(map[string]any)
-		if card["id"] != "invite_AB12CD" || card["title"] != "Big 2 · Room AB12CD" {
+		if card["id"] != "invite_AB12CD_ABCDEFGHIJKLMNOPQRSTUVWXYZ" || card["title"] != "Big 2 · Room AB12CD" {
 			t.Fatalf("card header = %#v", card)
 		}
 		if card["description"] != "3/4 players · Standalone triplets: Allowed" {

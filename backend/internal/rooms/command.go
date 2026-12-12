@@ -276,6 +276,14 @@ func (m *Manager) execute(r *room, actorID string, command Command) (CommandResu
 	}
 	m.nextPlayerID = nextPlayerID
 	*r = candidate
+	switch command.Kind {
+	case Play, Pass:
+		if result.Views[0].Game.Complete {
+			r.notify()
+		}
+	case SetRules, AddBot, RemoveBot, StartGame, RequestRematch, RematchWithDifficulty, ReturnToLobby:
+		r.notify()
+	}
 	return result, nil
 }
 

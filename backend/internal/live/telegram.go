@@ -195,6 +195,7 @@ func (s *Server) handleTelegram(w http.ResponseWriter, r *http.Request, route st
 		}
 		prepared, err := s.options.TelegramClient.SavePreparedInlineMessage(r.Context(), verified.User.ID, telegram.InviteCard{
 			RoomCode:      info.RoomCode,
+			Instance:      info.Instance,
 			PlayerCount:   info.PlayerCount,
 			AllowTriplets: info.AllowTriplets,
 			BotUsername:   s.options.TelegramBotUsername,
