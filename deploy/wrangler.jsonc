@@ -11,7 +11,11 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"],
   },
-  "vars": { "WS_ALLOWED_ORIGINS": "https://big-2.finnthepanther.com" },
+  "vars": {
+    "WS_ALLOWED_ORIGINS": "https://big-2.finnthepanther.com",
+    "TELEGRAM_BOT_USERNAME": "big2tgbot",
+    "TELEGRAM_APP_SHORT_NAME": "play",
+  },
   // Invocation logs would store request headers, including client IPs.
   "observability": { "enabled": true, "logs": { "invocation_logs": false } },
   "containers": [
